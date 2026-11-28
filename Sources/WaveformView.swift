@@ -57,6 +57,11 @@ struct WaveformView: View {
     let palette: Palette
 
     @Environment(\.recordActions) private var actions
+    /// A recording from the microphone: its parts drawn in their colours, and its bars honey only where it was heard.
+    @Environment(\.recordingWave) private var recording
+    /// Option is held, which shows the parts of a recording as pieces that an Option-click changes.
+    @State private var optionHeld = false
+    @State private var hoverX: CGFloat?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.renderingPreview) private var renderingPreview
@@ -144,6 +149,11 @@ struct WaveformView: View {
             }
             .frame(width: width, height: areaHeight)
             .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                if case let .active(point) = phase { hoverX = point.x } else { hoverX = nil }
+            }
+            .onModifierKeysChanged(mask: .option, initial: true) { _, keys in optionHeld = keys.contains(.option) }
+            .pointerStyle(recording != nil && optionHeld ? .link : nil)
             // A scroll over the waveform moves the song as one over the time bar does, and a press on it seeks instead
             // of dragging the HUD.
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { actions.scroll?.place(.waveform, at: $0, by: token) }
@@ -195,9 +205,11 @@ struct WaveformView: View {
             let step = size.width / CGFloat(count)
             let head = fraction * Double(count)
             let mid = style == .strip ? size.height : size.height / 2
+            drawRecordingBands(&context, size: size, from: 0, span: duration)
             for (i, value) in values.enumerated() {
                 let x = CGFloat(i) * step + (step - Self.barWidth) / 2
-                let isPlayed = Double(i) + 0.5 <= head
+                // A recording is honey only where it was heard: not the parts skipped, nor those before a move.
+                let isPlayed = recording.map { $0.heard.contains((Double(i) + 0.5) / Double(count) * duration) } ?? (Double(i) + 0.5 <= head)
                 if value < 0 {
                     let dot = CGRect(x: x + Self.barWidth / 2 - 0.9, y: mid - (style == .strip ? 2 : 0.9), width: 1.8, height: 1.8)
                     context.fill(Path(ellipseIn: dot), with: .color(palette.ink.opacity(0.3)))
@@ -211,10 +223,64 @@ struct WaveformView: View {
                     : CGRect(x: x, y: mid - h / 2, width: Self.barWidth, height: h)
                 context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(isPlayed ? played : unplayed))
             }
+            drawRecordingMarks(&context, size: size, from: 0, span: duration)
             drawLoop(&context, size: size, from: 0, span: duration, now: seconds)
             drawHead(&context, x: fraction * size.width, height: size.height, seconds: seconds, pulse: pulse)
         }
         .frame(height: height)
+    }
+
+    /// The pieces of a recording, from `from` over `span` seconds: each kind tinted in its colour behind the bars, and
+    /// the music used for the key in a stronger honey, so the part that the loop comes back to stands out. With Option
+    /// held, every piece shows a little more, set apart from its neighbours, and the one under the pointer brightens.
+    private func drawRecordingBands(_ context: inout GraphicsContext, size: CGSize, from: Double, span: Double) {
+        guard let recording, span > 0 else { return }
+        let hovered = hoveredPiece(size: size, from: from, span: span)
+        for piece in recording.analysis.pieces() {
+            let rect = pieceRect(piece, size: size, from: from, span: span)
+            guard rect.maxX >= 0, rect.minX <= size.width else { continue }
+            var opacity = piece.included ? 0.26 : 0.09
+            if optionHeld { opacity += 0.08 }
+            if piece == hovered { opacity = piece.included ? 0.48 : 0.34 }
+            context.fill(Path(roundedRect: rect, cornerRadius: optionHeld ? 4 : 2), with: .color(piece.kind.color(palette, scheme).opacity(opacity)))
+        }
+    }
+
+    /// The edges of the pieces over the bars, and a plus or a minus in the piece under the pointer while Option is held.
+    private func drawRecordingMarks(_ context: inout GraphicsContext, size: CGSize, from: Double, span: Double) {
+        guard let recording, span > 0 else { return }
+        let hovered = hoveredPiece(size: size, from: from, span: span)
+        for piece in recording.analysis.pieces() where piece.included || optionHeld {
+            let rect = pieceRect(piece, size: size, from: from, span: span)
+            guard rect.maxX >= 0, rect.minX <= size.width else { continue }
+            let color = piece.kind.color(palette, scheme).opacity(optionHeld && piece != hovered ? 0.7 : 0.95)
+            for x in [rect.minX, rect.maxX - 2] {
+                context.fill(Path(roundedRect: CGRect(x: x, y: 2, width: 2, height: size.height - 4), cornerRadius: 1), with: .color(color))
+            }
+            if piece == hovered, rect.width >= 16 {
+                let center = CGPoint(x: rect.midX, y: size.height / 2)
+                context.fill(Path(ellipseIn: CGRect(x: center.x - 7, y: center.y - 7, width: 14, height: 14)), with: .color(piece.kind.color(palette, scheme)))
+                context.draw(Text(Image(systemName: piece.included ? "minus" : "plus")).font(.system(size: 8, weight: .black)).foregroundColor(.white), at: center)
+            }
+        }
+    }
+
+    /// The piece's place, kept 1.5 points in from each end while Option is held so the pieces read apart.
+    private func pieceRect(_ piece: RecordingAnalysis.Piece, size: CGSize, from: Double, span: Double) -> CGRect {
+        let a = CGFloat((piece.range.lowerBound - from) / span) * size.width, b = CGFloat((piece.range.upperBound - from) / span) * size.width
+        let inset: CGFloat = optionHeld ? 1.5 : 0
+        return CGRect(x: a + inset, y: 0, width: max(1, b - a - 2 * inset), height: size.height)
+    }
+
+    private func hoveredPiece(size: CGSize, from: Double, span: Double) -> RecordingAnalysis.Piece? {
+        guard optionHeld, let hoverX, let recording else { return nil }
+        return recording.analysis.piece(at: from + Double(hoverX / max(size.width, 1)) * span)
+    }
+
+    /// The moment under `x` on the waveform: of the close-up while zoomed in, of the whole song otherwise.
+    private func time(atX x: CGFloat) -> Double {
+        if zoomed, let now = track.position(at: Date()) { return closeUpStart(now, at: Date()) + Double(x / width) * span }
+        return Double(x / width) * duration
     }
 
     /// The bars just behind the playhead rise a little and settle back, like a spring catching up with it.
@@ -447,6 +513,7 @@ struct WaveformView: View {
                 }
             }
             let time = { (i: Int, n: Int) in from + span * (Double(i) + 0.5) / Double(n) }
+            if shownLanes.isEmpty { drawRecordingBands(&context, size: size, from: from, span: span) }
             if let (_, values) = rows.first, rows.first?.0 == nil {
                 let step = size.width / CGFloat(max(1, values.count))
                 let mid = size.height / 2
@@ -460,7 +527,7 @@ struct WaveformView: View {
                     }
                     let h = max(1.5, CGFloat(value) * (size.height - 2))
                     context.fill(Path(roundedRect: CGRect(x: x, y: mid - h / 2, width: Self.barWidth, height: h), cornerRadius: 1),
-                                 with: .color(t <= seconds ? played : unplayed))
+                                 with: .color(recording.map { $0.heard.contains(t) } ?? (t <= seconds) ? played : unplayed))
                 }
             } else {
                 let lanes = Self.laneRects(rows.count, width: size.width, height: size.height)
@@ -471,6 +538,7 @@ struct WaveformView: View {
                     drawLane(&context, stem: stem, values: shown, in: lane) { time($0, values.count) <= seconds }
                 }
             }
+            if shownLanes.isEmpty { drawRecordingMarks(&context, size: size, from: from, span: span) }
             drawLoop(&context, size: size, from: from, span: span, now: seconds)
             if showsBarKeys { drawBarKeys(&context, bars: bars, from: from, size: size) }
             drawHead(&context, x: (seconds - from) / span * size.width, height: size.height, seconds: seconds, pulse: pulse)
@@ -533,6 +601,8 @@ struct WaveformView: View {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
                 HUDPanel.controlTracksDrag = true
+                // An Option-click on a recording changes a piece on release, without moving the song.
+                if recording != nil, NSEvent.modifierFlags.contains(.option) { return }
                 pressing = true
                 if let held = heldLoop(at: Date()), value.startLocation.y < mainHeight {
                     // A held close-up stays still, so the song moves to the moment under the pointer.
@@ -553,6 +623,12 @@ struct WaveformView: View {
             }
             .onEnded { value in
                 HUDPanel.controlTracksDrag = false
+                if let recording, NSEvent.modifierFlags.contains(.option) {
+                    guard abs(value.translation.width) < 3, value.startLocation.y < mainHeight else { return }
+                    var changed = recording.analysis
+                    changed.toggle(at: time(atX: value.location.x))
+                    return recording.edit(changed)
+                }
                 pressing = false
                 var target = dragged ?? 0
                 if zoomed, value.startLocation.y < mainHeight, abs(value.translation.width) < 3, let now = track.position(at: Date()) {

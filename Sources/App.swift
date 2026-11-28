@@ -241,6 +241,8 @@ final class HUDModel: ObservableObject {
     @Published var micHotkey = ""
     /// What was heard in the recording from the microphone that Muskey Player plays, with its parts under the waveform.
     @Published var recording: RecordingAnalysis?
+    /// The times of that recording heard since it was last moved, which its waveform colours as played.
+    let recordingHeard = HeardRanges()
     var onRecordingEdit: (RecordingAnalysis) -> Void = { _ in }
     /// A seek would be instant: the stems aren't separated live, the lyrics don't play behind, and the player took
     /// the last seek. The seek keys and their hints exist only then.
@@ -766,6 +768,7 @@ struct HUDView: View {
                                                     seek: { model.onSeekFraction($0) }, seekable: model.seekable, seekOff: model.seekOff,
                                                     seekWait: model.seekWait))
         .environment(\.recordPlaying, model.playing)
+        .environment(\.recordingWave, model.recording.map { RecordingWave(analysis: $0, heard: model.recordingHeard, edit: model.onRecordingEdit) })
         .environment(\.songLoop, model.loop)
         .environment(\.songChords, model.chords.isEmpty ? nil : SongChords(marks: model.chords, shift: model.shift, capo: model.capo))
         .environment(\.lyricsTiming, model.timingPill)
@@ -938,13 +941,6 @@ struct HUDView: View {
             }
             if showsWaveform(.ribbon) {
                 waveform(palette, width: Self.keyRowWidth - 14, height: 40)
-                    // The parts of a recording, in the colours of the line under the waveform, while the whole song shows.
-                    .overlay(alignment: .top) {
-                        if let recording = model.recording, model.wave.zoom <= 1, !model.wave.lanes {
-                            RecordingRegionsOverlay(analysis: recording, palette: palette)
-                                .frame(width: Self.keyRowWidth - 14, height: 40)
-                        }
-                    }
                     .transition(.opacity)
             }
             // A recording from the microphone: its parts along the waveform, and how readily each kind is heard.
@@ -9230,6 +9226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard path != recordingPath else { return }
         recordingPath = path
         model.recording = path.flatMap(RecordingStore.analysis(forSong:))
+        model.recordingHeard.ranges = []
         recordingSkip?.invalidate()
         recordingSkip = nil
         guard model.recording != nil else { return }
@@ -9254,14 +9251,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let now = track.position(at: Date()) else { return lastSkipCheck = nil }
         let last = lastSkipCheck
         lastSkipCheck = (now, Date())
+        // A jump that Muskey didn't make: the person moved the song, and the waveform turns honey from there on.
+        let jumped = last.map { Date().timeIntervalSince(skipMoveAt) > 1.5 && abs(now - ($0.position + Date().timeIntervalSince($0.at))) > 0.6 } ?? false
+        // After a pause, the song goes on from where it stopped, unless it was moved while paused.
+        let resumed = last == nil && (model.recordingHeard.ranges.last.map { abs(now - $0.upperBound) < 0.5 } ?? false)
+        if jumped || (last == nil && !resumed) { model.recordingHeard.reset(at: now) } else { model.recordingHeard.extend(to: now) }
         let regions = recording.regions()
         guard let first = regions.first else { return }
         // Music that runs to the end of the file goes back a little before it, before the player stops or moves on.
         let ending = regions.last.map { $0.upperBound >= (track.duration ?? .infinity) - 0.3 && now >= $0.upperBound - 0.25 } ?? false
         let inside = !ending && regions.contains { $0.lowerBound - 0.05 <= now && now < $0.upperBound }
         if inside { return auditioning = nil }
-        // A jump that Muskey didn't make: the person moved the song into this part to hear it.
-        if let last, Date().timeIntervalSince(skipMoveAt) > 1.5, abs(now - (last.position + Date().timeIntervalSince(last.at))) > 0.6 {
+        // The person moved the song into this part to hear it.
+        if jumped {
             auditioning = recording.leftOut(at: now)
             if let auditioning { log(String(format: "recording: playing the part from %.1f to %.1f s that isn't used for the key", auditioning.lowerBound, auditioning.upperBound)) }
         }
@@ -9272,7 +9274,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let next = regions.first { $0.lowerBound > now } ?? first
         seekTarget = (track.song, next.lowerBound, Date())
         skipMoveAt = Date()
-        log(String(format: "recording: %@ the music at %.1f s", next == first && now > first.upperBound ? "back to" : "skipping to", next.lowerBound))
+        let back = next == first && now > first.upperBound
+        log(String(format: "recording: %@ the music at %.1f s", back ? "back to" : "skipping to", next.lowerBound))
+        // Going back to the first part starts the honey over; a skip forward leaves the skipped part grey.
+        if back { model.recordingHeard.reset(at: next.lowerBound) } else { model.recordingHeard.start(at: next.lowerBound) }
         moveSong(track, to: next.lowerBound)
     }
 

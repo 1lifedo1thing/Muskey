@@ -386,9 +386,7 @@ struct RecordingStrip: View {
     /// What a click at `time` changes, as `toggle(at:)` does: a part used for the key is left out, and any other run
     /// of one kind is added.
     private func target(at time: Double) -> (range: ClosedRange<Double>, adds: Bool)? {
-        if let region = analysis.regions().first(where: { $0.contains(time) }) { return (region, false) }
-        guard let segment = analysis.segments().first(where: { $0.start <= time && time < $0.end }) else { return nil }
-        return (segment.start ... segment.end, true)
+        analysis.piece(at: time).map { ($0.range, !$0.included) }
     }
 
     private func edge(at x: CGFloat, width: CGFloat, span: Double) -> (region: ClosedRange<Double>, start: Bool)? {
@@ -492,6 +490,8 @@ private struct SensitivityBar: View {
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { set(min(1, max(0, Double($0.location.x / max(width, 1))))) })
+                // A double-click sets the bar back to where a recording starts.
+                .simultaneousGesture(TapGesture(count: 2).onEnded { set(RecordingSensitivity.standard) })
                 .keepsDrag()
             }
         }
@@ -518,9 +518,9 @@ private struct SensitivityBar: View {
 
     private var help: String {
         switch kind {
-        case .silence: "Take louder sounds as silence (drag right)"
-        case .noise: "Take less certain music as noise (drag right)"
-        case .speech: "Take more sounds as speech (drag right)"
+        case .silence: "Take louder sounds as silence (drag right, double-click for the default)"
+        case .noise: "Take less certain music as noise (drag right, double-click for the default)"
+        case .speech: "Take more sounds as speech (drag right, double-click for the default)"
         case .music: ""
         }
     }
@@ -564,37 +564,35 @@ private struct LiveStrip<Content: View>: View {
     var body: some View { content((meter.seconds, meter.level)) }
 }
 
-/// The parts of a recording over its waveform, in the colours of the line under it: speech, noise and silence tinted
-/// in theirs, and the parts used for the key in honey with an edge at each end. Clicks go through to the waveform,
-/// which plays from there without adding anything.
-struct RecordingRegionsOverlay: View {
-    let analysis: RecordingAnalysis
-    let palette: Palette
-    @Environment(\.colorScheme) private var scheme
+extension EnvironmentValues {
+    /// The recording from the microphone that Muskey Player plays, for its waveform.
+    @Entry var recordingWave: RecordingWave? = nil
+}
 
-    var body: some View {
-        Canvas { context, size in
-            let span = max(analysis.duration, RecordingAnalysis.cell)
-            let x = { (time: Double) in CGFloat(time / span) * size.width }
-            let keep = analysis.included()
-            for segment in analysis.segments() where segment.kind != .music {
-                // Only the parts left out of the key: a part that was added back is honey, under the regions below.
-                let first = Int(segment.start / RecordingAnalysis.cell)
-                guard first < keep.count, !keep[first] else { continue }
-                let rect = CGRect(x: x(segment.start), y: 0, width: max(1, x(segment.end) - x(segment.start)), height: size.height)
-                context.fill(Path(rect), with: .color(segment.kind.color(palette, scheme).opacity(0.14)))
-            }
-            let honey = StripColors.solid(.honey, scheme).fill
-            for region in analysis.regions() {
-                let rect = CGRect(x: x(region.lowerBound), y: 0, width: max(2, x(region.upperBound) - x(region.lowerBound)), height: size.height)
-                context.fill(Path(roundedRect: rect, cornerRadius: 4), with: .color(honey.opacity(0.12)))
-                for edge in [region.lowerBound, region.upperBound] {
-                    context.fill(Path(roundedRect: CGRect(x: x(edge) - 1, y: 0, width: 2, height: size.height), cornerRadius: 1), with: .color(honey.opacity(0.9)))
-                }
-            }
-        }
-        .allowsHitTesting(false)
+/// A recording from the microphone that the waveform draws: its parts in their colours, honey for the music used for
+/// the key, and its bars in honey only where the song was heard since the last move. Option shows the parts as pieces
+/// that an Option-click adds to the key or leaves out.
+struct RecordingWave {
+    let analysis: RecordingAnalysis
+    let heard: HeardRanges
+    let edit: (RecordingAnalysis) -> Void
+}
+
+/// The times of a recording that played since the person last moved it or it went back to its first part, which the
+/// waveform colours as played. Not published: the waveform redraws on its own timeline while the song plays.
+final class HeardRanges: @unchecked Sendable {
+    var ranges: [ClosedRange<Double>] = []
+
+    func contains(_ time: Double) -> Bool { ranges.contains { $0.contains(time) } }
+
+    /// The song played on to `time` from where it was.
+    func extend(to time: Double) {
+        guard let last = ranges.last else { return ranges = [time ... time] }
+        if time >= last.upperBound, time - last.upperBound < 0.5 { ranges[ranges.count - 1] = last.lowerBound ... time } else { start(at: time) }
     }
+
+    func start(at time: Double) { ranges.append(time ... time) }
+    func reset(at time: Double) { ranges = [time ... time] }
 }
 
 extension RecordingAnalysis {

@@ -10,9 +10,12 @@ enum SoundKind: String, Codable, CaseIterable {
 /// How readily each kind is heard, from 0 to 1. A higher Silence takes louder parts as silence, a higher Noise asks
 /// the classifier to be surer before a part counts as music, and a higher Speech takes more parts as speech.
 struct RecordingSensitivity: Codable, Equatable {
-    var silence = 0.5
-    var noise = 0.5
-    var speech = 0.5
+    /// Where each bar starts, and where a double-click on it puts it back.
+    static let standard = 0.5
+
+    var silence = standard
+    var noise = standard
+    var speech = standard
 
     /// The level under which a part is silent, in dBFS.
     var silenceLevel: Float { Float(-60 + 30 * silence) }
@@ -148,16 +151,30 @@ struct RecordingAnalysis: Codable, Equatable {
         return result
     }
 
-    /// A click on the strip: a part used for the key is left out, and the run of one kind under the pointer is added.
-    mutating func toggle(at time: Double) {
-        guard !levels.isEmpty else { return }
-        let i = min(levels.count - 1, max(0, Int(time / Self.cell)))
-        let keep = included()
-        if let region = regions().first(where: { $0.contains(time) }), keep[i] {
-            edits.append(Edit(start: region.lowerBound, end: region.upperBound, include: false))
-        } else if let run = runs(of: kinds()).first(where: { $0.start <= i && i < $0.end }) {
-            edits.append(Edit(start: Double(run.start) * Self.cell, end: Double(run.end) * Self.cell, include: true))
+    /// The pieces that a click changes, in order: each part used for the key, and each run of one kind left out of it.
+    struct Piece: Equatable {
+        let range: ClosedRange<Double>
+        /// Music used for the key, or the kind of a part left out of it.
+        let kind: SoundKind
+        let included: Bool
+    }
+
+    func pieces() -> [Piece] {
+        let keep = included(), kinds = kinds()
+        let keys: [Int] = keep.indices.map { keep[$0] ? -1 : SoundKind.allCases.firstIndex(of: kinds[$0])! }
+        return runs(of: keys).map { run in
+            Piece(range: Double(run.start) * Self.cell ... Double(run.end) * Self.cell,
+                  kind: run.value < 0 ? .music : SoundKind.allCases[run.value], included: run.value < 0)
         }
+    }
+
+    func piece(at time: Double) -> Piece? { pieces().first { $0.range.lowerBound <= time && time < $0.range.upperBound } }
+
+    /// A click on the line under the waveform, or an Option-click on the waveform: a part used for the key is left
+    /// out, and a run of one kind left out of it is added.
+    mutating func toggle(at time: Double) {
+        guard let piece = piece(at: time) else { return }
+        edits.append(Edit(start: piece.range.lowerBound, end: piece.range.upperBound, include: !piece.included))
     }
 
     /// A drag of an edge of a part used for the key, from `old` to `new`.
