@@ -1362,7 +1362,12 @@ final class HUDPanel: NSPanel {
         // While the button is held after a press on the glass, the panel keeps the mouse, since a fast drag can take
         // the pointer past the edge of the glass before the panel catches up with it.
         let ignore = pressStart == nil && !(wantsClicks && overGlass(NSEvent.mouseLocation))
-        if ignoresMouseEvents != ignore { ignoresMouseEvents = ignore }
+        if ignoresMouseEvents != ignore {
+            ignoresMouseEvents = ignore
+            if TestFlags.has("--log-keys") {
+                log("HUD clicks \(ignore ? "pass through" : "taken"), wants clicks \(wantsClicks), glass \(model.glassFrame), pointer \(NSEvent.mouseLocation), frame \(frame)", .debug)
+            }
+        }
     }
 
     /// A control that a drag along it moves, like the bar with the song's time, sets this while its drag runs, so
@@ -1408,6 +1413,7 @@ final class HUDPanel: NSPanel {
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown:
+            if TestFlags.has("--log-keys") { log("HUD press at \(event.locationInWindow), ignores mouse \(ignoresMouseEvents)", .debug) }
             Self.controlTracksDrag = false
             draggingPanel = false
             // Text fields, scroll bars and the time bar keep their drags.

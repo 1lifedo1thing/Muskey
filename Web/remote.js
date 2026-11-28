@@ -3837,15 +3837,16 @@
                 if (final || performance.now() - entry.sentAt > 150) go();
                 else entry.timer = setTimeout(go, 150);
             };
-            let lastTap = 0;
+            let lastTap = { at: 0, x: 0 };
             track.addEventListener("pointerdown", (event) => {
                 event.preventDefault();
                 const now = performance.now();
-                if (now - lastTap < 320) {
-                    lastTap = 0;
+                // A second tap where the first one landed; a tap that starts a drag elsewhere moves the row.
+                if (now - lastTap.at < 320 && Math.abs(event.clientX - lastTap.x) < 24) {
+                    lastTap = { at: 0, x: 0 };
                     return set(STANDARD_SENSITIVITY, true);
                 }
-                lastTap = now;
+                lastTap = { at: now, x: event.clientX };
                 set(valueAt(event.clientX));
                 const move = (moved) => {
                     if (moved.pointerId === event.pointerId) set(valueAt(moved.clientX));
