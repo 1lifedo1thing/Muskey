@@ -3503,6 +3503,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The player's position each time that it was reported anew, by the moment that it starts from. While the stems
+    /// play seconds behind the player, the moment that is heard is where the song was that many seconds ago, which after
+    /// a skip or a seek is still the place before it. 40 seconds cover the 30 of the lyrics delay.
+    private var positionHistory: [(at: Double, track: NowPlaying.Track)] = []
+
+    private func notePosition(_ track: NowPlaying.Track?) {
+        guard let track, track.elapsed != nil else { return }
+        if let last = positionHistory.last?.track, last.song == track.song, last.elapsed == track.elapsed, last.timestamp == track.timestamp,
+           last.rate == track.rate { return }
+        let now = Date().timeIntervalSince1970
+        positionHistory.append((track.timestamp ?? now, track))
+        if let old = positionHistory.lastIndex(where: { $0.at < now - 40 }), old > 0 { positionHistory.removeFirst(old) }
+    }
+
+    /// The moment of `track` that is heard now: where it was `pitch.stemsDelay` seconds ago.
+    private func heardPosition(_ track: NowPlaying.Track?) -> Double? {
+        guard let track, let now = track.position(at: Date()) else { return nil }
+        // Only the player's own reports go in the history, not the HUD's copy of the song.
+        notePosition(nowPlaying.track)
+        let delay = pitch.stemsDelay
+        guard delay > 0.05 else { return now }
+        let then = Date(timeIntervalSinceNow: -delay)
+        guard let past = positionHistory.last(where: { $0.at <= then.timeIntervalSince1970 && $0.track.song == track.song })?.track,
+              let position = past.position(at: then)
+        else { return max(0, now - delay) }
+        return position
+    }
+
     /// What the web remote shows of the HUD: the song that plays, its key and the change, and the Mac's sound output.
     @MainActor private func remoteState() -> WebRemote.State {
         phonePolled()
@@ -3519,8 +3547,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             listening: state != .idle && model.phase == .listening, key: remoteKey(track)?.code, shift: model.shift, relative: model.relative,
             bpm: model.tempo?.bpm, speed: currentSpeed, cover: model.artwork != nil, muted: OutputMute.muted,
             relativeKeys: prefs.relativeKeys, file: playsInFilePlayer ? filePlayer.current?.path : nil,
-            // While the stems play seconds behind the player, the phone shows the moment that is heard, as the lyrics do.
-            position: seeked ?? track?.position(at: Date()).map { max(0, $0 - pitch.stemsDelay) }, duration: track?.duration,
+            // While the stems play seconds behind the player, the phone shows the moment that is heard, as the lyrics do,
+            // and a seek is heard only that much later.
+            position: (pitch.stemsDelay < 0.5 ? seeked : nil) ?? heardPosition(track), duration: track?.duration,
             seekable: model.seekable, mac: Self.macName,
             mutedStems: model.stemsMuted.map { $0.name.lowercased() }.sorted(),
             stemVolumes: Dictionary(uniqueKeysWithValues: model.stemVolumes.map { ($0.key.name.lowercased(), $0.value) }),
@@ -6614,7 +6643,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // A region loop with both ends saves only the region.
         if let loop = model.loop, let end = loop.end, end > loop.start, !loop.coversSong(nowPlaying.track?.duration) { changes.range = loop.start ... end }
-        // A recording from the microphone can be saved as it is, since it lives in Muskey's folder until then.
+        // A recording from the microphone keeps only the parts used for the key, and is saved whole when none is. It
+        // can be saved without other changes, since it lives in Muskey's folder until then.
+        if let recording = model.recording, recordingPath != nil {
+            let parts = recording.regions()
+            if !parts.isEmpty { changes.parts = parts }
+        }
         return changes.isEmpty && model.recording == nil ? nil : changes
     }
 
@@ -6735,9 +6769,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if case .player = job.source, recorded == nil { return startRecording(job) }
         saveActivity = .saving(name: job.name, progress: 0)
         let changes = job.changes
-        log(String(format: "save: %@ as %@, %+d semitones, %.0f%% tempo%@%@%@", job.name, job.format.name, changes.semitones, changes.speed * 100,
+        log(String(format: "save: %@ as %@, %+d semitones, %.0f%% tempo%@%@%@%@", job.name, job.format.name, changes.semitones, changes.speed * 100,
                    changes.stemGains == nil ? "" : ", stems \(changes.stemGains!.map { String(format: "%.2f", $0) }.joined(separator: " "))",
                    changes.range.map { String(format: ", from %.2f s to %.2f s", $0.lowerBound, $0.upperBound) } ?? "",
+                   changes.parts.map { parts in String(format: ", %d parts of %.1f s", parts.count, parts.reduce(0) { $0 + $1.upperBound - $1.lowerBound }) } ?? "",
                    job.tags.cover == nil ? ", no cover" : ", with the cover"))
         // With the stems separated for the output too, the separation of the whole song leaves them half of the time.
         let live = model.stemsEngaged
@@ -7974,6 +8009,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var stemMeterClock: Timer?
+    /// `--log-stems` logs the stems' delay and counters four times a second while they play.
+    private static let logStems = TestFlags.has("--log-stems")
+    private var stemsLoggedAt = Date.distantPast
 
     private var arrivalClear: DispatchWorkItem?
 
@@ -8026,6 +8064,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard stemMeterClock == nil else { return }
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             guard let self else { return }
+            notePosition(nowPlaying.track)
             // The phone's song view closed while the HUD is hidden.
             if !model.shown, !phoneShowsSong { return updateStemMeters(shown: false) }
             // Stems from the cache take over in a moment, with nothing to wait for.
@@ -8049,6 +8088,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // A song from another app gets one waveform per instrument from what its stems play, as its waveform is
             // drawn from what Muskey hears.
             let delay = pitch.stemsDelay
+            if Self.logStems, let counters = pitch.stemsCounters, Date().timeIntervalSince(stemsLoggedAt) >= 0.25 {
+                stemsLoggedAt = Date()
+                log(String(format: "stems: delay %.2f, captured %llu, played %llu, cached %d, position %.2f, HUD's song %.2f, seek target %.2f", delay,
+                           counters.captured, counters.played, pitch.stemsCached ? 1 : 0, nowPlaying.track?.position(at: Date()) ?? -1,
+                           model.track?.position(at: Date()) ?? -1, seekTarget.map { $0.seconds + Date().timeIntervalSince($0.at) } ?? -1), .debug)
+            }
             if progress == nil, !cachedStems, delay > 0, let recorder = liveRecorder, recorder.running {
                 recorder.addStems(levels, delay: delay)
             }
@@ -8576,7 +8621,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if model.lyricsSkipped != lyricsSync.inTranscribedPart { model.lyricsSkipped = lyricsSync.inTranscribedPart }
         let times = lyricsSync.times(at: position) ?? lyrics.lines.map(\.time)
         // The stems and the lyrics delay play the song seconds behind, and the line sung is the one that is heard.
-        let heard = position - pitch.stemsDelay
+        let heard = heardPosition(model.track) ?? position - pitch.stemsDelay
         let waiting = lyricsDelayed ? pitch.delayWaiting.map { Int($0.rounded(.up)) } : nil
         if model.lyricsWaiting != waiting { model.lyricsWaiting = waiting }
         checkSpins()
@@ -9487,6 +9532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the next one that is, and after the last one back to the first. A loop of the whole song does the same, and a
     /// region loop skips the parts in it that aren't music. A part that the person moved the song into plays.
     private func skipOutsideMusic() {
+        notePosition(nowPlaying.track)
         guard micRecorder == nil, let recording = model.recording, playsInFilePlayer, let track = nowPlaying.track, track.playing, model.seekable,
               let now = track.position(at: Date()) else { return lastSkipCheck = nil }
         // A move of the person's that the player hasn't reported yet: the song is still where it was before it.

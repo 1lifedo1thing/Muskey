@@ -190,6 +190,8 @@ final class PitchChanger {
     var spins: UInt32 { shifter.map { ps_spins($0) } ?? 0 }
     /// Seconds that the output plays behind the song, for the stems or the lyrics delay.
     var stemsDelay: Double { shifter.map { ps_stems_delay($0) } ?? 0 }
+    /// The frames captured from the player and the frames of stems played, for `--log-stems`.
+    var stemsCounters: (captured: UInt64, played: UInt64)? { shifter.map { (ps_captured_written($0), ps_stems_played($0)) } }
     /// While the stems are on and the song still plays as it is, waiting for the first separated block: the seconds
     /// since the stems were turned on.
     /// The stems are separated and play: nothing is left to wait for.

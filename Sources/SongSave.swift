@@ -16,6 +16,9 @@ struct SongChanges: Equatable {
     /// The region loop that the save keeps, in seconds of the original song. Nil keeps the whole song. A region alone
     /// changes nothing, so it doesn't make a song worth saving.
     var range: ClosedRange<Double>?
+    /// The parts of a recording from the microphone that are used for the key, in seconds of the original: the save
+    /// joins them and leaves the talk, the noise and the silence between them out. Nil keeps the whole song.
+    var parts: [ClosedRange<Double>]?
 
     var isEmpty: Bool { semitones == 0 && abs(speed - 1) < 0.001 && stemGains == nil }
 }
@@ -154,6 +157,31 @@ struct StereoAudio {
         return StereoAudio(left: Array(left[from ..< to]), right: Array(right[from ..< to]), rate: rate)
     }
 
+    /// The parts from `ranges` (in seconds of this audio) one after the other, each faded in and out over 15 ms where it
+    /// meets another, so the joins don't click.
+    func joining(_ ranges: [ClosedRange<Double>]) -> StereoAudio {
+        let fade = Int(rate * 0.015)
+        var joined = StereoAudio(left: [], right: [], rate: rate)
+        for (index, range) in ranges.enumerated() {
+            var part = cut(range.lowerBound, range.upperBound)
+            let n = min(fade, part.frames / 2)
+            for f in 0 ..< n {
+                let gain = Float(f) / Float(max(1, n))
+                if index > 0 {
+                    part.left[f] *= gain
+                    part.right[f] *= gain
+                }
+                if index < ranges.count - 1 {
+                    part.left[part.frames - 1 - f] *= gain
+                    part.right[part.frames - 1 - f] *= gain
+                }
+            }
+            joined.left += part.left
+            joined.right += part.right
+        }
+        return joined
+    }
+
     /// Without the silence at its end, which a recording has after the song was paused or stopped.
     func trimmingSilentEnd(below threshold: Float = 0.0001) -> StereoAudio {
         let end = left.indices.last { abs(left[$0]) >= threshold || abs(right[$0]) >= threshold }.map { $0 + 1 } ?? 0
@@ -207,7 +235,16 @@ enum SongRender {
             }
             audio = try mixStems(audio, gains: gains, path: path, live: live) { progress($0 * stemsPart) }
         }
-        if let range = changes.range { audio = audio.cut(range.lowerBound - offset, range.upperBound - offset) }
+        // A recording keeps only its parts used for the key, inside the region when there is one.
+        let parts = (changes.parts ?? []).compactMap { part -> ClosedRange<Double>? in
+            let start = max(part.lowerBound, changes.range?.lowerBound ?? 0), end = min(part.upperBound, changes.range?.upperBound ?? .infinity)
+            return start < end ? start - offset ... end - offset : nil
+        }
+        if !parts.isEmpty {
+            audio = audio.joining(parts)
+        } else if let range = changes.range {
+            audio = audio.cut(range.lowerBound - offset, range.upperBound - offset)
+        }
         let pitchScale = pow(2, Double(changes.semitones) / 12)
         return try stretch(audio, timeRatio: 1 / changes.speed, pitchScale: pitchScale) { progress(stemsPart + $0 * (1 - stemsPart)) }
     }
