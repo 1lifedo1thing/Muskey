@@ -9,6 +9,8 @@ struct MicState: Equatable {
     var finishing = false
     /// The microphone didn't start.
     var failed = false
+    /// Space or Pause: nothing is recorded until it resumes.
+    var paused = false
     var hotkey = ""
     /// A phone's microphone records, through the web remote.
     var phone = false
@@ -32,7 +34,7 @@ struct MicState: Equatable {
     }
 
     /// For the menu bar: what the recording hears now.
-    var status: String { failed ? "No input" : current.map(\.title) ?? "Waiting" }
+    var status: String { failed ? "No input" : paused ? "Paused" : current.map(\.title) ?? "Waiting" }
 
     /// Where the sound heard last sits on each sensitivity bar: past this value the bar takes it as its kind. Nil
     /// before the classifier's first window.
@@ -54,6 +56,18 @@ final class MicMeter: ObservableObject {
     /// How far the recording has come, in seconds, with the samples of the last moment.
     @Published var seconds: Double = 0
     private var peakAt = Date.distantPast
+
+    /// Paused: the meter falls to rest, since nothing that the microphone hears is kept.
+    func rest() {
+        level = -100
+        peak = -100
+    }
+
+    /// A new recording starts at zero, or the phone would show the length of the last one until the first samples come.
+    func reset() {
+        rest()
+        seconds = 0
+    }
 
     func take(level: Float, seconds: Double) {
         self.level = level
@@ -98,27 +112,31 @@ struct MicCard: View {
     /// Not observed here: only the orb, the meter and the newest bar redraw with every buffer of samples.
     let meter: MicMeter
     let palette: Palette
+    /// The pointer is over the HUD, where Space, Return and Escape work, and their hints show.
+    let keysActive: Bool
     let stop: () -> Void
     /// Stops and deletes the recording.
     let cancel: () -> Void
+    let pause: () -> Void
     let edit: (RecordingAnalysis) -> Void
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
-                MicOrb(meter: meter, music: mic.current == .music)
+                MicOrb(meter: meter, music: mic.current == .music, paused: mic.paused)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("Recording")
+                        Text(mic.paused ? "Paused" : "Recording")
                             .font(.system(size: 22, weight: .heavy, design: .rounded))
                             .foregroundStyle(palette.ink)
                             .fixedSize()
-                        Text(Self.time(mic.seconds))
-                            .font(.system(size: 15, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(palette.muted)
-                            .contentTransition(.numericText(value: mic.seconds))
+                        if mic.paused {
+                            // The clock blinks while paused, like a recorder's.
+                            clock.phaseAnimator([1, 0.3]) { $0.opacity($1) } animation: { _ in .easeInOut(duration: 0.7) }
+                        } else {
+                            clock
+                        }
                     }
                     keyLine
                 }
@@ -132,11 +150,15 @@ struct MicCard: View {
                     .foregroundStyle(palette.muted)
                 } else {
                     HStack(spacing: 6) {
+                        if !mic.failed {
+                            HUDButton(title: mic.paused ? "Resume" : "Pause", symbol: mic.paused ? "record.circle" : "pause.fill", palette: palette, small: true, action: pause)
+                                .help(mic.paused ? "Resume recording (space)" : "Pause recording (space)")
+                        }
                         HUDButton(title: mic.failed ? "Close" : "Stop", symbol: mic.failed ? "xmark" : "stop.fill", palette: palette, small: true, action: stop)
-                            .help(mic.failed ? "Close" : "Stop recording and play it back (\(mic.hotkey))")
+                            .help(mic.failed ? "Close (↩)" : "Stop recording and play it back (↩ or \(mic.hotkey))")
                         if !mic.failed {
                             HUDButton(title: "Cancel", symbol: "trash", palette: palette, isOn: true, small: true, action: cancel)
-                                .help("Stop recording and delete it")
+                                .help("Stop recording and delete it (esc)")
                         }
                     }
                 }
@@ -154,13 +176,30 @@ struct MicCard: View {
                 analysis.sensitivity = sensitivity
                 edit(analysis)
             }
+            // The keys work only with the pointer over the HUD, so their hints show only then, in a row that keeps its
+            // height so the HUD stays still.
+            KeyHintsRow(hints: mic.failed ? [(["↩", "esc"], "close")]
+                : [(["space"], mic.paused ? "resume" : "pause"), (["↩"], "stop"), (["esc"], "cancel")], palette: palette)
+                .frame(maxWidth: .infinity)
+                .opacity(keysActive && !mic.finishing ? 1 : 0)
+                .animation(.easeOut(duration: 0.15), value: keysActive)
+                .padding(.top, -4)
         }
         .padding(.top, 40)
         .padding(.horizontal, 26)
-        .padding(.bottom, 22)
+        .padding(.bottom, 16)
         .frame(width: 560)
         .animation(.snappy(duration: 0.2), value: mic.current)
         .animation(.snappy(duration: 0.2), value: mic.finishing)
+        .animation(.snappy(duration: 0.2), value: mic.paused)
+    }
+
+    private var clock: some View {
+        Text(Self.time(mic.seconds))
+            .font(.system(size: 15, weight: .semibold, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(palette.muted)
+            .contentTransition(.numericText(value: mic.seconds))
     }
 
     @ViewBuilder private var keyLine: some View {
@@ -223,25 +262,31 @@ struct MicCard: View {
 private struct MicOrb: View {
     @ObservedObject var meter: MicMeter
     let music: Bool
+    /// A paused recording has a grey orb without its halo, since nothing is recorded.
+    var paused = false
     /// The level from 0 to 1, as fast as the meter, which makes the halo pulse like the halos of the instruments.
-    private var level: Double { Double(min(1, max(0, (meter.level + 50) / 50))) }
+    private var level: Double { paused ? 0 : Double(min(1, max(0, (meter.level + 50) / 50))) }
     private static let red = Color(red: 0.93, green: 0.26, blue: 0.24)
+    private static let grey = Color(white: 0.55)
 
     var body: some View {
+        let color = paused ? Self.grey : Self.red
         ZStack {
             Circle()
-                .fill(RadialGradient(colors: [Self.red.opacity(0.55), Self.red.opacity(0)], center: .center, startRadius: 8, endRadius: 30))
+                .fill(RadialGradient(colors: [color.opacity(0.55), color.opacity(0)], center: .center, startRadius: 8, endRadius: 30))
                 .scaleEffect(1 + level * (music ? 0.6 : 0.3))
-                .opacity(music ? 0.45 + level * 0.55 : 0.3 + level * 0.4)
+                .opacity(paused ? 0.15 : music ? 0.45 + level * 0.55 : 0.3 + level * 0.4)
             Circle()
-                .fill(RadialGradient(colors: [Color(red: 1, green: 0.55, blue: 0.5), Self.red], center: UnitPoint(x: 0.38, y: 0.32), startRadius: 1, endRadius: 16))
+                .fill(RadialGradient(colors: [paused ? Color(white: 0.75) : Color(red: 1, green: 0.55, blue: 0.5), color], center: UnitPoint(x: 0.38, y: 0.32),
+                                     startRadius: 1, endRadius: 16))
                 .frame(width: 26, height: 26)
-                .shadow(color: Self.red.opacity(music ? 0.7 : 0.35), radius: 6 + level * 8)
+                .shadow(color: color.opacity(paused ? 0.2 : music ? 0.7 : 0.35), radius: 6 + level * 8)
         }
         .frame(width: 52, height: 52)
         .animation(.easeOut(duration: 0.08), value: level)
         .animation(.easeOut(duration: 0.3), value: music)
-        .accessibilityLabel("Recording")
+        .animation(.easeOut(duration: 0.3), value: paused)
+        .accessibilityLabel(paused ? "Paused" : "Recording")
     }
 }
 
@@ -290,6 +335,9 @@ struct RecordingStrip: View {
                     context.fill(Path(roundedRect: rect, cornerRadius: 5), with: .color(honey.opacity(scheme == .dark ? 0.22 : 0.2)))
                 }
                 let kinds = analysis.kinds()
+                // While recording, the newest quarter seconds wait for the classifier's next window, which a pause
+                // holds back, and they show as not classified yet instead of as noise.
+                let lastScored = live == nil ? kinds.count : analysis.music.lastIndex(where: { $0 >= 0 }) ?? -1
                 if bars {
                     // Bars 2 points wide every 3 points, each as tall as the loudest quarter second in its time. A column
                     // shorter than a quarter second shows the quarter second that it falls in.
@@ -303,8 +351,9 @@ struct RecordingStrip: View {
                             var loudest = first
                             for i in first ..< min(last, kinds.count) where analysis.levels[i] > analysis.levels[loudest] { loudest = i }
                             let h = height(analysis.levels[loudest])
+                            let waiting = first > lastScored && kinds[loudest] != .silence
                             context.fill(Path(roundedRect: CGRect(x: CGFloat(column) * 3, y: (size.height - h) / 2, width: 2, height: h), cornerRadius: 1),
-                                         with: .color(kinds[loudest].color(palette, scheme)))
+                                         with: .color(waiting ? palette.ink.opacity(0.3) : kinds[loudest].color(palette, scheme)))
                         } else if let live, from < live.seconds {
                             // Past the last whole quarter second: the level of the newest samples, not classified yet.
                             let h = height(live.level)

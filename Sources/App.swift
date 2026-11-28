@@ -236,6 +236,7 @@ final class HUDModel: ObservableObject {
     var onMic: () -> Void = {}
     var onMicStop: () -> Void = {}
     var onMicCancel: () -> Void = {}
+    var onMicPause: () -> Void = {}
     /// A change of sensitivity, or a part added to the key or left out, while the microphone records.
     var onMicEdit: (RecordingAnalysis) -> Void = { _ in }
     @Published var micHotkey = ""
@@ -625,7 +626,8 @@ struct HUDView: View {
         Group {
             if let mic = model.mic {
                 // A recording from the microphone takes the whole HUD until it stops.
-                MicCard(mic: mic, meter: model.micMeter, palette: palette, stop: model.onMicStop, cancel: model.onMicCancel, edit: model.onMicEdit)
+                MicCard(mic: mic, meter: model.micMeter, palette: palette, keysActive: model.keysActive, stop: model.onMicStop, cancel: model.onMicCancel,
+                        pause: model.onMicPause, edit: model.onMicEdit)
                     .transition(.opacity)
             } else if let saving = model.saving {
                 // A save takes the whole HUD until it ends, in a compact layout with the record, so nothing else
@@ -2851,6 +2853,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onMic = { [weak self] in self?.toggleMic() }
         model.onMicStop = { [weak self] in self?.stopMic() }
         model.onMicCancel = { [weak self] in self?.cancelMic() }
+        model.onMicPause = { [weak self] in self?.pauseMic(self?.model.mic?.paused != true) }
         model.onMicEdit = { [weak self] in self?.editMic($0) }
         model.onRecordingEdit = { [weak self] in self?.editRecording($0) }
         filePlayer.onActivity = { [weak self] in self?.openActivity = $0 }
@@ -3571,6 +3574,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard micRecorder != nil else { return "Nothing records" }
             cancelMic()
             return nil
+        case "pause", "resume":
+            guard micRecorder != nil, model.mic?.finishing != true else { return "Nothing records" }
+            if model.mic?.failed == true { return "No microphone input" }
+            pauseMic(action.action == "pause")
+            return nil
         case "sensitivity", "toggle":
             let live = micRecorder != nil && model.mic?.finishing != true
             guard var analysis = live ? model.mic?.analysis : recordingPath != nil ? model.recording : nil else {
@@ -3596,9 +3604,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return WebRemote.State.Mic(
             source: mic.phone ? "phone" : "mac", device: mic.device, tried: mic.tried, seconds: model.micMeter.seconds,
             level: Double(model.micMeter.level), heard: mic.current?.rawValue, key: mic.key?.code, heardMusic: mic.heardMusic,
-            finishing: mic.finishing, failed: mic.failed, sensitivity: Self.remoteSensitivity(mic.analysis.sensitivity),
+            finishing: mic.finishing, failed: mic.failed, paused: mic.paused, sensitivity: Self.remoteSensitivity(mic.analysis.sensitivity),
             marks: Dictionary(uniqueKeysWithValues: mic.marks.map { ($0.key.rawValue, ($0.value * 1000).rounded() / 1000) }),
-            parts: Self.remoteParts(mic.analysis)
+            parts: Self.remoteParts(mic.analysis, live: true)
         )
     }
 
@@ -3611,12 +3619,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WebRemote.State.Sensitivity(silence: sensitivity.silence, noise: sensitivity.noise, speech: sensitivity.speech)
     }
 
-    private static func remoteParts(_ analysis: RecordingAnalysis) -> WebRemote.State.Parts {
+    private static func remoteParts(_ analysis: RecordingAnalysis, live: Bool = false) -> WebRemote.State.Parts {
         let pieces = analysis.pieces().map { piece -> [WebRemote.State.PartValue] in
             [.number(piece.range.lowerBound), .number(piece.range.upperBound), .text(piece.kind.rawValue), .number(piece.included ? 1 : 0)]
         }
         let levels = Data(analysis.levels.map { UInt8(min(255, max(0, (($0 + 60) / 60 * 255).rounded()))) })
-        return WebRemote.State.Parts(duration: analysis.duration, pieces: pieces, levels: levels.base64EncodedString())
+        let scored = live ? Double((analysis.music.lastIndex(where: { $0 >= 0 }) ?? -1) + 1) * RecordingAnalysis.cell : nil
+        return WebRemote.State.Parts(duration: analysis.duration, pieces: pieces, levels: levels.base64EncodedString(), scored: scored)
     }
 
     /// The backspins that the Mac's output played, for the phone's record, which spins back whether the HUD shows or not.
@@ -6285,9 +6294,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @discardableResult private func handleKey(_ code: Int, shift: Bool, option: Bool) -> Bool {
         if Self.logKeys { log("key \(code)\(shift ? " shift" : "")\(option ? " option" : "")", .debug) }
         // While the microphone records, the HUD shows the recording alone, and the keys of what it covers would act
-        // out of sight: Space would play a song into the recording. Escape leaves it up, since a recording never runs
-        // without its HUD; Stop and Cancel end it.
-        if model.mic != nil { return true }
+        // out of sight: Space would play a song into the recording. Space pauses or resumes it, Return stops it and
+        // Escape cancels it, and the other keys do nothing.
+        if model.mic != nil {
+            switch code {
+            case kVK_Space: pauseMic(model.mic?.paused != true)
+            case kVK_Return, kVK_ANSI_KeypadEnter: stopMic()
+            case kVK_Escape: cancelMic()
+            default: break
+            }
+            return true
+        }
         // A save in progress leaves the HUD only Escape, which closes it while the save goes on.
         if model.saving != nil {
             if code == kVK_Escape { dismiss() }
@@ -8745,7 +8762,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let keyed = model.key != nil
         let pasteboard = NSPasteboard.general.changeCount
         // A listen that heard silence or found no key still leaves the HUD to play, pause and skip the song.
-        let wanted = model.hovering && model.shown && (model.picking || [.done, .listening, .idle, .silent, .failed].contains(model.phase))
+        let wanted = model.hovering && model.shown && (model.mic != nil || model.picking || [.done, .listening, .idle, .silent, .failed].contains(model.phase))
             && lyricsEditor == nil && !dialogOpen && !loopTyping
         // The lyrics take fewer keys than the key row, so the keys change when the panel does.
         guard wanted == hoverKeys.isEmpty
@@ -8791,8 +8808,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hoverKeysQuestion = LayoutKey.questionMark
         let question = hoverKeysQuestion.map { [($0.code, $0.modifiers)] } ?? []
         if lock != .none {
-            // A recording takes no keys, so they reach the app in front, as they would without the HUD.
-            let keys = lock == .mic ? [] : lock == .shortcuts ? [(kVK_Escape, 0)] + question
+            // A recording takes Space, Return and Escape, and the other keys reach the app in front.
+            let keys = lock == .mic ? [(kVK_Space, 0), (kVK_Return, 0), (kVK_ANSI_KeypadEnter, 0), (kVK_Escape, 0)] : lock == .shortcuts ? [(kVK_Escape, 0)] + question
                 : lock == .opening ? [(kVK_Escape, 0), (kVK_Delete, 0)] : [(kVK_Escape, 0)]
             for (code, modifiers) in keys { add(code, modifiers) }
             // Another song can still be opened in place of the one that opens.
@@ -9330,6 +9347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             log("microphone: pausing Muskey Player while it records")
             filePlayer.pause()
         }
+        model.micMeter.reset()
         var started = RecordingAnalysis(rate: 48000)
         started.sensitivity = prefs.micSensitivity
         model.mic = MicState(analysis: started, hotkey: prefs.micHotkey.symbols, phone: recorder.fromPhone)
@@ -9406,6 +9424,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 open([url])
             }
         }
+    }
+
+    /// Space over the recording HUD, Pause and Resume: while paused, the microphone runs and nothing that it hears is
+    /// kept, and the recording goes on from where it paused.
+    private func pauseMic(_ on: Bool) {
+        guard let recorder = micRecorder, let mic = model.mic, !mic.finishing, !mic.failed, mic.paused != on else { return }
+        model.mic?.paused = on
+        recorder.setPaused(on)
+        if on { model.micMeter.rest() }
+        log(String(format: "microphone: %@ at %.1f s", on ? "paused" : "resumed", model.micMeter.seconds))
+        micStatus = model.mic?.status
+        refreshStatus()
     }
 
     /// Cancel: the recording stops and its files are deleted.

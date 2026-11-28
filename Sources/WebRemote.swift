@@ -159,6 +159,8 @@ struct WebNotes: Encodable {
             let heardMusic: Bool
             let finishing: Bool
             let failed: Bool
+            /// Nothing is recorded until it resumes.
+            let paused: Bool
             let sensitivity: Sensitivity
             /// Where the sound heard last sits on each sensitivity bar, from 0 to 1.
             let marks: [String: Double]
@@ -172,6 +174,8 @@ struct WebNotes: Encodable {
             let pieces: [[PartValue]]
             /// The level of each quarter second, from 0 (−60 dBFS or less) to 255 (0 dBFS), in base64.
             let levels: String
+            /// While recording: the seconds that the classifier has heard, after which the parts aren't known yet.
+            var scored: Double? = nil
         }
 
         enum PartValue: Encodable {
@@ -211,7 +215,7 @@ struct WebNotes: Encodable {
         "chevron.left", "chevron.right", "play.fill", "pause.fill", "macbook", "speaker.wave.2.fill", "speaker.slash.fill",
         "waveform", "music.note.list", "arrow.clockwise", "xmark", "music.note", "ear", "minus", "plus", "gobackward.5", "goforward.5", "iphone",
         "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.down", "arrow.down.app", "square.and.arrow.up", "folder", "gearshape", "arrow.counterclockwise",
-        "mic.fill", "stop.fill", "trash", "speaker.slash.fill", "aqi.medium", "text.bubble.fill",
+        "mic.fill", "stop.fill", "trash", "speaker.slash.fill", "aqi.medium", "text.bubble.fill", "record.circle",
     ]
 
     /// The icon of a running app, 96 pixels square. Only running apps, so the page can't ask what else is installed.
@@ -946,7 +950,7 @@ struct WebLoop: Decodable {
 
 /// Record, Stop, Cancel and the changes of a recording, from the phone.
 struct WebMic: Decodable {
-    /// start, stop, cancel, sensitivity or toggle.
+    /// start, stop, cancel, pause, resume, sensitivity or toggle.
     let action: String
     /// For start: `mac` or `phone`.
     var source: String?
@@ -970,7 +974,7 @@ struct WebMic: Decodable {
         case "start":
             if source == "phone" { return rate.map { $0.isFinite && (8000 ... 192_000).contains($0) } ?? false }
             return source == "mac"
-        case "stop", "cancel": return true
+        case "stop", "cancel", "pause", "resume": return true
         case "sensitivity": return unit(silence) && unit(noise) && unit(speech)
         case "toggle": return at.map { $0.isFinite && $0 >= 0 } ?? false
         default: return false

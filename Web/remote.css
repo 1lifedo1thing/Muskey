@@ -961,7 +961,11 @@ html[data-song-title="cover"] .record:not(.playing):not(.hot) .record-glyph { op
     transition: transform 80ms linear, box-shadow 80ms linear;
 }
 .rec-orb.music span { background: var(--kind-music); box-shadow: 0 0 calc(4px + 22px * var(--glow, 0)) color-mix(in srgb, var(--kind-music) 70%, transparent); }
-.rec-orb.done span { background: var(--muted); box-shadow: none; transform: scale(0.8); }
+.rec-orb.done span, .rec-orb.paused span { background: var(--muted); box-shadow: none; transform: scale(0.8); }
+.rec-orb.paused { background: color-mix(in srgb, var(--muted) 18%, transparent); }
+/* The clock blinks while paused, like a recorder's. */
+.rec-clock.paused b { animation: rec-blink 1.4s ease-in-out infinite; }
+@keyframes rec-blink { 50% { opacity: 0.3; } }
 .rec-clock { display: flex; align-items: center; gap: 10px; }
 .rec-clock b { font-size: 34px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.5px; }
 .rec-key { margin-top: 2px; font-size: 16px; font-weight: 600; color: var(--muted); }
@@ -1015,7 +1019,8 @@ html[data-song-title="cover"] .record:not(.playing):not(.hot) .record-glyph { op
     box-shadow: 0 1px 4px rgb(0 0 0 / 0.25), 0 0 0 0.5px rgb(0 0 0 / 0.1);
 }
 .sense-mark { position: absolute; top: 12px; width: 2px; height: 20px; margin-left: -1px; border-radius: 1px; background: var(--ink); opacity: 0.55; }
-.rec-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.rec-buttons { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; gap: 10px; }
+.rec-buttons [hidden] { display: none; }
 .button.danger { background: var(--red-tint); color: var(--red-text); }
 .rec-buttons .icon { width: 16px; height: 16px; }
 .rec-finishing { text-align: center; font-size: 15px; font-weight: 650; color: var(--muted); }

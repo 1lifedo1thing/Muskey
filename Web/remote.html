@@ -60,7 +60,7 @@
         <div class="label">Record</div>
         <div class="card">
             <button class="row open-row" id="record-mac"><span class="icon" style="--symbol: url(/api/symbol/mic.fill)"></span><span class="grow label-text">Mac microphone</span><span class="icon chevron"></span></button>
-            <button class="row open-row" id="record-phone"><span class="icon" style="--symbol: url(/api/symbol/iphone)"></span><span class="grow"><span class="label-text">This phone</span><span class="row-hint" id="record-phone-hint" hidden>Works at the HTTPS link</span></span><span class="icon chevron"></span></button>
+            <button class="row open-row" id="record-phone"><span class="icon" style="--symbol: url(/api/symbol/iphone)"></span><span class="grow"><span class="label-text">This phone</span><span class="row-hint" id="record-phone-hint" hidden>Needs HTTPS</span></span><span class="icon chevron"></span></button>
         </div>
         <div class="error-line" id="record-error" hidden></div>
     </section>
@@ -106,6 +106,7 @@
         <canvas class="rec-strip" id="rec-strip" aria-label="Parts used for the key"></canvas>
         <div class="card padded sensitivity" id="rec-sensitivity"></div>
         <div class="rec-buttons">
+            <button class="button big" id="rec-pause"><span class="icon" id="rec-pause-icon" style="--symbol: url(/api/symbol/pause.fill)"></span><span class="label-text" id="rec-pause-label">Pause</span></button>
             <button class="button big primary" id="rec-stop"><span class="icon" style="--symbol: url(/api/symbol/stop.fill)"></span><span class="label-text">Stop</span></button>
             <button class="button big danger" id="rec-cancel"><span class="icon" style="--symbol: url(/api/symbol/trash)"></span><span class="label-text">Cancel</span></button>
         </div>

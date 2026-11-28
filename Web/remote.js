@@ -553,7 +553,8 @@
             $("now-title").textContent = "Recording";
             $("now-artist").textContent = state.mic.device || "";
             const pills = $("now-pills");
-            pills.replaceChildren(pill(`${recordClock(state.mic.seconds)} · ${KIND_TITLES[state.mic.heard] ?? "Waiting"}`, "recording"));
+            const heard = state.mic.paused ? "Paused" : KIND_TITLES[state.mic.heard] ?? "Waiting";
+            pills.replaceChildren(pill(`${recordClock(state.mic.seconds)} · ${heard}`, "recording"));
             const key = parseKey(state.mic.key);
             if (key) pills.append(pill(keyName(key)));
             if (nowCover !== "mic") {
@@ -3488,7 +3489,7 @@
             /** The phone's microphone starts, then the Mac's recording; the first samples wait for the Mac's answer. */
             async start(onEnd) {
                 if (active) return;
-                if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error("The phone's microphone works at the HTTPS link");
+                if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error("The phone's microphone needs HTTPS");
                 ended = onEnd;
                 if (navigator.audioSession) navigator.audioSession.type = "play-and-record";
                 // Made in the tap, which iOS needs before it lets the audio run.
@@ -3580,6 +3581,8 @@
     let recordStopping = false;
     let recordCancelled = false;
     let recordPoll = null;
+    /** The paused state that this phone asked for, until the Mac's state shows it. */
+    let recordPausing = null;
 
     function openRecord() {
         if (open) {
@@ -3674,6 +3677,20 @@
         refreshState();
     }
 
+    async function pauseRecording() {
+        const pause = !(recordPausing ?? Boolean(state?.mic?.paused));
+        recordPausing = pause;
+        drawRecord();
+        try {
+            await api("/api/mic", { action: pause ? "pause" : "resume" });
+            await refreshState().catch(() => {});
+        } catch (error) {
+            recordFailed(error.message);
+        }
+        recordPausing = null;
+        drawRecord();
+    }
+
     async function cancelRecording() {
         recordStopping = true;
         recordCancelled = true;
@@ -3706,6 +3723,7 @@
         const finishing = Boolean(mic?.finishing) || recordStopping || !mic;
         $("rec-stop").hidden = finishing || false;
         $("rec-cancel").hidden = finishing || Boolean(mic?.failed);
+        $("rec-pause").hidden = finishing || Boolean(mic?.failed);
         $("rec-finishing").hidden = !finishing;
         if (!mic) {
             // The recording ended: it plays on the Mac once its song file is written, and the song view shows it.
@@ -3726,10 +3744,16 @@
             return;
         }
         recordEnded = 0;
+        // A Pause or Resume that was just tapped shows at once, before the Mac's state says so.
+        const paused = recordPausing ?? Boolean(mic.paused);
         $("rec-time").textContent = recordClock(mic.seconds);
+        $("rec-time").parentElement.classList.toggle("paused", paused);
+        $("rec-pause-label").textContent = paused ? "Resume" : "Pause";
+        $("rec-pause-icon").style.setProperty("--symbol", `url(/api/symbol/${paused ? "record.circle" : "pause.fill"})`);
+        $("rec-orb").classList.toggle("paused", paused);
         const heard = $("rec-heard");
-        heard.textContent = mic.failed ? "No input" : KIND_TITLES[mic.heard] ?? "Waiting";
-        heard.className = `pill${mic.heard ? ` kind-${mic.heard}` : ""}`;
+        heard.textContent = mic.failed ? "No input" : paused ? "Paused" : KIND_TITLES[mic.heard] ?? "Waiting";
+        heard.className = `pill${mic.heard && !paused ? ` kind-${mic.heard}` : ""}`;
         const key = parseKey(mic.key);
         const keyLine = $("rec-key");
         keyLine.replaceChildren();
@@ -3739,7 +3763,7 @@
         const device = $("rec-device");
         device.className = `rec-device${mic.failed || mic.tried ? " failed" : ""}`;
         device.textContent = mic.failed ? "No microphone input" : mic.tried ? `${mic.tried} unavailable → ${mic.device}` : mic.device;
-        drawLevel(phoneMic.active ? phoneMic.level : mic.level, mic.heard === "music");
+        drawLevel(paused ? -100 : phoneMic.active ? phoneMic.level : mic.level, !paused && mic.heard === "music");
         drawParts($("rec-strip"), mic.parts, true);
         drawSense(recordRows, mic.sensitivity, mic.marks, mic.heard);
     }
@@ -3775,6 +3799,7 @@
             while (span < parts.duration) span *= 2;
         }
         const colors = Object.fromEntries(Object.keys(KIND_TITLES).map((kind) => [kind, cssColor(`--kind-${kind}`)]));
+        const ink = cssColor("--ink");
         const xOf = (time) => (time / span) * box.width;
         if (!live) {
             // The line under the waveform: each part in its colour, the music used for the key solid.
@@ -3800,8 +3825,10 @@
             while (piece < parts.pieces.length - 1 && parts.pieces[piece][1] <= from) piece++;
             const [, , kind, used] = parts.pieces[piece] ?? [0, 0, "silence", 0];
             const height = Math.max(2, ((loudest / 255) ** 1.4) * (box.height - 12));
-            context.globalAlpha = used ? 1 : 0.55;
-            context.fillStyle = used ? colors.music : colors[kind];
+            // The newest quarter seconds wait for the next window of the Mac's classifier, which a pause holds back.
+            const waiting = parts.scored !== undefined && from >= parts.scored && kind !== "silence";
+            context.globalAlpha = used ? 1 : waiting ? 0.3 : 0.55;
+            context.fillStyle = used ? colors.music : waiting ? ink : colors[kind];
             context.beginPath();
             context.roundRect(x, (box.height - height) / 2, step - 1, height, 1);
             context.fill();
@@ -3917,6 +3944,7 @@
     });
     $("record-mac").onclick = () => startRecording("mac");
     $("record-phone").onclick = () => startRecording("phone");
+    $("rec-pause").onclick = pauseRecording;
     $("rec-stop").onclick = stopRecording;
     $("rec-cancel").onclick = cancelRecording;
     $("record-close").onclick = () => history.back();

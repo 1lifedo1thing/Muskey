@@ -504,6 +504,10 @@ final class MicRecorder: @unchecked Sendable {
     private var restartsSinceSound = 0
     private var stalled = false
     private var stopped = false
+    /// Paused: the microphone keeps running, and what it hears isn't kept until the recording resumes.
+    private var paused = false
+    /// How far a phone's frames run ahead of the recording, by what it sent while the recording was paused.
+    private var phoneOffset: Int64 = 0
 
     /// The microphone that records, by its name.
     private(set) var deviceName = ""
@@ -797,6 +801,13 @@ final class MicRecorder: @unchecked Sendable {
         vDSP_vsmul(samples, 1, &scale, &samples, 1, vDSP_Length(samples.count))
         return queue.sync { [self] in
             guard !stopped, handle != nil else { return false }
+            if paused {
+                // The phone records on while paused, and the recording goes on after the last of it when it resumes.
+                lastSamples = Date()
+                phoneOffset = max(phoneOffset, frame + Int64(samples.count) - frames)
+                return true
+            }
+            let frame = frame - phoneOffset
             if frame > frames {
                 take([Float](repeating: 0, count: min(Int(frame - frames), Int(rate * 10))))
             } else if frame < frames {
@@ -814,6 +825,7 @@ final class MicRecorder: @unchecked Sendable {
         guard !stopped, !stalled, let handle else { return }
         lastSamples = Date()
         restartsSinceSound = 0
+        if paused { return }
         do {
             try samples.withUnsafeBytes { try handle.write(contentsOf: $0) }
         } catch {
@@ -890,6 +902,19 @@ final class MicRecorder: @unchecked Sendable {
         queue.async { [self] in
             analysis.sensitivity = sensitivity
             publish()
+        }
+    }
+
+    /// Pauses or resumes. What was recorded is written to disk at the pause, which may last long.
+    func setPaused(_ on: Bool) {
+        queue.async { [self] in
+            guard !stopped, paused != on else { return }
+            paused = on
+            guard on, let handle else { return }
+            try? handle.synchronize()
+            lastSync = Date()
+            RecordingStore.save(analysis, base: base)
+            lastSave = Date()
         }
     }
 
