@@ -64,6 +64,8 @@ enum OpenActivity: Equatable {
     case saveFailed(name: String)
     /// A recording from the microphone that a crash cut short was written as a song file, and Play plays it.
     case recovered(name: String)
+    /// A recording from the microphone couldn't be written as a song file, and Retry tries again.
+    case recordingFailed(name: String)
 }
 
 /// Plays the songs that Muskey opens: files, links to audio and video files, and pages that yt-dlp downloads from.

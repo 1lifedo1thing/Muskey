@@ -591,7 +591,8 @@ struct HUDView: View {
 
     /// The ✕ closes the HUD while it stays up: with the key row, a listen, its result, or nothing playing. A failed
     /// listen closes by itself.
-    private var closable: Bool { model.mic != nil || model.picking || model.opening != nil || [.listening, .done, .idle].contains(model.phase) }
+    /// A recording has no ✕: it never runs on without its HUD, and Stop and Cancel end it.
+    private var closable: Bool { model.mic == nil && (model.picking || model.opening != nil || [.listening, .done, .idle].contains(model.phase)) }
     private var showsSave: Bool { model.mic == nil && showsStrip && model.saving == nil && model.opening == nil && !model.shortcuts && !focus && model.savable && !(model.card && model.queueShown) }
 
     /// The large lyrics take the place of either layout.
@@ -2854,7 +2855,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         activityPill.onRetry = { [weak self] in
             guard let self else { return }
-            if openActivity == nil, case .saveFailed = saveActivity { retrySave() } else { filePlayer.retry() }
+            if openActivity == nil, case .saveFailed = saveActivity { return retrySave() }
+            if openActivity == nil, case .recordingFailed = saveActivity {
+                saveActivity = nil
+                return recoverRecordings()
+            }
+            filePlayer.retry()
         }
         activityPill.onInstall = { [weak self] in self?.filePlayer.installDownloader() }
         activityPill.onDismiss = { [weak self] in
@@ -2953,7 +2959,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             guard let self, event.window === panel else { return event }
             // A save in progress leaves the stems and the songs as they are, and so do the shortcuts, which hide them.
-            if model.saving != nil || model.opening != nil || model.shortcuts { return nil }
+            // A recording leaves the songs, the stems and the speed as they are, since they would be recorded too.
+            if model.saving != nil || model.opening != nil || model.shortcuts || model.mic != nil { return nil }
             // The list of the queue scrolls, and takes the sideways swipes that remove a song or play it next.
             if overQueue(event) { return event }
             // ⌘ with a scroll over the waveform zooms it, fingers up zooming in.
@@ -3286,6 +3293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WebRemote.shared.transport = { [weak self] in self?.remoteTransport($0) }
         WebRemote.shared.songShown = { [weak self] in self?.remoteSongShown() }
         WebRemote.shared.loop = { [weak self] in self?.remoteLoop($0) }
+        WebRemote.shared.mic = { [weak self] in self?.remoteMic($0) }
         WebRemote.shared.volume = { [weak self] stem, volume in self?.setStemVolume(stem, (volume * 100).rounded() / 100) }
         WebRemote.shared.waveform = { [weak self] in self?.model.wave.waveform }
         WebRemote.shared.waveLanes = { [weak self] in self?.remoteLanes($0) ?? [] }
@@ -3301,6 +3309,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Plays the inputs of the tool in the HUD, or listens to the song that plays now, and applies the changes once
     /// the song plays and its key is known: the key, the speed, the region loop, the stems and the notes window.
     @MainActor private func cliPlay(_ request: CLIRequest, job: CLIJob) {
+        // A song that plays while the microphone records would be recorded too, and the HUD shows the recording.
+        if micRecorder != nil { return job.fail("the Mac is recording. Stop the recording first") }
         // From the phone with Settings > Remote > Hide HUD for phone actions on: the HUD runs without its window until the job ends,
         // unless it was already up on the Mac.
         if request.headless == true, state == .idle || panel.headless {
@@ -3507,6 +3517,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             stemVolumes: Dictionary(uniqueKeysWithValues: model.stemVolumes.map { ($0.key.name.lowercased(), $0.value) }),
             recordingDenied: AudioCapturePermission.status == .denied ? true : nil,
             loop: model.loop.map { WebRemote.State.Loop(start: $0.start, end: $0.end) },
+            mic: remoteMicState(), recording: remoteRecordingState(),
             // Changes when more of the song is heard, and when the phone's waveforms per instrument change or fill in.
             wave: model.wave.waveform.map { wave in
                 remoteLanes(wave).reduce(wave.levels.count &* 7919 &+ wave.levels.reduce(0) { $0 + ($1 > 0 ? 1 : 0) }) { hash, stem in
@@ -3520,6 +3531,86 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return false
             }())
         )
+    }
+
+    /// Record, Stop, Cancel and the changes of a recording from the phone. Answers why the Mac did nothing, or nil.
+    @MainActor private func remoteMic(_ action: WebMic) -> String? {
+        switch action.action {
+        case "start":
+            if micRecorder != nil { return model.mic?.phone == true ? "A phone already records on the Mac" : "The Mac already records" }
+            if action.source == "phone", let rate = action.rate {
+                log("remote: recording from the microphone of \(action.deviceName) at \(Int(rate)) Hz")
+                startMic(phone: (rate, action.deviceName), headless: WebRemote.headless == true)
+                WebRemote.phoneToken.withLock { $0 = action.token }
+                return nil
+            }
+            if Self.stringOption("--mic-file") == nil {
+                switch AVCaptureDevice.authorizationStatus(for: .audio) {
+                case .authorized: break
+                case .notDetermined:
+                    AVCaptureDevice.requestAccess(for: .audio) { _ in }
+                    return "Allow Muskey to use the microphone on the Mac, then press Record again"
+                default:
+                    return "Muskey isn't allowed to use the Mac's microphone. Allow it on the Mac in System Settings > Privacy & Security > Microphone"
+                }
+            }
+            log("remote: recording from the Mac's microphone")
+            startMic(headless: WebRemote.headless == true)
+            return nil
+        case "stop":
+            guard micRecorder != nil else { return "Nothing records" }
+            stopMic()
+            return nil
+        case "cancel":
+            guard micRecorder != nil else { return "Nothing records" }
+            cancelMic()
+            return nil
+        case "sensitivity", "toggle":
+            let live = micRecorder != nil && model.mic?.finishing != true
+            guard var analysis = live ? model.mic?.analysis : recordingPath != nil ? model.recording : nil else {
+                return "No recording plays"
+            }
+            if action.action == "toggle", let at = action.at {
+                analysis.toggle(at: at)
+            } else {
+                analysis.sensitivity = RecordingSensitivity(silence: action.silence ?? analysis.sensitivity.silence,
+                                                            noise: action.noise ?? analysis.sensitivity.noise,
+                                                            speech: action.speech ?? analysis.sensitivity.speech)
+            }
+            if live { editMic(analysis) } else { editRecording(analysis) }
+            return nil
+        default:
+            return "Unknown action"
+        }
+    }
+
+    /// The recording for the phone while a microphone records.
+    @MainActor private func remoteMicState() -> WebRemote.State.Mic? {
+        guard let mic = model.mic else { return nil }
+        return WebRemote.State.Mic(
+            source: mic.phone ? "phone" : "mac", device: mic.device, tried: mic.tried, seconds: model.micMeter.seconds,
+            level: Double(model.micMeter.level), heard: mic.current?.rawValue, key: mic.key?.code, heardMusic: mic.heardMusic,
+            finishing: mic.finishing, failed: mic.failed, sensitivity: Self.remoteSensitivity(mic.analysis.sensitivity),
+            marks: Dictionary(uniqueKeysWithValues: mic.marks.map { ($0.key.rawValue, ($0.value * 1000).rounded() / 1000) }),
+            parts: Self.remoteParts(mic.analysis)
+        )
+    }
+
+    @MainActor private func remoteRecordingState() -> WebRemote.State.Recording? {
+        guard let recording = model.recording, recordingPath != nil, playsInFilePlayer else { return nil }
+        return WebRemote.State.Recording(sensitivity: Self.remoteSensitivity(recording.sensitivity), parts: Self.remoteParts(recording))
+    }
+
+    private static func remoteSensitivity(_ sensitivity: RecordingSensitivity) -> WebRemote.State.Sensitivity {
+        WebRemote.State.Sensitivity(silence: sensitivity.silence, noise: sensitivity.noise, speech: sensitivity.speech)
+    }
+
+    private static func remoteParts(_ analysis: RecordingAnalysis) -> WebRemote.State.Parts {
+        let pieces = analysis.pieces().map { piece -> [WebRemote.State.PartValue] in
+            [.number(piece.range.lowerBound), .number(piece.range.upperBound), .text(piece.kind.rawValue), .number(piece.included ? 1 : 0)]
+        }
+        let levels = Data(analysis.levels.map { UInt8(min(255, max(0, (($0 + 60) / 60 * 255).rounded()))) })
+        return WebRemote.State.Parts(duration: analysis.duration, pieces: pieces, levels: levels.base64EncodedString())
     }
 
     /// The backspins that the Mac's output played, for the phone's record, which spins back whether the HUD shows or not.
@@ -3687,6 +3778,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Mac does nothing instead of the reverse.
         case "play", "pause":
             let playing = remotePlaying(nowPlaying.track) ?? false
+            // A song that plays while the microphone records would be recorded too.
+            if micRecorder != nil, request.action == "play" { return "The Mac is recording. Stop the recording first" }
             if request.action == "play" ? !playing || model.phase == .idle : playing { playPause() }
         case "back", "forward":
             guard model.seekable, songRecording == nil else { return Self.cantMove }
@@ -5441,7 +5534,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Quitting while the lyrics show keeps the words heard and the lines written so far, as closing the HUD does.
     func applicationWillTerminate(_: Notification) {
         // A recording keeps its samples on disk and becomes a song file at the next launch.
-        micRecorder?.flush()
+        // A recording that is being written as a song file already is on disk, and the next launch finishes it.
+        if model.mic?.finishing != true { micRecorder?.flush() }
         restoreRemoteMute()
         filePlayer.stop()
         cancelAutoListen()
@@ -5494,8 +5588,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// While a pitch change runs or a key is kept, the hotkey opens the key picker instead of starting another listen.
     private func toggle() {
-        // While the microphone records, the hotkey brings its HUD back.
-        if micRecorder != nil { return showMic() }
+        // While the microphone records, the hotkey brings its HUD back, also one that a phone hid.
+        if micRecorder != nil {
+            if panel.headless, micHeadless {
+                micHeadless = false
+                panel.headless = false
+                log("the HUD that recorded hidden for the phone shows")
+            }
+            return showMic()
+        }
         if state != .idle, panel.headless { return revealHeadless() }
         switch state {
         case .idle: (pitch.running && changesNeedPitch) || keptKey != nil ? pickKey() : start()
@@ -6177,6 +6278,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// registers. Returns false for a key it doesn't use.
     @discardableResult private func handleKey(_ code: Int, shift: Bool, option: Bool) -> Bool {
         if Self.logKeys { log("key \(code)\(shift ? " shift" : "")\(option ? " option" : "")", .debug) }
+        // While the microphone records, the HUD shows the recording alone, and the keys of what it covers would act
+        // out of sight: Space would play a song into the recording. Escape leaves it up, since a recording never runs
+        // without its HUD; Stop and Cancel end it.
+        if model.mic != nil { return true }
         // A save in progress leaves the HUD only Escape, which closes it while the save goes on.
         if model.saving != nil {
             if code == kVK_Escape { dismiss() }
@@ -8607,7 +8712,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hoverKeysLock = HoverKeysLock.none
     /// The key that types ? in the keyboard layout that was selected when the keys were registered.
     private var hoverKeysQuestion: LayoutKey?
-    private enum HoverKeysLock { case none, saving, opening, shortcuts }
+    private enum HoverKeysLock { case none, saving, opening, shortcuts, mic }
     private var overRecordChange: AnyCancellable?
     private var loopEndChange: AnyCancellable?
     private var waveHoverChange: AnyCancellable?
@@ -8627,7 +8732,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if settingsWanted != (settingsKey != nil) {
             settingsKey = settingsWanted ? try? HotKey(keyCode: kVK_ANSI_Comma, modifiers: cmdKey, action: { [weak self] in self?.showSettings() }) : nil
         }
-        let lock: HoverKeysLock = model.saving != nil ? .saving : model.opening != nil ? .opening : model.shortcuts ? .shortcuts : .none
+        let lock: HoverKeysLock = model.mic != nil ? .mic : model.saving != nil ? .saving : model.opening != nil ? .opening
+            : model.shortcuts ? .shortcuts : .none
         // A listen that has no estimate yet leaves the HUD without a key. The keys that play, skip and move the song
         // work from the start, and the ones that change the key, the instruments or the tempo wait for the key.
         let keyed = model.key != nil
@@ -8679,7 +8785,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hoverKeysQuestion = LayoutKey.questionMark
         let question = hoverKeysQuestion.map { [($0.code, $0.modifiers)] } ?? []
         if lock != .none {
-            let keys = lock == .shortcuts ? [(kVK_Escape, 0)] + question : lock == .opening ? [(kVK_Escape, 0), (kVK_Delete, 0)] : [(kVK_Escape, 0)]
+            // A recording takes no keys, so they reach the app in front, as they would without the HUD.
+            let keys = lock == .mic ? [] : lock == .shortcuts ? [(kVK_Escape, 0)] + question
+                : lock == .opening ? [(kVK_Escape, 0), (kVK_Delete, 0)] : [(kVK_Escape, 0)]
             for (code, modifiers) in keys { add(code, modifiers) }
             // Another song can still be opened in place of the one that opens.
             if lock == .opening {
@@ -9154,17 +9262,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func startMic() {
+    /// A recording started from the phone with Settings > Remote > Hide HUD for phone actions on, which records with the
+    /// HUD hidden until someone at the Mac asks for it.
+    private var micHeadless = false
+
+    /// Starts recording from the Mac's microphone, or from a phone's when `phone` gives its rate and name. `headless`
+    /// keeps the HUD hidden, for a recording that a phone started while the HUD was closed.
+    private func startMic(phone: (rate: Double, name: String)? = nil, headless: Bool = false) {
         guard micRecorder == nil else { return }
-        if state != .idle { dismiss() }
-        // A song from Muskey Player, like the last recording, would be recorded too.
-        if playsInFilePlayer, nowPlaying.track?.playing == true {
-            log("microphone: pausing Muskey Player while it records")
-            filePlayer.pause()
+        let source: MicRecorder.Source = if let phone {
+            .phone(rate: phone.rate, name: phone.name)
+        } else if let file = Self.stringOption("--mic-file") {
+            .file(file, speed: Self.stringOption("--mic-speed").flatMap(Double.init) ?? 1)
+        } else {
+            .microphone(uid: Self.stringOption("--mic-device") ?? prefs.micDevice, name: prefs.micDeviceName.isEmpty ? nil : prefs.micDeviceName)
         }
-        let recorder = MicRecorder(sensitivity: prefs.micSensitivity)
+        let recorder = MicRecorder(source: source, sensitivity: prefs.micSensitivity)
         recorder.onUpdate = { [weak self] analysis, seconds in
-            guard let self, micRecorder === recorder, model.mic != nil else { return }
+            guard let self, micRecorder === recorder, model.mic != nil, model.mic?.finishing != true else { return }
             model.mic?.analysis = analysis
             model.mic?.seconds = seconds
             if model.mic?.status != micStatus {
@@ -9180,10 +9295,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, micRecorder === recorder, peak >= 0.0005, let key = DetectedKey(result) else { return }
             model.mic?.key = key
         }
+        recorder.onDevice = { [weak self] name, lost in
+            guard let self, micRecorder === recorder else { return }
+            model.mic?.device = name
+            model.mic?.tried = lost
+        }
+        recorder.onStall = { [weak self] reason in
+            guard let self, micRecorder === recorder else { return }
+            log("microphone: \(reason), stopping and keeping the recording", .error)
+            stopMic()
+        }
+        // Set before the HUD that shows closes, so its close starts no automatic listen.
         micRecorder = recorder
-        model.mic = MicState(analysis: RecordingAnalysis(rate: 48000), hotkey: prefs.micHotkey.symbols)
-        recorder.start(file: Self.stringOption("--mic-file"), deviceUID: Self.stringOption("--mic-device") ?? prefs.micDevice,
-                       deviceName: prefs.micDeviceName.isEmpty ? nil : prefs.micDeviceName) { [weak self] error in
+        recordingRedetect?.cancel()
+        if recorder.fromPhone { WebRemote.phoneRecorder.withLock { $0 = recorder } }
+        if headless, state == .idle || panel.headless {
+            if !panel.headless { log("the HUD runs hidden for the phone") }
+            panel.headless = true
+            micHeadless = true
+        } else if !headless, panel.headless {
+            // Started at the Mac while a phone's request ran with the HUD hidden: the recording shows.
+            panel.headless = false
+            log("the HUD that ran hidden for the phone shows for the recording")
+        }
+        if state != .idle { dismiss() }
+        // A song from Muskey Player, like the last recording, would be recorded too.
+        if playsInFilePlayer, nowPlaying.track?.playing == true {
+            log("microphone: pausing Muskey Player while it records")
+            filePlayer.pause()
+        }
+        var started = RecordingAnalysis(rate: 48000)
+        started.sensitivity = prefs.micSensitivity
+        model.mic = MicState(analysis: started, hotkey: prefs.micHotkey.symbols, phone: recorder.fromPhone)
+        recorder.start { [weak self] error in
             guard let self, micRecorder === recorder else { return }
             if let error {
                 model.mic?.failed = true
@@ -9210,6 +9354,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.present()
     }
 
+    /// The recorder is gone: the HUD, the menu bar and the phone stop showing it.
+    private func endMic() {
+        if let recorder = micRecorder, recorder.fromPhone {
+            WebRemote.phoneRecorder.withLock { if $0 === recorder { $0 = nil } }
+            WebRemote.phoneToken.withLock { $0 = nil }
+        }
+        micRecorder = nil
+        micStatus = nil
+        model.mic = nil
+        refreshStatus()
+    }
+
+    /// A recording that ran with the HUD hidden ended without a song to play: the hidden HUD closes.
+    private func endHeadlessMic() {
+        guard micHeadless else { return }
+        micHeadless = false
+        if headlessJobs == 0 { panel.headless = false }
+    }
+
     /// Stops the recording and plays it in Muskey Player once its song file is written.
     private func stopMic() {
         guard let recorder = micRecorder, model.mic?.finishing != true else { return }
@@ -9217,34 +9380,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log("microphone: stopping")
         let failed = model.mic?.failed == true
         recorder.stop { [weak self] url, analysis in
-            guard let self else { return }
-            micRecorder = nil
-            micStatus = nil
+            guard let self, micRecorder === recorder else { return }
+            endMic()
             if !failed { prefs.micSensitivity = analysis.sensitivity }
-            model.mic = nil
-            refreshStatus()
             guard let url else {
                 if analysis.duration > 0 {
-                    log("microphone: the recording couldn't be written as a song file; its samples stay for the next launch", .error)
+                    log("microphone: the recording couldn't be written as a song file; its samples stay for Retry and the next launch", .error)
+                    saveActivity = .recordingFailed(name: recorder.base)
                 }
-                return dismiss()
+                dismiss()
+                return endHeadlessMic()
             }
             log(String(format: "microphone: %.1f s in %@, %d parts of music", analysis.duration, url.lastPathComponent, analysis.regions().count))
-            open([url])
+            if micHeadless {
+                // Played like a song sent from the phone, which keeps the HUD hidden until it plays.
+                micHeadless = false
+                MainActor.assumeIsolated { _ = CLIService.shared.handle(CLIRequest(command: .play, inputs: [url.path], headless: true)) }
+            } else {
+                open([url])
+            }
         }
     }
 
     /// Cancel: the recording stops and its files are deleted.
     private func cancelMic() {
         guard let recorder = micRecorder, model.mic?.finishing != true else { return }
+        model.mic?.finishing = true
         log("microphone: cancelled, deleting \(recorder.base)")
         recorder.cancel { [weak self] in
-            guard let self else { return }
-            micRecorder = nil
-            micStatus = nil
-            model.mic = nil
-            refreshStatus()
+            guard let self, micRecorder === recorder else { return }
+            endMic()
             dismiss()
+            endHeadlessMic()
         }
     }
 
@@ -9262,6 +9429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard path != recordingPath else { return }
         recordingPath = path
         model.recording = path.flatMap(RecordingStore.analysis(forSong:))
+        if model.recording != nil, let path { RecordingStore.touch(forSong: path) }
         model.recordingHeard.ranges = []
         recordingSkip?.invalidate()
         recordingSkip = nil
@@ -9295,7 +9463,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // After a pause, the song goes on from where it stopped, unless it was moved while paused.
         let resumed = last == nil && (model.recordingHeard.ranges.last.map { abs(now - $0.upperBound) < 0.5 } ?? false)
         if jumped || (last == nil && !resumed) { model.recordingHeard.reset(at: now) } else { model.recordingHeard.extend(to: now) }
-        let regions = recording.regions()
+        var regions = recording.regions()
+        // A region loop keeps to the music inside it, and plays as it is when it holds none.
+        if let loop = model.loop, let end = loop.end {
+            regions = regions.compactMap { region in
+                let start = max(region.lowerBound, loop.start), stop = min(region.upperBound, end)
+                return start < stop ? start ... stop : nil
+            }
+        }
         guard let first = regions.first else { return }
         // Music that runs to the end of the file goes back a little before it, before the player stops or moves on.
         let ending = regions.last.map { $0.upperBound >= (track.duration ?? .infinity) - 0.3 && now >= $0.upperBound - 0.25 } ?? false
@@ -9328,7 +9503,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         RecordingStore.save(analysis, forSong: path)
         prefs.micSensitivity = analysis.sensitivity
         recordingRedetect?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.redetect() }
+        // Read only while the HUD shows the recording: a closed HUD would open again for the listen.
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, state != .idle, micRecorder == nil, recordingPath != nil else { return }
+            redetect()
+        }
         recordingRedetect = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
     }

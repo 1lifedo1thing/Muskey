@@ -924,3 +924,99 @@ html[data-song-title="cover"] .record:not(.playing):not(.hot) .record-glyph { op
 .record.rewinding .label .cover { filter: brightness(0.5) blur(3px); transform: scale(1.08); }
 .record.rewinding .record-glyph, .record.rewinding .on-disc, .record.rewinding .spindle { opacity: 0; }
 .on-disc { transition: opacity 0.2s; }
+
+/* Recording: a red orb that glows with the level, the clock and what is heard, the parts as they come in, the
+   sensitivity of each kind, and Stop and Cancel. The kinds take the HUD's colours: honey music, lime speech, red noise
+   and blue silence. */
+:root {
+    --kind-music: oklch(0.84 0.13 74);
+    --kind-speech: oklch(0.7 0.17 128);
+    --kind-noise: oklch(0.62 0.2 27);
+    --kind-silence: oklch(0.64 0.1 250);
+    --rec: oklch(0.62 0.22 25);
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --kind-speech: oklch(0.82 0.17 128);
+        --kind-noise: oklch(0.72 0.17 25);
+        --kind-silence: oklch(0.74 0.09 250);
+        --rec: oklch(0.68 0.21 25);
+    }
+}
+.row-hint { display: block; margin-top: 2px; font-size: 13px; font-weight: 500; color: color-mix(in srgb, var(--muted) 75%, transparent); }
+.open-row:disabled { opacity: 0.55; }
+.open-row:disabled > .icon:first-child { color: var(--muted); }
+#record-mac > .icon:first-child, #record-phone > .icon:first-child { color: var(--rec); }
+.rec { display: flex; flex-direction: column; gap: 14px; padding-bottom: calc(var(--safe-bottom, 0px) + 24px); }
+.rec-head { display: flex; align-items: center; gap: 16px; }
+.rec-head .grow { flex: 1; min-width: 0; }
+.rec-orb { position: relative; flex: none; width: 64px; height: 64px; border-radius: 50%; background: color-mix(in srgb, var(--rec) 22%, transparent); }
+.rec-orb span {
+    position: absolute;
+    inset: 14px;
+    border-radius: 50%;
+    background: var(--rec);
+    box-shadow: 0 0 calc(4px + 22px * var(--glow, 0)) color-mix(in srgb, var(--rec) 70%, transparent);
+    transform: scale(calc(0.8 + 0.35 * var(--glow, 0)));
+    transition: transform 80ms linear, box-shadow 80ms linear;
+}
+.rec-orb.music span { background: var(--kind-music); box-shadow: 0 0 calc(4px + 22px * var(--glow, 0)) color-mix(in srgb, var(--kind-music) 70%, transparent); }
+.rec-orb.done span { background: var(--muted); box-shadow: none; transform: scale(0.8); }
+.rec-clock { display: flex; align-items: center; gap: 10px; }
+.rec-clock b { font-size: 34px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.5px; }
+.rec-key { margin-top: 2px; font-size: 16px; font-weight: 600; color: var(--muted); }
+.rec-key.found { color: var(--ink); font-weight: 750; }
+.rec-key.faint { opacity: 0.5; }
+.rec-device { font-size: 14px; font-weight: 550; color: var(--muted); }
+.rec-device.failed { align-self: flex-start; padding: 3px 10px; border-radius: 10px; background: var(--red-tint); color: var(--red-text); font-weight: 650; }
+.rec-meter { height: 8px; border-radius: 4px; background: var(--fill); overflow: hidden; }
+.rec-meter span { display: block; height: 100%; width: 0; border-radius: 4px; background: var(--kind-speech); transition: width 60ms linear; }
+.rec-meter span.loud { background: var(--kind-noise); }
+.rec-strip { display: block; width: 100%; height: 72px; border-radius: 12px; background: var(--fill-2); touch-action: manipulation; }
+.pill.kind-music { background: color-mix(in srgb, var(--kind-music) 28%, transparent); color: var(--honey-text); }
+.pill.kind-speech { background: color-mix(in srgb, var(--kind-speech) 24%, transparent); color: color-mix(in srgb, var(--kind-speech) 60%, var(--ink)); }
+.pill.kind-noise { background: color-mix(in srgb, var(--kind-noise) 22%, transparent); color: color-mix(in srgb, var(--kind-noise) 70%, var(--ink)); }
+.pill.kind-silence { background: color-mix(in srgb, var(--kind-silence) 22%, transparent); color: color-mix(in srgb, var(--kind-silence) 65%, var(--ink)); }
+.pill.recording::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    margin-right: 5px;
+    border-radius: 50%;
+    background: var(--rec);
+}
+.sensitivity { display: flex; flex-direction: column; gap: 4px; }
+.sense { display: grid; grid-template-columns: 22px 74px 1fr; align-items: center; gap: 8px; min-height: 44px; }
+.sense .icon { width: 17px; height: 17px; color: var(--kind); opacity: 0.75; }
+.sense .sense-name { font-size: 15px; font-weight: 650; color: var(--muted); }
+.sense.lit .icon { opacity: 1; }
+.sense.lit .sense-name { color: var(--ink); }
+.sense-track { position: relative; height: 44px; touch-action: none; }
+.sense-track::before {
+    content: "";
+    position: absolute;
+    top: 17px;
+    right: 0;
+    left: 0;
+    height: 10px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--kind) 18%, transparent);
+}
+.sense.lit .sense-track::before { background: color-mix(in srgb, var(--kind) 30%, transparent); }
+.sense-fill { position: absolute; top: 17px; left: 0; height: 10px; border-radius: 5px; background: var(--kind); }
+.sense-thumb {
+    position: absolute;
+    top: 10px;
+    width: 24px;
+    height: 24px;
+    margin-left: -12px;
+    border-radius: 50%;
+    background: white;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.25), 0 0 0 0.5px rgb(0 0 0 / 0.1);
+}
+.sense-mark { position: absolute; top: 12px; width: 2px; height: 20px; margin-left: -1px; border-radius: 1px; background: var(--ink); opacity: 0.55; }
+.rec-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.button.danger { background: var(--red-tint); color: var(--red-text); }
+.rec-buttons .icon { width: 16px; height: 16px; }
+.rec-finishing { text-align: center; font-size: 15px; font-weight: 650; color: var(--muted); }
+.parts-line { display: block; width: 100%; height: 14px; margin-top: 6px; touch-action: manipulation; }

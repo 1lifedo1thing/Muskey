@@ -110,6 +110,8 @@ struct ActivityPillView: View {
             failure("Saving \(name) failed") { button("Retry", action: model.retry) }
         case let .recovered(name):
             done("\(name) recovered") { button("Play", action: model.reveal) }
+        case let .recordingFailed(name):
+            failure("Saving \(name) failed") { button("Retry", action: model.retry) }
         }
     }
 

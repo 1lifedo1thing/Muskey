@@ -56,6 +56,12 @@ struct WebNotes: Encodable {
     var waveLanes: (SongWaveform) -> [Stem] = { _ in [] }
     /// The phone shows the song that plays, where a tap on an instrument can come at any moment.
     var songShown: () -> Void = {}
+    /// Record, Stop and Cancel from the phone, and the changes of a recording. Answers why the Mac did nothing, or nil.
+    var mic: (WebMic) -> String? = { _ in nil }
+    /// The recording that a phone's microphone feeds, with the token of the phone that started it, for the web server's
+    /// threads.
+    nonisolated static let phoneRecorder = OSAllocatedUnfairLock<MicRecorder?>(initialState: nil)
+    nonisolated static let phoneToken = OSAllocatedUnfairLock<String?>(initialState: nil)
     private var pageLines: [Date] = []
 
     /// A line from the page, at most 30 a minute and 400 characters each. The page says what failed at the error level,
@@ -114,6 +120,10 @@ struct WebNotes: Encodable {
         var recordingDenied: Bool?
         /// The region loop: its start, and its end once it is set.
         var loop: Loop?
+        /// A recording from a microphone of the Mac or of a phone, while it records.
+        var mic: Mic?
+        /// The parts of the recording that plays, when the song is a recording.
+        var recording: Recording?
         /// Changes whenever the waveform has more of the song, so the page fetches it again only then.
         var wave: Int?
         /// Where the song comes from, for the badge and the ring on the phone's cover: `spotify` or `youtube` for a link
@@ -133,9 +143,65 @@ struct WebNotes: Encodable {
             let end: Double?
         }
 
+        /// What the HUD shows while a microphone records.
+        struct Mic: Encodable {
+            /// `mac` or `phone`.
+            let source: String
+            let device: String
+            /// The microphone picked in Settings that isn't there, while `device` records in its place.
+            let tried: String?
+            let seconds: Double
+            /// The level of the last moment in dBFS.
+            let level: Double
+            /// What the classifier heard last: music, speech, noise or silence.
+            let heard: String?
+            let key: String?
+            let heardMusic: Bool
+            let finishing: Bool
+            let failed: Bool
+            let sensitivity: Sensitivity
+            /// Where the sound heard last sits on each sensitivity bar, from 0 to 1.
+            let marks: [String: Double]
+            let parts: Parts
+        }
+
+        /// The parts of a recording in the order they come: music used for the key, or a run of one kind left out.
+        struct Parts: Encodable {
+            let duration: Double
+            /// [start, end, kind, used] each, with kind music, speech, noise or silence and used 1 or 0.
+            let pieces: [[PartValue]]
+            /// The level of each quarter second, from 0 (−60 dBFS or less) to 255 (0 dBFS), in base64.
+            let levels: String
+        }
+
+        enum PartValue: Encodable {
+            case number(Double)
+            case text(String)
+
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.singleValueContainer()
+                switch self {
+                case let .number(value): try container.encode(value)
+                case let .text(value): try container.encode(value)
+                }
+            }
+        }
+
+        struct Sensitivity: Encodable {
+            let silence: Double
+            let noise: Double
+            let speech: Double
+        }
+
+        /// A recording that plays in Muskey Player.
+        struct Recording: Encodable {
+            let sensitivity: Sensitivity
+            let parts: Parts
+        }
+
         enum CodingKeys: CodingKey {
             case title, artist, app, playing, listening, key, shift, relative, bpm, speed, cover, muted, relativeKeys, song, position, duration,
-                 seekable, mac, mutedStems, stemVolumes, listeners, loop, wave, source, sourceApp, rewinds, rewindAgo, rewindSoon
+                 seekable, mac, mutedStems, stemVolumes, listeners, loop, mic, recording, wave, source, sourceApp, rewinds, rewindAgo, rewindSoon
         }
     }
 
@@ -145,6 +211,7 @@ struct WebNotes: Encodable {
         "chevron.left", "chevron.right", "play.fill", "pause.fill", "macbook", "speaker.wave.2.fill", "speaker.slash.fill",
         "waveform", "music.note.list", "arrow.clockwise", "xmark", "music.note", "ear", "minus", "plus", "gobackward.5", "goforward.5", "iphone",
         "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.down", "arrow.down.app", "square.and.arrow.up", "folder", "gearshape", "arrow.counterclockwise",
+        "mic.fill", "stop.fill", "trash", "speaker.slash.fill", "aqi.medium", "text.bubble.fill",
     ]
 
     /// The icon of a running app, 96 pixels square. Only running apps, so the page can't ask what else is installed.
@@ -323,7 +390,7 @@ struct WebNotes: Encodable {
         let reads = request.method == "GET" || request.method == "HEAD"
         let response = await { () async -> WebResponse in
         switch route {
-        case "web/sheet.js", "web/sheet.css", "web/remote.js", "web/remote.css":
+        case "web/sheet.js", "web/sheet.css", "web/remote.js", "web/remote.css", "web/mic-worklet.js":
             guard reads, parts.count == 2, let url = Bundle.main.url(forResource: parts[1], withExtension: nil, subdirectory: "Web") else { return .notFound }
             return WebLinks.file(url.path, request: request, extra: [("Cache-Control", "no-cache")])
         case "api/state" where reads && parts.count == 2:
@@ -401,6 +468,23 @@ struct WebNotes: Encodable {
             return WebResponse(status: 200, headers: [
                 ("Content-Type", aac ? "audio/aac" : "application/octet-stream"), ("Cache-Control", "no-store"), ("X-Sample-Rate", String(Int(rate))),
             ], body: .stream { sink in _ = WebStream.shared.add(sink, aac: aac) })
+        case "api/mic" where request.method == "POST" && id == "samples":
+            // A phone's microphone, a quarter second at a time, 16-bit at the rate that the phone started with. `at` is
+            // the frame of the recording that the samples start at, so a lost request leaves a gap and not a shift.
+            guard let at = request.query["at"].flatMap(Int64.init), request.body.count % 2 == 0,
+                  let token = request.query["id"], let current = phoneToken.withLock({ $0 }), same(token, current),
+                  let recorder = phoneRecorder.withLock({ $0 })
+            else { return .text("Nothing records from this phone", status: 410) }
+            return recorder.feed(request.body, at: at) ? WebResponse(status: 204) : .text("The recording stopped", status: 410)
+        case "api/mic" where request.method == "POST" && parts.count == 2:
+            guard var action = try? JSONDecoder().decode(WebMic.self, from: request.body), action.valid else {
+                return .text("Unreadable request", status: 400)
+            }
+            if action.action == "start", action.source == "phone" { action.token = randomHex() }
+            let sent = action
+            if let refused = await MainActor.run(body: { shared.mic(sent) }) { return .text(refused, status: 409) }
+            if let token = sent.token { return json(["id": token]) }
+            return WebResponse(status: 204)
         case "api/log" where request.method == "POST" && parts.count == 2:
             guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let message = body["message"] else {
                 return .text("Unreadable request", status: 400)
@@ -857,6 +941,46 @@ struct WebLoop: Decodable {
         case "move": return (which == "start" || which == "end") && finite(seconds)
         default: return false
         }
+    }
+}
+
+/// Record, Stop, Cancel and the changes of a recording, from the phone.
+struct WebMic: Decodable {
+    /// start, stop, cancel, sensitivity or toggle.
+    let action: String
+    /// For start: `mac` or `phone`.
+    var source: String?
+    /// For start from a phone: its rate and its name, like iPhone.
+    var rate: Double?
+    var device: String?
+    /// For sensitivity: each from 0 to 1.
+    var silence: Double?
+    var noise: Double?
+    var speech: Double?
+    /// For toggle: the moment of the part that is added to the key or left out.
+    var at: Double?
+    /// The phone's token for its samples, made by the server, never sent by the page.
+    var token: String?
+
+    enum CodingKeys: CodingKey { case action, source, rate, device, silence, noise, speech, at }
+
+    var valid: Bool {
+        let unit = { (value: Double?) in value.map { $0.isFinite && (0 ... 1).contains($0) } ?? true }
+        switch action {
+        case "start":
+            if source == "phone" { return rate.map { $0.isFinite && (8000 ... 192_000).contains($0) } ?? false }
+            return source == "mac"
+        case "stop", "cancel": return true
+        case "sensitivity": return unit(silence) && unit(noise) && unit(speech)
+        case "toggle": return at.map { $0.isFinite && $0 >= 0 } ?? false
+        default: return false
+        }
+    }
+
+    /// The phone's name for the HUD, at most 40 letters.
+    var deviceName: String {
+        let name = (device ?? "").filter { !$0.isNewline }.trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? "Phone" : String(name.prefix(40))
     }
 }
 

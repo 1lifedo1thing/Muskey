@@ -394,7 +394,11 @@
         $("mac-name").textContent = state.mac;
         drawNow();
         drawNowPlaying();
+        // A recording that starts on the Mac takes the song view's place, as it takes the HUD's.
+        if (open && state.mic) openRecord();
         if (open) drawSong();
+        drawRecord();
+        if (state.mic && !recordPoll) pollRecord();
     }
 
     // MARK: Rewinds
@@ -542,6 +546,22 @@
 
     let nowCover;
     function drawNow() {
+        if (state?.mic) {
+            // A recording shows on the Now playing row, which opens it.
+            $("now").disabled = false;
+            $("now-chevron").hidden = false;
+            $("now-title").textContent = "Recording";
+            $("now-artist").textContent = state.mic.device || "";
+            const pills = $("now-pills");
+            pills.replaceChildren(pill(`${recordClock(state.mic.seconds)} · ${KIND_TITLES[state.mic.heard] ?? "Waiting"}`, "recording"));
+            const key = parseKey(state.mic.key);
+            if (key) pills.append(pill(keyName(key)));
+            if (nowCover !== "mic") {
+                nowCover = "mic";
+                $("now-cover").replaceChildren(cover(null));
+            }
+            return;
+        }
         const playing = Boolean(state?.title);
         $("now").disabled = !playing;
         $("now-chevron").hidden = !playing;
@@ -559,7 +579,7 @@
     // MARK: Song view
 
     function show(view) {
-        for (const name of ["home", "files", "song"]) $(name).hidden = view !== name;
+        for (const name of ["home", "files", "song", "record"]) $(name).hidden = view !== name;
         scrollTo(0, 0);
         drawInstall();
     }
@@ -671,6 +691,7 @@
     }
 
     function drawSong() {
+        drawRecordingSong();
         const song = `${state.title}\n${state.artist}`;
         if (song !== zoomSong) {
             zoomSong = song;
@@ -3333,15 +3354,584 @@
         if ($("files-letters").hasPointerCapture(event.pointerId)) scrollToLetter(event);
     });
 
+    // MARK: Recording
+
+    // The sensitivity of each kind, in the HUD's order, with its symbols. A double-tap puts a row back at the middle.
+    const KINDS = [
+        { name: "silence", label: "Silence", symbol: "speaker.slash.fill" },
+        { name: "noise", label: "Noise", symbol: "aqi.medium" },
+        { name: "speech", label: "Speech", symbol: "text.bubble.fill" },
+    ];
+    const KIND_TITLES = { music: "Music", speech: "Speech", noise: "Noise", silence: "Silence" };
+    const STANDARD_SENSITIVITY = 0.5;
+    const cssColor = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+    /** The phone's name on the Mac's HUD. */
+    function deviceName() {
+        const agent = navigator.userAgent;
+        if (/iPhone/.test(agent)) return "iPhone";
+        if (/iPad/.test(agent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) return "iPad";
+        if (/Android/.test(agent)) return "Android phone";
+        return "Browser";
+    }
+
+    /** The phone's microphone, recorded on the Mac: the samples go there a quarter second at a time, each with the frame
+     * that it starts at, so a request that is lost leaves a gap of silence instead of shifting what follows. Requests
+     * that fail are sent again, and up to a minute waits for a Mac that doesn't answer. */
+    const phoneMic = (() => {
+        let context = null;
+        let stream = null;
+        let node = null;
+        let id = null;
+        let queued = [];
+        let pending = [];
+        let pendingFrames = 0;
+        let framesQueued = 0;
+        let sending = false;
+        let active = false;
+        let level = -100;
+        let peakAt = 0;
+        let ended = null;
+
+        function take(samples) {
+            if (!active || !context) return;
+            let squares = 0;
+            for (let i = 0; i < samples.length; i++) squares += samples[i] * samples[i];
+            const db = 10 * Math.log10(Math.max(squares / samples.length, 1e-10));
+            if (db >= level || performance.now() - peakAt > 120) {
+                level = db;
+                peakAt = performance.now();
+            }
+            pending.push(samples);
+            pendingFrames += samples.length;
+            if (pendingFrames >= context.sampleRate / 4) cut();
+        }
+
+        function cut() {
+            if (!pendingFrames || !context) return;
+            const data = new Int16Array(pendingFrames);
+            let at = 0;
+            for (const piece of pending) {
+                for (let i = 0; i < piece.length; i++) data[at++] = Math.max(-32768, Math.min(32767, Math.round(piece[i] * 32767)));
+            }
+            queued.push({ at: framesQueued, data });
+            framesQueued += pendingFrames;
+            pending = [];
+            pendingFrames = 0;
+            const limit = context.sampleRate * 60;
+            while (queued.length && framesQueued - queued[0].at > limit) queued.shift();
+            send();
+        }
+
+        async function send() {
+            if (sending || !id) return;
+            sending = true;
+            while (queued.length && id) {
+                const chunk = queued[0];
+                const mine = id;
+                try {
+                    const response = await fetch(`/api/mic/samples?id=${mine}&at=${chunk.at}`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/octet-stream" },
+                        body: chunk.data.buffer,
+                    });
+                    if (response.status === 410) {
+                        // The Mac stopped the recording: Stop or Cancel on the Mac, or it heard nothing for too long.
+                        report("recording: the Mac stopped taking this phone's microphone", "info");
+                        teardown();
+                        ended?.();
+                        break;
+                    }
+                    if (!response.ok) throw new Error(`answered ${response.status}`);
+                    if (queued[0] === chunk) queued.shift();
+                } catch (error) {
+                    if (mine !== id) break;
+                    await new Promise((resolve) => setTimeout(resolve, 500));
+                }
+            }
+            sending = false;
+        }
+
+        function stopTracks() {
+            for (const track of stream?.getTracks() ?? []) {
+                track.onended = null;
+                track.stop();
+            }
+            stream = null;
+        }
+
+        function teardown() {
+            active = false;
+            stopTracks();
+            try {
+                node?.disconnect();
+            } catch {}
+            node = null;
+            context?.close().catch(() => {});
+            context = null;
+            id = null;
+            queued = [];
+            pending = [];
+            pendingFrames = 0;
+            level = -100;
+            // The phone's sound plays as music again, not as a call.
+            if (navigator.audioSession) navigator.audioSession.type = output === "phone" ? "playback" : "auto";
+        }
+
+        return {
+            get active() {
+                return active;
+            },
+            get level() {
+                return level;
+            },
+            /** The phone's microphone starts, then the Mac's recording; the first samples wait for the Mac's answer. */
+            async start(onEnd) {
+                if (active) return;
+                if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error("The phone's microphone works at the HTTPS link");
+                ended = onEnd;
+                if (navigator.audioSession) navigator.audioSession.type = "play-and-record";
+                // Made in the tap, which iOS needs before it lets the audio run.
+                context = new AudioContext();
+                const resumed = context.resume().catch(() => {});
+                try {
+                    // Music needs the sound as it is: no echo removal, no noise removal and no automatic volume.
+                    stream = await navigator.mediaDevices.getUserMedia({
+                        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
+                    });
+                } catch (error) {
+                    teardown();
+                    throw new Error(error.name === "NotAllowedError" ? "Microphone not allowed on this phone" : error.message);
+                }
+                await resumed;
+                const source = context.createMediaStreamSource(stream);
+                const silent = context.createGain();
+                silent.gain.value = 0;
+                silent.connect(context.destination);
+                if (context.audioWorklet) {
+                    await context.audioWorklet.addModule("/web/mic-worklet.js");
+                    node = new AudioWorkletNode(context, "muskey-mic", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+                    node.port.onmessage = (event) => take(event.data);
+                } else {
+                    node = context.createScriptProcessor(4096, 1, 1);
+                    node.onaudioprocess = (event) => take(new Float32Array(event.inputBuffer.getChannelData(0)));
+                }
+                source.connect(node);
+                node.connect(silent);
+                queued = [];
+                pending = [];
+                pendingFrames = 0;
+                framesQueued = 0;
+                active = true;
+                for (const track of stream.getAudioTracks()) {
+                    // iOS ends the microphone when another app takes it, like a call.
+                    track.onended = () => {
+                        if (!active) return;
+                        report("recording: the phone's microphone ended", "info");
+                        stop();
+                    };
+                }
+                try {
+                    const answer = await api("/api/mic", { action: "start", source: "phone", rate: context.sampleRate, device: deviceName() });
+                    if (!active) return;
+                    id = answer?.id ?? null;
+                } catch (error) {
+                    teardown();
+                    throw error;
+                }
+                report(`recording: this phone's microphone records at ${context.sampleRate} Hz`, "info");
+                send();
+            },
+            /** What was heard reaches the Mac, then the Mac writes the song file. */
+            async stop() {
+                if (!context) return api("/api/mic", { action: "stop" });
+                cut();
+                active = false;
+                stopTracks();
+                const deadline = performance.now() + 6000;
+                while (queued.length && id && performance.now() < deadline) {
+                    send();
+                    await new Promise((resolve) => setTimeout(resolve, 100));
+                }
+                teardown();
+                return api("/api/mic", { action: "stop" });
+            },
+            cancel() {
+                teardown();
+                return api("/api/mic", { action: "cancel" });
+            },
+            /** The audio stopped while the page was hidden: it runs again, or the recording keeps what came. */
+            wake() {
+                if (!active || !context) return;
+                if (context.state !== "running") context.resume().catch(() => {});
+                if (stream && stream.getAudioTracks().every((track) => track.readyState === "ended")) stop();
+            },
+        };
+        function stop() {
+            phoneMicStop();
+        }
+    })();
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") phoneMic.wake(); });
+
+    let recordOpen = false;
+    /** When the recording ended, while the view waits for the Mac to play it. */
+    let recordEnded = 0;
+    /** Stop or Cancel was pressed on this phone, which shows Finishing until the Mac answers. */
+    let recordStopping = false;
+    let recordCancelled = false;
+    let recordPoll = null;
+
+    function openRecord() {
+        if (open) {
+            open = false;
+            closeSheet();
+            setDock(0, false);
+        }
+        recordOpen = true;
+        recordEnded = 0;
+        show("record");
+        if (history.state?.record !== true) {
+            if (history.state?.song === true) history.replaceState({ record: true }, "");
+            else history.pushState({ record: true }, "");
+        }
+        drawRecord();
+        pollRecord();
+    }
+
+    /** The view closes and the recording goes on, shown on the Now playing row. */
+    function leaveRecord() {
+        recordOpen = false;
+        recordStopping = false;
+        recordCancelled = false;
+        show("home");
+        loadSongs();
+    }
+
+    /** While a recording shows or this phone records, the state is asked for every 400 ms. */
+    function pollRecord() {
+        clearTimeout(recordPoll);
+        if (!recordOpen && !phoneMic.active) return;
+        recordPoll = setTimeout(async () => {
+            if (document.visibilityState === "visible") await refreshState().catch(() => {});
+            pollRecord();
+        }, 400);
+    }
+
+    function recordFailed(message) {
+        const line = recordOpen ? $("rec-error") : $("record-error");
+        line.textContent = message;
+        line.hidden = false;
+    }
+
+    async function startRecording(source) {
+        $("record-error").hidden = true;
+        $("rec-error").hidden = true;
+        if (state?.mic) return openRecord();
+        const row = $(source === "phone" ? "record-phone" : "record-mac");
+        row.disabled = true;
+        try {
+            if (source === "phone") {
+                // The phone's own speaker would be recorded too.
+                if (output === "phone") player.hold();
+                await phoneMic.start(() => refreshState());
+            } else {
+                await api("/api/mic", { action: "start", source: "mac" });
+            }
+            recordStopping = false;
+            recordCancelled = false;
+            await refreshState().catch(() => {});
+            openRecord();
+        } catch (error) {
+            recordFailed(error.message);
+        } finally {
+            row.disabled = false;
+            drawRecordRows();
+        }
+    }
+
+    async function phoneMicStop() {
+        recordStopping = true;
+        drawRecord();
+        try {
+            await phoneMic.stop();
+        } catch (error) {
+            recordStopping = false;
+            recordFailed(error.message);
+        }
+        refreshState();
+    }
+
+    async function stopRecording() {
+        if (phoneMic.active) return phoneMicStop();
+        recordStopping = true;
+        drawRecord();
+        try {
+            await api("/api/mic", { action: "stop" });
+        } catch (error) {
+            recordStopping = false;
+            recordFailed(error.message);
+        }
+        refreshState();
+    }
+
+    async function cancelRecording() {
+        recordStopping = true;
+        recordCancelled = true;
+        drawRecord();
+        try {
+            await (phoneMic.active ? phoneMic.cancel() : api("/api/mic", { action: "cancel" }));
+        } catch (error) {
+            recordStopping = false;
+            recordCancelled = false;
+            recordFailed(error.message);
+        }
+        refreshState();
+    }
+
+    /** The phone's microphone needs a secure page: over plain HTTP, the row says where it works. */
+    function drawRecordRows() {
+        const secure = window.isSecureContext && Boolean(navigator.mediaDevices?.getUserMedia);
+        $("record-phone").disabled = !secure;
+        $("record-phone-hint").hidden = secure;
+    }
+
+    const recordClock = (s) => {
+        const whole = Math.floor(s);
+        return whole >= 3600 ? `${Math.floor(whole / 3600)}:${String(Math.floor(whole / 60) % 60).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}` : clock(whole);
+    };
+
+    function drawRecord() {
+        if (!recordOpen) return;
+        const mic = state?.mic;
+        const finishing = Boolean(mic?.finishing) || recordStopping || !mic;
+        $("rec-stop").hidden = finishing || false;
+        $("rec-cancel").hidden = finishing || Boolean(mic?.failed);
+        $("rec-finishing").hidden = !finishing;
+        if (!mic) {
+            // The recording ended: it plays on the Mac once its song file is written, and the song view shows it.
+            if (!recordEnded) recordEnded = performance.now();
+            if (!recordCancelled && state?.recording && state.title) {
+                recordOpen = false;
+                recordStopping = false;
+                recordEnded = 0;
+                history.replaceState({ song: true }, "");
+                return openSong();
+            }
+            if (recordCancelled || performance.now() - recordEnded > 8000) {
+                recordEnded = 0;
+                if (history.state?.record === true) history.back();
+                else leaveRecord();
+            }
+            $("rec-orb").classList.add("done");
+            return;
+        }
+        recordEnded = 0;
+        $("rec-time").textContent = recordClock(mic.seconds);
+        const heard = $("rec-heard");
+        heard.textContent = mic.failed ? "No input" : KIND_TITLES[mic.heard] ?? "Waiting";
+        heard.className = `pill${mic.heard ? ` kind-${mic.heard}` : ""}`;
+        const key = parseKey(mic.key);
+        const keyLine = $("rec-key");
+        keyLine.replaceChildren();
+        if (key) keyLine.append(keyName(key));
+        else keyLine.textContent = mic.heardMusic ? "Finding the key" : "Waiting for music";
+        keyLine.className = `rec-key${key ? " found" : ""}${key && !mic.heardMusic ? " faint" : ""}`;
+        const device = $("rec-device");
+        device.className = `rec-device${mic.failed || mic.tried ? " failed" : ""}`;
+        device.textContent = mic.failed ? "No microphone input" : mic.tried ? `${mic.tried} unavailable → ${mic.device}` : mic.device;
+        drawLevel(phoneMic.active ? phoneMic.level : mic.level, mic.heard === "music");
+        drawParts($("rec-strip"), mic.parts, true);
+        drawSense(recordRows, mic.sensitivity, mic.marks, mic.heard);
+    }
+
+    /** The orb glows and the meter fills with the level, from −60 dBFS to 0. */
+    function drawLevel(db, music) {
+        const glow = Math.min(1, Math.max(0, (db + 50) / 50));
+        $("rec-orb").classList.remove("done");
+        $("rec-orb").classList.toggle("music", music);
+        $("rec-orb").style.setProperty("--glow", glow.toFixed(3));
+        const meter = $("rec-level");
+        const fill = Math.min(1, Math.max(0, (db + 60) / 60));
+        meter.style.width = `${(fill * 100).toFixed(1)}%`;
+        meter.classList.toggle("loud", db > -3);
+    }
+
+    /** The parts of a recording: bars of its level, each in the colour of its kind, strong where the music is used for
+     * the key. A strip that records keeps its scale and doubles it as the recording grows, so its bars stay put. */
+    function drawParts(canvas, parts, live) {
+        const box = canvas.getBoundingClientRect();
+        if (!box.width || !parts) return;
+        const ratio = devicePixelRatio || 1;
+        if (canvas.width !== Math.round(box.width * ratio) || canvas.height !== Math.round(box.height * ratio)) {
+            canvas.width = Math.round(box.width * ratio);
+            canvas.height = Math.round(box.height * ratio);
+        }
+        const context = canvas.getContext("2d");
+        context.setTransform(ratio, 0, 0, ratio, 0, 0);
+        context.clearRect(0, 0, box.width, box.height);
+        let span = parts.duration || 1;
+        if (live) {
+            span = 30;
+            while (span < parts.duration) span *= 2;
+        }
+        const colors = Object.fromEntries(Object.keys(KIND_TITLES).map((kind) => [kind, cssColor(`--kind-${kind}`)]));
+        const xOf = (time) => (time / span) * box.width;
+        if (!live) {
+            // The line under the waveform: each part in its colour, the music used for the key solid.
+            for (const [start, end, kind, used] of parts.pieces) {
+                context.globalAlpha = used ? 1 : 0.4;
+                context.fillStyle = used ? colors.music : colors[kind];
+                const x = xOf(start), width = Math.max(1, xOf(end) - x - 1);
+                context.beginPath();
+                context.roundRect(x, 3, width, box.height - 6, 3);
+                context.fill();
+            }
+            context.globalAlpha = 1;
+            return;
+        }
+        const levels = bytes(parts.levels || "");
+        const cell = 0.25;
+        const step = 3;
+        let piece = 0;
+        for (let x = 0; x < xOf(parts.duration); x += step) {
+            const from = (x / box.width) * span, to = ((x + step) / box.width) * span;
+            let loudest = 0;
+            for (let i = Math.floor(from / cell); i < Math.min(levels.length, Math.ceil(to / cell)); i++) loudest = Math.max(loudest, levels[i]);
+            while (piece < parts.pieces.length - 1 && parts.pieces[piece][1] <= from) piece++;
+            const [, , kind, used] = parts.pieces[piece] ?? [0, 0, "silence", 0];
+            const height = Math.max(2, ((loudest / 255) ** 1.4) * (box.height - 12));
+            context.globalAlpha = used ? 1 : 0.55;
+            context.fillStyle = used ? colors.music : colors[kind];
+            context.beginPath();
+            context.roundRect(x, (box.height - height) / 2, step - 1, height, 1);
+            context.fill();
+        }
+        context.globalAlpha = 1;
+    }
+
+    /** Three rows that set how readily each kind is heard. A row that was moved keeps its value for a moment, so the
+     * answers to the requests sent while it moved don't make it jump back. */
+    function senseRows(container) {
+        container.replaceChildren();
+        const rows = {};
+        for (const kind of KINDS) {
+            const row = document.createElement("div");
+            row.className = "sense";
+            row.style.setProperty("--kind", `var(--kind-${kind.name})`);
+            row.innerHTML = `<span class="icon" style="--symbol: ${symbol(kind.symbol)}"></span><span class="sense-name">${kind.label}</span><div class="sense-track" role="slider" tabindex="0" aria-label="${kind.label}" aria-valuemin="0" aria-valuemax="100"><span class="sense-fill"></span><span class="sense-mark" hidden></span><span class="sense-thumb"></span></div>`;
+            const track = row.querySelector(".sense-track");
+            const entry = { row, track, value: STANDARD_SENSITIVITY, heldUntil: 0, sentAt: 0, timer: null };
+            const valueAt = (x) => {
+                const area = track.getBoundingClientRect();
+                return Math.min(1, Math.max(0, (x - area.left) / area.width));
+            };
+            const set = (value, final) => {
+                entry.value = Math.round(value * 100) / 100;
+                entry.heldUntil = performance.now() + 1500;
+                placeSense(entry);
+                clearTimeout(entry.timer);
+                const go = () => {
+                    entry.sentAt = performance.now();
+                    api("/api/mic", { action: "sensitivity", [kind.name]: entry.value }).then(() => refreshState()).catch((error) => recordFailed(error.message));
+                };
+                if (final || performance.now() - entry.sentAt > 150) go();
+                else entry.timer = setTimeout(go, 150);
+            };
+            let lastTap = 0;
+            track.addEventListener("pointerdown", (event) => {
+                event.preventDefault();
+                const now = performance.now();
+                if (now - lastTap < 320) {
+                    lastTap = 0;
+                    return set(STANDARD_SENSITIVITY, true);
+                }
+                lastTap = now;
+                set(valueAt(event.clientX));
+                const move = (moved) => {
+                    if (moved.pointerId === event.pointerId) set(valueAt(moved.clientX));
+                };
+                const up = (lifted) => {
+                    if (lifted.pointerId !== event.pointerId) return;
+                    removeEventListener("pointermove", move);
+                    removeEventListener("pointerup", up);
+                    removeEventListener("pointercancel", up);
+                    set(entry.value, true);
+                };
+                addEventListener("pointermove", move);
+                addEventListener("pointerup", up);
+                addEventListener("pointercancel", up);
+            });
+            track.addEventListener("keydown", (event) => {
+                const by = { ArrowLeft: -0.05, ArrowDown: -0.05, ArrowRight: 0.05, ArrowUp: 0.05 }[event.key];
+                if (by === undefined) return;
+                event.preventDefault();
+                set(Math.min(1, Math.max(0, entry.value + by)), true);
+            });
+            rows[kind.name] = entry;
+            container.append(row);
+        }
+        return rows;
+    }
+
+    function placeSense(entry) {
+        const percent = `${(entry.value * 100).toFixed(1)}%`;
+        entry.row.querySelector(".sense-fill").style.width = percent;
+        entry.row.querySelector(".sense-thumb").style.left = percent;
+        entry.track.setAttribute("aria-valuenow", String(Math.round(entry.value * 100)));
+    }
+
+    function drawSense(rows, sensitivity, marks, heard) {
+        for (const kind of KINDS) {
+            const entry = rows[kind.name];
+            if (sensitivity && performance.now() > entry.heldUntil) entry.value = sensitivity[kind.name];
+            placeSense(entry);
+            const mark = entry.row.querySelector(".sense-mark");
+            const at = marks?.[kind.name];
+            mark.hidden = at === undefined;
+            if (at !== undefined) mark.style.left = `${(at * 100).toFixed(1)}%`;
+            entry.row.classList.toggle("lit", heard === kind.name);
+        }
+    }
+
+    const recordRows = senseRows($("rec-sensitivity"));
+    const songRows = senseRows($("song-sensitivity"));
+
+    /** A recording that plays: its parts under the waveform, where a tap adds a part to the key or leaves it out, and
+     * its sensitivity in the dock. */
+    function drawRecordingSong() {
+        const recording = state?.recording;
+        $("parts-line").hidden = !recording;
+        $("recording-section").hidden = !recording;
+        if (!recording) return;
+        drawParts($("parts-line"), recording.parts, false);
+        drawSense(songRows, recording.sensitivity, null, null);
+    }
+
+    $("parts-line").addEventListener("click", (event) => {
+        const parts = state?.recording?.parts;
+        if (!parts?.duration) return;
+        const box = $("parts-line").getBoundingClientRect();
+        const at = Math.min(parts.duration - 0.01, Math.max(0, ((event.clientX - box.left) / box.width) * parts.duration));
+        api("/api/mic", { action: "toggle", at }).then(() => refreshState()).catch(() => {});
+    });
+    $("record-mac").onclick = () => startRecording("mac");
+    $("record-phone").onclick = () => startRecording("phone");
+    $("rec-stop").onclick = stopRecording;
+    $("rec-cancel").onclick = cancelRecording;
+    $("record-close").onclick = () => history.back();
+    drawRecordRows();
+
     // MARK: Wiring
 
     // Opening the song that the Mac plays moves it to the phone, like a new one. A paused song moves on Play.
     $("now").onclick = () => {
+        if (state?.mic) return openRecord();
         if (state?.playing) preferPhone();
         openSong();
     };
     $("close").onclick = () => (sheet ? closeSheet() : history.back());
     addEventListener("popstate", () => {
+        if (recordOpen && history.state?.record !== true) return leaveRecord();
         if (open && history.state?.song !== true) closeSong();
         else if (!open && history.state?.files !== true && !$("files").hidden) {
             show("home");
@@ -3450,7 +4040,7 @@
     }).observe($("dock"));
 
     // The song view's symbols are fetched while the home view shows, so that its icons are there when a song opens.
-    for (const name of [...STEMS.map((s) => s.symbol), "chevron.left", "chevron.right", "play.fill", "pause.fill", "macbook", "iphone", "music.note", "minus", "plus", "gobackward.5", "goforward.5", "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.up", "arrow.counterclockwise"]) {
+    for (const name of [...STEMS.map((s) => s.symbol), "chevron.left", "chevron.right", "play.fill", "pause.fill", "macbook", "iphone", "music.note", "minus", "plus", "gobackward.5", "goforward.5", "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.up", "arrow.counterclockwise", "mic.fill", "stop.fill", "trash", ...KINDS.map((k) => k.symbol)]) {
         new Image().src = `/api/symbol/${name}`;
     }
 

@@ -313,7 +313,10 @@ extension DetectedKey {
             guard StemModel.installed else { throw Failure("the separation model is not installed. Install it in Settings > Instruments and vocals") }
             changes.stemGains = Stem.allCases.map { playing.contains($0.name.lowercased()) ? 1 : 0 }
         }
-        guard !changes.isEmpty || changes.range != nil else { throw Failure("nothing to change. Give --key, --stems, --mute, --speed or a part with --from and --to") }
+        // A recording from the microphone is saved as it is, out of the recordings folder that the cache cleanup empties.
+        guard !changes.isEmpty || changes.range != nil || RecordingStore.holds(file.path) else {
+            throw Failure("nothing to change. Give --key, --stems, --mute, --speed or a part with --from and --to")
+        }
         let separating = changes.stemGains != nil
         job.step = separating ? "Separating instruments" : "Changing the song"
         let state = RenderState()

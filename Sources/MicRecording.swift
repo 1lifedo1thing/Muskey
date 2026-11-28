@@ -1,6 +1,9 @@
 import Accelerate
 import AVFoundation
 import SoundAnalysis
+import os
+
+private let micLog = Logger(subsystem: LOG_SUBSYSTEM, category: "App")
 
 /// What a part of a recording from the microphone sounds like, which decides whether its key counts.
 enum SoundKind: String, Codable, CaseIterable {
@@ -174,7 +177,18 @@ struct RecordingAnalysis: Codable, Equatable {
     /// out, and a run of one kind left out of it is added.
     mutating func toggle(at time: Double) {
         guard let piece = piece(at: time) else { return }
-        edits.append(Edit(start: piece.range.lowerBound, end: piece.range.upperBound, include: !piece.included))
+        add(Edit(start: piece.range.lowerBound, end: piece.range.upperBound, include: !piece.included))
+    }
+
+    /// Adds an edit over the ones that it covers whole, which no longer change anything. A part toggled back to what
+    /// was heard leaves no edit, so a later change of sensitivity still moves it.
+    mutating func add(_ edit: Edit) {
+        edits.removeAll { edit.start <= $0.start && $0.end <= edit.end }
+        let first = max(0, Int((edit.start / Self.cell).rounded())), last = min(levels.count, Int((edit.end / Self.cell).rounded()))
+        guard first < last else { return }
+        let keep = included()
+        if keep[first ..< last].allSatisfy({ $0 == edit.include }) { return }
+        edits.append(edit)
     }
 
     /// A drag of an edge of a part used for the key, from `old` to `new`.
@@ -182,11 +196,11 @@ struct RecordingAnalysis: Codable, Equatable {
         let new = min(duration, max(0, new))
         if start {
             let edge = min(new, region.upperBound - Self.cell)
-            edits.append(edge < region.lowerBound ? Edit(start: edge, end: region.lowerBound, include: true)
+            add(edge < region.lowerBound ? Edit(start: edge, end: region.lowerBound, include: true)
                 : Edit(start: region.lowerBound, end: edge, include: false))
         } else {
             let edge = max(new, region.lowerBound + Self.cell)
-            edits.append(edge > region.upperBound ? Edit(start: region.upperBound, end: edge, include: true)
+            add(edge > region.upperBound ? Edit(start: region.upperBound, end: edge, include: true)
                 : Edit(start: edge, end: region.upperBound, include: false))
         }
     }
@@ -250,11 +264,44 @@ enum RecordingStore {
     static func analysisFile(_ base: String) -> URL { folder.appending(path: base + ".json") }
     static func song(_ base: String) -> URL { folder.appending(path: base + ".m4a") }
 
-    static func newBase() -> String {
+    /// The names of the recordings that record now, which no other recording takes and the recovery leaves alone.
+    private static var reserved: Set<String> = []
+    private static let lock = NSLock()
+
+    /// A name for a new recording, from the time it starts, with a number after it when a recording of the same second
+    /// is still on disk or records now, as after Cancel and Record pressed in the same second.
+    static func reserveBase() -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        return "Recording " + formatter.string(from: Date())
+        let stamp = "Recording " + formatter.string(from: Date())
+        lock.lock()
+        defer { lock.unlock() }
+        var base = stamp, number = 1
+        let manager = FileManager.default
+        while reserved.contains(base) || [samples(base), analysisFile(base), song(base)].contains(where: { manager.fileExists(atPath: $0.path) }) {
+            number += 1
+            base = "\(stamp) \(number)"
+        }
+        reserved.insert(base)
+        return base
+    }
+
+    static func release(_ base: String) {
+        lock.lock()
+        reserved.remove(base)
+        lock.unlock()
+    }
+
+    static func isReserved(_ base: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return reserved.contains(base)
+    }
+
+    /// The file is a recording's song file, in the recordings folder.
+    static func holds(_ path: String) -> Bool {
+        URL(fileURLWithPath: path).deletingLastPathComponent().standardizedFileURL.path == folder.standardizedFileURL.path
     }
 
     /// The analysis of a recording's song file, for a file in the recordings folder.
@@ -274,6 +321,13 @@ enum RecordingStore {
         save(analysis, base: URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent)
     }
 
+    /// A recording that plays counts as used for the cache cleanup, which a Mac that doesn't keep the time a file was
+    /// last read wouldn't see.
+    static func touch(forSong path: String) {
+        let file = analysisFile(URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent)
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+    }
+
     /// The parts of a recording used for its key, nil for a song that isn't a recording or has too little music.
     static func keyRanges(forSong path: String) -> [ClosedRange<Double>]? {
         guard let regions = analysis(forSong: path)?.regions() else { return nil }
@@ -287,6 +341,12 @@ enum RecordingStore {
         guard let names = try? manager.contentsOfDirectory(atPath: folder.path) else { return 0 }
         let limit = Date().addingTimeInterval(-age)
         var deleted = 0
+        // A file of what was heard with neither samples nor a song file beside it, as a quit can leave.
+        for name in names where name.hasSuffix(".json") {
+            let base = String(name.dropLast(5))
+            guard !isReserved(base), !manager.fileExists(atPath: samples(base).path), !manager.fileExists(atPath: song(base).path) else { continue }
+            try? manager.removeItem(at: analysisFile(base))
+        }
         for name in names where name.hasSuffix(".m4a") {
             let song = folder.appending(path: name), base = String(name.dropLast(4))
             guard !kept.contains(song.path), !manager.fileExists(atPath: samples(base).path) else { continue }
@@ -341,8 +401,17 @@ enum RecordingStore {
         var recovered: [URL] = []
         for name in names where name.hasSuffix(".pcm") {
             let base = String(name.dropLast(4))
+            // A recording that records now, started right after the launch.
+            guard !isReserved(base) else { continue }
             var analysis = (try? Data(contentsOf: analysisFile(base))).flatMap { try? JSONDecoder().decode(RecordingAnalysis.self, from: $0) }
             let rate = analysis?.rate ?? 48000
+            // A recording whose microphone never started has nothing to keep.
+            let size = (try? FileManager.default.attributesOfItem(atPath: samples(base).path)[.size] as? Int) ?? 0
+            if size < 4 {
+                try? FileManager.default.removeItem(at: samples(base))
+                try? FileManager.default.removeItem(at: analysisFile(base))
+                continue
+            }
             guard let url = finish(base, rate: rate) else { continue }
             if let fresh = analyze(url, keeping: analysis) { analysis = fresh }
             if let analysis { save(analysis, base: base) }
@@ -382,18 +451,35 @@ enum RecordingStore {
 }
 
 /// Records the microphone into the recordings folder and tells what it hears as it goes: the level and the kind of each
-/// quarter second, and the key of the music, from its first two minutes of music. `--mic-file PATH` plays a file into it
-/// in real time instead, for a Mac without a microphone.
+/// quarter second, and the key of the music, from its first two minutes of music. The sound comes from a microphone of
+/// the Mac, from a phone that sends what its own microphone hears through the web remote, or, with `--mic-file PATH`,
+/// from a file played in at its own pace, for a Mac without a microphone.
 final class MicRecorder: @unchecked Sendable {
     /// The classifier hears windows this long, half of each new.
     static let window = 1.5
     static let keySeconds = 120.0
+    /// A phone that sent nothing for this long went away: the recording stops and keeps what it has.
+    static let phoneTimeout = 20.0
+    /// A microphone of the Mac that gave nothing for this long, even after it was started again, is gone.
+    static let micTimeout = 12.0
+
+    enum Source: Equatable {
+        /// A microphone of the Mac, the one with this unique ID when it is there, or the default one.
+        case microphone(uid: String?, name: String?)
+        /// A file played in as if the microphone heard it, `speed` times faster than it plays, then silence.
+        case file(String, speed: Double)
+        /// A phone's microphone, which sends 16-bit samples at this rate.
+        case phone(rate: Double, name: String)
+    }
 
     let base: String
+    let source: Source
     private(set) var rate: Double = 48000
     private let queue = DispatchQueue(label: "muskey.mic", qos: .userInitiated)
     private let engine = AVAudioEngine()
     private var fileSource: DispatchSourceTimer?
+    private var watchdog: DispatchSourceTimer?
+    private var configObserver: NSObjectProtocol?
     private var handle: FileHandle?
     private var analyzer: SNAudioStreamAnalyzer?
     private var observer: ClassifierObserver?
@@ -411,6 +497,12 @@ final class MicRecorder: @unchecked Sendable {
     private var lastSync = Date()
     private var lastSave = Date()
     private var lastPublish = Date.distantPast
+    /// When the last samples came, to notice a microphone that stopped or a phone that went away.
+    private var lastSamples = Date()
+    private var restarts = 0
+    /// Starts of the input since sound last came.
+    private var restartsSinceSound = 0
+    private var stalled = false
     private var stopped = false
 
     /// The microphone that records, by its name.
@@ -423,62 +515,64 @@ final class MicRecorder: @unchecked Sendable {
     var onKey: (EKResult, Float) -> Void = { _, _ in }
     /// The level of each buffer of samples in dBFS, and the seconds recorded, on the main queue.
     var onLevel: (Float, Double) -> Void = { _, _ in }
+    /// The microphone changed while it recorded, like one that was unplugged: its name, and the one that was lost.
+    var onDevice: (String, String?) -> Void = { _, _ in }
+    /// No sound came for too long: the reason, on the main queue, once.
+    var onStall: (String) -> Void = { _ in }
 
-    init(sensitivity: RecordingSensitivity) {
-        base = RecordingStore.newBase()
+    init(source: Source, sensitivity: RecordingSensitivity) {
+        base = RecordingStore.reserveBase()
+        self.source = source
         analysis = RecordingAnalysis(rate: 48000)
         analysis.sensitivity = sensitivity
     }
 
-    /// Starts the microphone, the one with `deviceUID` when it is there and starts, or the file of `--mic-file`, on the
-    /// recorder's queue: macOS can take seconds to open a microphone. `done` gets the error on the main queue, or nil.
-    /// `deviceName` is the picked microphone's name, for the message when it is missing.
-    func start(file: String? = nil, deviceUID: String? = nil, deviceName picked: String? = nil, done: @escaping (Error?) -> Void) {
+    deinit {
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        RecordingStore.release(base)
+    }
+
+    var fromPhone: Bool {
+        if case .phone = source { return true }
+        return false
+    }
+
+    /// Starts recording on the recorder's queue, since macOS can take seconds to open a microphone. `done` gets the
+    /// error on the main queue, or nil.
+    func start(done: @escaping (Error?) -> Void) {
         queue.async { [self] in
             var failure: Error?
-            do { try begin(file: file, deviceUID: deviceUID, deviceName: picked) } catch { failure = error }
+            do { try begin() } catch { failure = error }
+            if failure == nil, !stopped { watch() }
             DispatchQueue.main.async { done(failure) }
         }
     }
 
-    /// The microphone runs, rather than a file played in.
-    private var usesInput = false
-
-    private func begin(file: String?, deviceUID: String?, deviceName picked: String?) throws {
+    private func begin() throws {
         guard !stopped else { return }
         var inputFormat: AVAudioFormat
         var testFile: AVAudioFile?
-        if let file {
-            usesInput = false
-            let audio = try AVAudioFile(forReading: URL(fileURLWithPath: file))
+        switch source {
+        case let .file(path, _):
+            let audio = try AVAudioFile(forReading: URL(fileURLWithPath: path))
             testFile = audio
             inputFormat = audio.processingFormat
-            deviceName = (file as NSString).lastPathComponent
-        } else {
-            usesInput = true
-            let input = engine.inputNode
-            let standard = MicDevices.defaultInput()
-            deviceName = standard?.name ?? "Microphone"
-            if let deviceUID, !deviceUID.isEmpty, deviceUID != standard?.uid {
-                let tried = picked ?? deviceUID
-                if let device = MicDevices.all().first(where: { $0.uid == deviceUID }), use(device.id) {
-                    deviceName = device.name
-                } else {
-                    fallback = (tried, deviceName)
-                }
-            }
-            inputFormat = engine.inputNode.outputFormat(forBus: 0)
-            // A microphone that is listed but gives no audio, like one on the network that doesn't answer.
-            if fallback == nil, deviceUID?.isEmpty == false, inputFormat.sampleRate == 0 || inputFormat.channelCount == 0, let standard, use(standard.id) {
-                fallback = (deviceName, standard.name)
-                deviceName = standard.name
-                inputFormat = engine.inputNode.outputFormat(forBus: 0)
-            }
+            deviceName = (path as NSString).lastPathComponent
+        case let .phone(phoneRate, name):
+            guard phoneRate >= 8000, phoneRate <= 192_000,
+                  let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: phoneRate, channels: 1, interleaved: false)
+            else { throw MicError.noInput }
+            inputFormat = format
+            deviceName = name
+        case let .microphone(uid, picked):
+            inputFormat = try pickInput(uid: uid, picked: picked)
         }
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else { throw MicError.noInput }
         rate = inputFormat.sampleRate
+        // The sensitivity that the recording started with, from the last recording.
+        let sensitivity = analysis.sensitivity
         analysis = RecordingAnalysis(rate: rate)
-        analysis.sensitivity = analysis.sensitivity
+        analysis.sensitivity = sensitivity
         guard let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false) else { throw MicError.noInput }
         monoFormat = mono
         FileManager.default.createFile(atPath: RecordingStore.samples(base).path, contents: nil)
@@ -494,34 +588,93 @@ final class MicRecorder: @unchecked Sendable {
         analyzer = stream
         self.observer = observer
         keyAnalyzer = KeyAnalyzer(sampleRate: rate)
+        lastSamples = Date()
 
         if let testFile {
-            playIn(testFile)
-        } else {
-            let input = engine.inputNode
-            input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
-                guard let self, let mixed = Self.mono(buffer) else { return }
-                queue.async { self.take(mixed) }
-            }
+            if case let .file(_, speed) = source { playIn(testFile, speed: speed) }
+        } else if case let .microphone(uid, _) = source {
+            installTap(inputFormat)
             engine.prepare()
             do {
                 try engine.start()
             } catch {
                 // The picked microphone didn't start: the default one records instead.
-                guard fallback == nil, deviceUID?.isEmpty == false, let standard = MicDevices.defaultInput(), use(standard.id) else { throw error }
+                guard fallback == nil, uid?.isEmpty == false, let standard = MicDevices.defaultInput(), use(standard.id) else { throw error }
                 fallback = (deviceName, standard.name)
                 deviceName = standard.name
-                input.removeTap(onBus: 0)
-                let format = input.outputFormat(forBus: 0)
-                guard format.sampleRate == rate else { throw error }
-                input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-                    guard let self, let mixed = Self.mono(buffer) else { return }
-                    queue.async { self.take(mixed) }
-                }
+                engine.inputNode.removeTap(onBus: 0)
+                installTap(engine.inputNode.outputFormat(forBus: 0))
                 engine.prepare()
                 try engine.start()
             }
+            // A microphone that was unplugged, or whose rate changed, stops the engine: it starts again at once.
+            configObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+                guard let self else { return }
+                queue.async { self.restartInput(because: "the microphone changed") }
+            }
         }
+    }
+
+    /// Points the input at the picked microphone, or at the default one when it isn't there or gives no audio, and
+    /// returns the input's format.
+    private func pickInput(uid: String?, picked: String?) throws -> AVAudioFormat {
+        let standard = MicDevices.defaultInput()
+        deviceName = standard?.name ?? "Microphone"
+        if let uid, !uid.isEmpty, uid != standard?.uid {
+            if let device = MicDevices.all().first(where: { $0.uid == uid }), use(device.id) {
+                deviceName = device.name
+            } else {
+                fallback = (picked ?? uid, deviceName)
+            }
+        }
+        var format = engine.inputNode.outputFormat(forBus: 0)
+        // A microphone that is listed but gives no audio, like one on the network that doesn't answer.
+        if fallback == nil, uid?.isEmpty == false, format.sampleRate == 0 || format.channelCount == 0, let standard, use(standard.id) {
+            fallback = (deviceName, standard.name)
+            deviceName = standard.name
+            format = engine.inputNode.outputFormat(forBus: 0)
+        }
+        return format
+    }
+
+    /// Takes the input's samples in `format`, turned into mono at the recording's rate, which a microphone that was
+    /// changed while it records may not have.
+    private func installTap(_ format: AVAudioFormat) {
+        let converter: AVAudioConverter? = format.sampleRate == rate ? nil : {
+            guard let from = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: format.sampleRate, channels: 1, interleaved: false),
+                  let to = monoFormat else { return nil }
+            return AVAudioConverter(from: from, to: to)
+        }()
+        engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            guard let self, var mixed = Self.mono(buffer) else { return }
+            if let converter {
+                guard let converted = Self.convert(mixed, rate: format.sampleRate, with: converter) else { return }
+                mixed = converted
+            }
+            queue.async { self.take(mixed) }
+        }
+    }
+
+    private static func convert(_ samples: [Float], rate: Double, with converter: AVAudioConverter) -> [Float]? {
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false),
+              let input = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else { return nil }
+        input.frameLength = AVAudioFrameCount(samples.count)
+        samples.withUnsafeBufferPointer { input.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+        let capacity = AVAudioFrameCount(Double(samples.count) * converter.outputFormat.sampleRate / rate + 64)
+        guard let output = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: capacity) else { return nil }
+        var given = false
+        var error: NSError?
+        converter.convert(to: output, error: &error) { _, status in
+            if given {
+                status.pointee = .noDataNow
+                return nil
+            }
+            given = true
+            status.pointee = .haveData
+            return input
+        }
+        guard error == nil else { return nil }
+        return Array(UnsafeBufferPointer(start: output.floatChannelData![0], count: Int(output.frameLength)))
     }
 
     /// Records from this device: false when the input won't take it.
@@ -536,18 +689,83 @@ final class MicRecorder: @unchecked Sendable {
         var errorDescription: String? { "no microphone input" }
     }
 
-    /// Plays a file in as if it came from the microphone, 25 ms at a time.
-    private func playIn(_ file: AVAudioFile) {
+    /// Checks every second that sound still comes. A microphone of the Mac that went quiet, as after it was unplugged,
+    /// after the Mac slept or when another app took it, is started again, the picked one or the default one; one that
+    /// stays quiet, or a phone that stopped sending, ends the recording.
+    private func watch() {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 2, repeating: 2)
+        timer.setEventHandler { [weak self] in self?.check() }
+        watchdog = timer
+        timer.resume()
+    }
+
+    private func check() {
+        guard !stopped, !stalled else { return }
+        let quiet = Date().timeIntervalSince(lastSamples)
+        switch source {
+        case .phone:
+            if quiet >= Self.phoneTimeout { stall(String(format: "nothing came from %@ for %.0f s", deviceName, quiet)) }
+        case .microphone:
+            guard quiet >= 2 else { return }
+            // After the Mac slept, the first check sees a long silence, and the microphone gets started again before
+            // the recording gives up on it.
+            if restartsSinceSound * 2 >= Int(Self.micTimeout) {
+                return stall(String(format: "no sound from %@ for %.0f s", deviceName, quiet))
+            }
+            restartsSinceSound += 1
+            restartInput(because: String(format: "no sound for %.0f s", quiet))
+        case .file:
+            break
+        }
+    }
+
+    private func stall(_ reason: String) {
+        stalled = true
+        DispatchQueue.main.async { [weak self] in self?.onStall(reason) }
+    }
+
+    /// On the recorder's queue: the input starts again with the microphone that is there now.
+    private func restartInput(because reason: String) {
+        guard !stopped, case let .microphone(uid, picked) = source else { return }
+        restarts += 1
+        let before = deviceName
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
+        engine.reset()
+        fallback = nil
+        guard let format = try? pickInput(uid: uid, picked: picked), format.sampleRate > 0, format.channelCount > 0 else {
+            return micLog.error("microphone: \(reason, privacy: .public), and no microphone is there to start again")
+        }
+        installTap(format)
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            return micLog.error("microphone: \(reason, privacy: .public), and \(self.deviceName, privacy: .public) didn't start again: \(error.localizedDescription, privacy: .public)")
+        }
+        micLog.notice("microphone: \(reason, privacy: .public), started \(self.deviceName, privacy: .public) again at \(Int(format.sampleRate)) Hz")
+        let name = deviceName, lost = before == deviceName ? fallback?.tried : before
+        DispatchQueue.main.async { [weak self] in self?.onDevice(name, lost) }
+    }
+
+    /// Plays a file in as if it came from the microphone, 25 ms at a time, `speed` times as fast, then silence.
+    private func playIn(_ file: AVAudioFile, speed: Double) {
         let chunk = AVAudioFrameCount(file.processingFormat.sampleRate / 40)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: chunk) else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: 0.025)
+        let chunks = max(1, Int(speed.rounded()))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
-            guard (try? file.read(into: buffer, frameCount: chunk)) != nil, buffer.frameLength > 0, let mixed = Self.mono(buffer) else {
-                return
+            for _ in 0 ..< chunks {
+                if (try? file.read(into: buffer, frameCount: chunk)) != nil, buffer.frameLength > 0, let mixed = Self.mono(buffer) {
+                    take(mixed)
+                } else {
+                    // The file ended: a room that went quiet.
+                    take([Float](repeating: 0, count: Int(chunk)))
+                }
             }
-            take(mixed)
         }
         fileSource = timer
         timer.resume()
@@ -565,10 +783,43 @@ final class MicRecorder: @unchecked Sendable {
         return mixed
     }
 
+    /// Samples from a phone, 16-bit and little-endian at the phone's rate, starting at frame `frame` of the recording.
+    /// A gap that a lost request left is filled with silence, up to ten seconds, and samples that came twice are
+    /// dropped. False when this recording doesn't take a phone's samples or has stopped.
+    @discardableResult
+    func feed(_ data: Data, at frame: Int64) -> Bool {
+        guard fromPhone, frame >= 0 else { return false }
+        var ints = [Int16](repeating: 0, count: data.count / 2)
+        _ = ints.withUnsafeMutableBytes { data.copyBytes(to: $0) }
+        var samples = [Float](repeating: 0, count: ints.count)
+        vDSP_vflt16(ints, 1, &samples, 1, vDSP_Length(ints.count))
+        var scale: Float = 1 / 32768
+        vDSP_vsmul(samples, 1, &scale, &samples, 1, vDSP_Length(samples.count))
+        return queue.sync { [self] in
+            guard !stopped, handle != nil else { return false }
+            if frame > frames {
+                take([Float](repeating: 0, count: min(Int(frame - frames), Int(rate * 10))))
+            } else if frame < frames {
+                let overlap = Int(frames - frame)
+                guard overlap < samples.count else { return true }
+                samples.removeFirst(overlap)
+            }
+            if !samples.isEmpty { take(samples) }
+            return true
+        }
+    }
+
     /// On the recorder's queue: writes the samples, measures their level, and hands them to the classifier.
     private func take(_ samples: [Float]) {
-        guard !stopped, let handle else { return }
-        samples.withUnsafeBytes { handle.write(Data($0)) }
+        guard !stopped, !stalled, let handle else { return }
+        lastSamples = Date()
+        restartsSinceSound = 0
+        do {
+            try samples.withUnsafeBytes { try handle.write(contentsOf: $0) }
+        } catch {
+            // A full disk: the recording stops and keeps what is on disk.
+            return stall("the samples couldn't be written: \(error.localizedDescription)")
+        }
         var squares: Float = 0
         vDSP_svesq(samples, 1, &squares, vDSP_Length(samples.count))
         let level = RecordingAnalysis.level(squares, count: samples.count)
@@ -586,7 +837,8 @@ final class MicRecorder: @unchecked Sendable {
         }
         ring += samples
         let keep = Int(rate * 12)
-        if ring.count > keep {
+        // Trimmed a second at a time, since moving twelve seconds of samples for every buffer adds up.
+        if ring.count > keep + Int(rate) {
             ringStart += AVAudioFramePosition(ring.count - keep)
             ring.removeFirst(ring.count - keep)
         }
@@ -648,17 +900,29 @@ final class MicRecorder: @unchecked Sendable {
         }
     }
 
+    /// Stops whatever gives the samples, on the recorder's queue.
+    private func halt() {
+        stopped = true
+        watchdog?.cancel()
+        watchdog = nil
+        if case .microphone = source {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+        }
+        fileSource?.cancel()
+        fileSource = nil
+    }
+
     /// Stops recording, finishes the song file off the main queue, and hands its URL to `done` on the main queue, or
-    /// nil when the samples couldn't be turned into a song file (they stay in the folder, for the next launch).
+    /// nil when the samples couldn't be turned into a song file (they stay in the folder, for the next launch). A
+    /// recording that was already stopped or cancelled answers nil.
     func stop(_ done: @escaping (URL?, RecordingAnalysis) -> Void) {
         queue.async { [self] in
-            guard !stopped else { return }
-            stopped = true
-            if usesInput {
-                engine.inputNode.removeTap(onBus: 0)
-                engine.stop()
+            guard !stopped else {
+                let analysis = analysis
+                return DispatchQueue.main.async { done(nil, analysis) }
             }
-            fileSource?.cancel()
+            halt()
             analyzer?.completeAnalysis()
             if cellCount > Int(rate * RecordingAnalysis.cell) / 4 {
                 analysis.addCell(level: RecordingAnalysis.level(cellSquares, count: cellCount))
@@ -685,18 +949,14 @@ final class MicRecorder: @unchecked Sendable {
     func cancel(_ done: @escaping () -> Void) {
         queue.async { [self] in
             if !stopped {
-                stopped = true
-                if usesInput {
-                    engine.inputNode.removeTap(onBus: 0)
-                    engine.stop()
-                }
-                fileSource?.cancel()
+                halt()
                 analyzer?.completeAnalysis()
                 try? handle?.close()
                 handle = nil
             }
             try? FileManager.default.removeItem(at: RecordingStore.samples(base))
             try? FileManager.default.removeItem(at: RecordingStore.analysisFile(base))
+            try? FileManager.default.removeItem(at: RecordingStore.song(base))
             DispatchQueue.main.async(execute: done)
         }
     }
@@ -704,6 +964,7 @@ final class MicRecorder: @unchecked Sendable {
     /// Writes what is on disk so far without stopping, for a quit that leaves no time to finish the song file.
     func flush() {
         queue.sync {
+            guard !stopped else { return }
             try? handle?.synchronize()
             RecordingStore.save(analysis, base: base)
         }

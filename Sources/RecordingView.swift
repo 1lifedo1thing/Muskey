@@ -10,6 +10,8 @@ struct MicState: Equatable {
     /// The microphone didn't start.
     var failed = false
     var hotkey = ""
+    /// A phone's microphone records, through the web remote.
+    var phone = false
     /// The microphone that records.
     var device = ""
     /// The microphone picked in Settings that wasn't there or didn't start, while the default one records instead.
@@ -30,7 +32,7 @@ struct MicState: Equatable {
     }
 
     /// For the menu bar: what the recording hears now.
-    var status: String { current.map(\.title) ?? "Waiting" }
+    var status: String { failed ? "No input" : current.map(\.title) ?? "Waiting" }
 
     /// Where the sound heard last sits on each sensitivity bar: past this value the bar takes it as its kind. Nil
     /// before the classifier's first window.
@@ -93,7 +95,8 @@ extension SoundKind {
 /// each kind, and Stop.
 struct MicCard: View {
     let mic: MicState
-    @ObservedObject var meter: MicMeter
+    /// Not observed here: only the orb, the meter and the newest bar redraw with every buffer of samples.
+    let meter: MicMeter
     let palette: Palette
     let stop: () -> Void
     /// Stops and deletes the recording.

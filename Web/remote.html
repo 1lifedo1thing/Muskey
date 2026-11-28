@@ -57,6 +57,15 @@
     </section>
 
     <section class="section">
+        <div class="label">Record</div>
+        <div class="card">
+            <button class="row open-row" id="record-mac"><span class="icon" style="--symbol: url(/api/symbol/mic.fill)"></span><span class="grow label-text">Mac microphone</span><span class="icon chevron"></span></button>
+            <button class="row open-row" id="record-phone"><span class="icon" style="--symbol: url(/api/symbol/iphone)"></span><span class="grow"><span class="label-text">This phone</span><span class="row-hint" id="record-phone-hint" hidden>Works at the HTTPS link</span></span><span class="icon chevron"></span></button>
+        </div>
+        <div class="error-line" id="record-error" hidden></div>
+    </section>
+
+    <section class="section">
         <div class="label">Recent songs</div>
         <div class="card" id="songs"></div>
     </section>
@@ -74,6 +83,35 @@
     <div id="files-list"></div>
     <div class="empty" id="files-more" hidden>Search to find more</div>
     <nav class="letters" id="files-letters" aria-label="Letters" hidden></nav>
+</div>
+
+<div class="view" id="record" hidden>
+    <header class="files-top">
+        <div class="files-bar">
+            <button class="back" id="record-close" aria-label="Close recording"><span class="icon" style="--symbol: url(/api/symbol/chevron.left)"></span></button>
+            <h2>Recording</h2>
+            <div class="spacer"></div>
+        </div>
+    </header>
+    <div class="rec">
+        <div class="rec-head">
+            <div class="rec-orb" id="rec-orb" aria-hidden="true"><span></span></div>
+            <div class="grow">
+                <div class="rec-clock"><b id="rec-time">0:00</b><span class="pill" id="rec-heard">Waiting</span></div>
+                <div class="rec-key" id="rec-key">Waiting for music</div>
+            </div>
+        </div>
+        <div class="rec-device" id="rec-device"></div>
+        <div class="rec-meter" aria-hidden="true"><span id="rec-level"></span></div>
+        <canvas class="rec-strip" id="rec-strip" aria-label="Parts used for the key"></canvas>
+        <div class="card padded sensitivity" id="rec-sensitivity"></div>
+        <div class="rec-buttons">
+            <button class="button big primary" id="rec-stop"><span class="icon" style="--symbol: url(/api/symbol/stop.fill)"></span><span class="label-text">Stop</span></button>
+            <button class="button big danger" id="rec-cancel"><span class="icon" style="--symbol: url(/api/symbol/trash)"></span><span class="label-text">Cancel</span></button>
+        </div>
+        <div class="rec-finishing" id="rec-finishing" hidden>Finishing</div>
+        <div class="error-line" id="rec-error" hidden></div>
+    </div>
 </div>
 
 <div class="view" id="song" hidden>
@@ -129,6 +167,10 @@
                     <div class="sec-head"><span class="sec-label">Instruments</span><button class="small-button" id="play-all" hidden>Play all</button></div>
                     <div class="stems" id="stems" role="group" aria-label="Instruments"></div>
                 </section>
+                <section class="sec" id="recording-section" hidden>
+                    <div class="sec-head"><span class="sec-label">Sensitivity</span></div>
+                    <div class="sensitivity" id="song-sensitivity"></div>
+                </section>
                 <section class="sec" id="notes-section">
                     <button class="transcribe" id="transcribe">
                         <canvas class="transcribe-art" id="transcribe-art" aria-hidden="true"></canvas>
@@ -149,6 +191,7 @@
                 <button class="loop-end" id="end-end" data-end="end" aria-label="Loop end" hidden><span class="tab">B</span></button>
             </div>
             <div class="zoom-map" id="zoom-map" aria-label="Whole song"><canvas id="zoom-canvas"></canvas><span class="zoom-window" id="zoom-window"></span></div>
+            <canvas class="parts-line" id="parts-line" aria-label="Parts used for the key" hidden></canvas>
             <div class="clocks">
                 <span class="clock" id="mac-elapsed">0:00</span>
                 <span class="loop-time" id="loop-time"></span>
