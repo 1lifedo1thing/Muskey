@@ -102,7 +102,11 @@ final class FilePlayer {
     }
 
     /// The song that Muskey Player plays, once it said that it plays it, for saving it with its changes.
-    private(set) var current: Song?
+    private(set) var current: Song? {
+        didSet { if current?.path != oldValue?.path { onCurrent() } }
+    }
+    /// Another file plays, also when one song takes the place of another without a moment with no song.
+    var onCurrent: () -> Void = {}
     /// The song sent to Muskey Player, until it plays it.
     private var starting: Song?
     /// The song of the queue that Muskey Player plays, while `currentID` may already name one that still opens.
@@ -269,6 +273,10 @@ final class FilePlayer {
 
     /// Moves the song to `seconds` from its start.
     func seek(_ seconds: Double) { send(String(format: "seek %.3f", seconds)) }
+    /// Plays or pauses the song in Muskey Player directly, without the round trip through macOS's media commands,
+    /// which reaches the player up to a second later.
+    func toggle() { send("toggle") }
+    func pause() { send("pause") }
 
     /// Repeats the song from `region.start` to `region.end` seconds, or plays on with nil. Muskey Player moves the song
     /// back at the exact end of the region, without waiting for Muskey.

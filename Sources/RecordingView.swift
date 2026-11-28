@@ -498,7 +498,8 @@ private struct SensitivityBar: View {
         .padding(.leading, 9)
         .padding(.trailing, 7)
         .frame(height: 24)
-        .background(Capsule().fill(lit ? tint.opacity(0.24) : palette.ink.opacity(0.05)))
+        // Tinted in its colour at rest too, so each bar reads as its kind before anything lights it.
+        .background(Capsule().fill(tint.opacity(lit ? 0.24 : 0.12)))
         .overlay(Capsule().strokeBorder(tint.opacity(lit ? 0.9 : 0), lineWidth: 1.5))
         // Lit in its colour while the sound heard now is its kind, so the kind reads from across the room.
         .shadow(color: tint.opacity(lit ? 0.75 : 0), radius: lit ? 9 : 0)

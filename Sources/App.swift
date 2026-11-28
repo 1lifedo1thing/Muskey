@@ -960,8 +960,9 @@ struct HUDView: View {
             }
             }
             // The key sits at the top of the space above the stems rather than in its middle, so that the stems, which
-            // take more of that space than their button, leave the title and the keys where they are.
-            .frame(maxHeight: .infinity, alignment: .top)
+            // take more of that space than their button, leave the title and the keys where they are. A listen with
+            // nothing under its title yet sits in the middle.
+            .frame(maxHeight: .infinity, alignment: model.phase == .listening && model.key == nil && (model.pending ?? model.heard) == nil ? .center : .top)
             // The stems stay at the bottom of this column, beside the record, so they don't make the glass taller.
             stems(palette)
         }
@@ -1497,6 +1498,13 @@ final class HUDPanel: NSPanel {
 
     func present() {
         guard !headless else { return }
+        // A panel that fades out is still up: it fades back in where it is, and the fade's end leaves it alone.
+        if fadingOut, isVisible {
+            fades += 1
+            fadingOut = false
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.15; animator().alphaValue = 1 }
+            return
+        }
         // Already up: leave it where it is, even if the pointer has moved to another screen or the glass was dragged.
         guard !isVisible || alphaValue < 1 else { return }
         let mouse = NSEvent.mouseLocation
@@ -1631,8 +1639,20 @@ final class HUDPanel: NSPanel {
     }
 
     func fadeOut(then completion: @escaping () -> Void) {
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.3; animator().alphaValue = 0 }, completionHandler: completion)
+        fades += 1
+        let fade = fades
+        fadingOut = true
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.3; animator().alphaValue = 0 }) { [weak self] in
+            // A present during the fade took the panel back, and the fade ended without hiding it.
+            guard let self, fade == fades else { return }
+            fadingOut = false
+            completion()
+        }
     }
+
+    /// The panel fades out, and a present in the meantime fades it back in.
+    private var fadingOut = false
+    private var fades = 0
 }
 
 /// Stays running with no Dock icon. The hotkey starts a listen, cancels a listen in progress, or closes the result.
@@ -1957,7 +1977,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             nowPlaying.play(true)
             return start()
         }
-        nowPlaying.togglePlayPause()
+        // Muskey Player takes the command straight from Muskey and reports its clock at once, so the playhead moves
+        // with the press instead of up to a second later.
+        if nowPlaying.track?.bundleID == FilePlayer.bundleID, filePlayer.pid != nil { filePlayer.toggle() } else { nowPlaying.togglePlayPause() }
         log("play or pause")
         guard let track = nowPlaying.track, track.title?.isEmpty == false else { return }
         // A second press before the report counts from the first one.
@@ -2908,6 +2930,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.syncSpeed()
             self?.syncWaveform()
         }
+        filePlayer.onCurrent = { [weak self] in self?.syncRecording() }
         filePlayer.onMove = { [weak self] in self?.playerMoved(to: $0) }
         filePlayer.onClock = { [weak self] elapsed, at, rate in
             self?.nowPlaying.clock(elapsed: elapsed, at: at, rate: rate, bundleID: FilePlayer.bundleID)
@@ -6885,6 +6908,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let target = max(0, min(seconds, (track.duration ?? .infinity) - 1))
         seekTarget = (track.song, target, Date())
         log(String(format: "seek to %.1f s", target))
+        // A recording plays the part that the song was moved into, also when it was moved while paused.
+        if let recording = model.recording, playsInFilePlayer {
+            auditioning = recording.leftOut(at: target)
+            if let auditioning { log(String(format: "recording: playing the part from %.1f to %.1f s that isn't used for the key", auditioning.lowerBound, auditioning.upperBound)) }
+        }
         if model.shown { model.playFlash = PlayFlash(playing: model.playing, id: (model.playFlash?.id ?? 0) + 1, seek: flash) }
         // The output goes quiet until the stems of the new place play, a moment after the player moves the song.
         if model.stemsEngaged, cachedStems { pitch.cachedSeek(to: target) }
@@ -9129,6 +9157,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func startMic() {
         guard micRecorder == nil else { return }
         if state != .idle { dismiss() }
+        // A song from Muskey Player, like the last recording, would be recorded too.
+        if playsInFilePlayer, nowPlaying.track?.playing == true {
+            log("microphone: pausing Muskey Player while it records")
+            filePlayer.pause()
+        }
         let recorder = MicRecorder(sensitivity: prefs.micSensitivity)
         recorder.onUpdate = { [weak self] analysis, seconds in
             guard let self, micRecorder === recorder, model.mic != nil else { return }
@@ -9250,8 +9283,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the next one that is, and after the last one back to the first. A loop of the whole song does the same, and a
     /// region loop skips the parts in it that aren't music. A part that the person moved the song into plays.
     private func skipOutsideMusic() {
-        guard let recording = model.recording, playsInFilePlayer, let track = nowPlaying.track, track.playing, model.seekable,
+        guard micRecorder == nil, let recording = model.recording, playsInFilePlayer, let track = nowPlaying.track, track.playing, model.seekable,
               let now = track.position(at: Date()) else { return lastSkipCheck = nil }
+        // A move of the person's that the player hasn't reported yet: the song is still where it was before it.
+        if let target = seekTarget, Date().timeIntervalSince(target.at) < 1, Date().timeIntervalSince(skipMoveAt) > 1.5,
+           abs(now - target.seconds) > 0.6 { return lastSkipCheck = nil }
         let last = lastSkipCheck
         lastSkipCheck = (now, Date())
         // A jump that Muskey didn't make: the person moved the song, and the waveform turns honey from there on.
@@ -9266,7 +9302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let inside = !ending && regions.contains { $0.lowerBound - 0.05 <= now && now < $0.upperBound }
         if inside { return auditioning = nil }
         // The person moved the song into this part to hear it.
-        if jumped {
+        if jumped, recording.leftOut(at: now) != auditioning {
             auditioning = recording.leftOut(at: now)
             if let auditioning { log(String(format: "recording: playing the part from %.1f to %.1f s that isn't used for the key", auditioning.lowerBound, auditioning.upperBound)) }
         }
@@ -9659,7 +9695,7 @@ extension EnvironmentValues {
         // Two states once more without the relative keys, once more with Option held, and once with the lyrics.
         for variant in ["", "-clean", "-option", "-lyrics", "-lyrics-estimated", "-lyrics-heard", "-lyrics-downloading", "-lyrics-loading",
                         "-lyrics-missing", "-lyrics-instrumental", "-lyrics-failed", "-lyrics-nosong", "-stems", "-stems-solo", "-stems-volume", "-stems-waiting",
-                        "-stems-failed", "-stems-button", "-stems-option", "-skip", "-skip-paused", "-tempo", "-tempo-return", "-saving", "-recording", "-mic", "-mic-fallback", "-mic-recording", "-lyrics-focus-skip", "-labels", "-lyrics-stems", "-lyrics-stems-button", "-lyrics-focus", "-lyrics-focus-stems", "-lyrics-focus-separate", "-lyrics-focus-keys", "-paused", "-lyrics-focus-paused", "-lyrics-waiting", "-lyrics-focus-waiting", "-lyrics-focus-rewind", "-lyrics-focus-restart", "-lyrics-focus-loading", "-lyrics-focus-ending", "-arriving", "-lyrics-focus-arriving", "-stems-idle", "-lyrics-idle", "-lyrics-focus-idle", "-key-hover", "-waveform-off", "-waveform-strip", "-waveform-zoom", "-waveform-lanes", "-waveform-streamed", "-waveform-stems", "-waveform-hover", "-waveform-hover-zoom", "-waveform-hover-loop-zoom", "-lanes-hover-loop-zoom", "-waveform-hover-loop", "-waveform-hover-stems", "-lanes-one", "-lanes-four", "-lanes-zoom", "-lanes-loop", "-lanes-loop-zoom", "-lanes-stems", "-lanes-loop-hover", "-lanes-separating", "-loop", "-loop-armed", "-loop-zoom", "-loop-hover", "-stems-loop-hover", "-lyrics-loop", "-lyrics-focus-loop", "-lyrics-chords", "-lyrics-focus-chords", "-lyrics-seek", "-lyrics-stems-seek", "-lyrics-stems-chords", "-queue", "-queue-labels", "-queue-drop", "-queue-drop-next", "-queue-drop-now", "-drop-live", "-notes-picker", "-notes-picker-region", "-notes-picker-whole", "-notes-outside-region", "-notes-outside-region-whole", "-notes-download", "-notes-outside", "-notes-outside-none", "-notes-outside-long", "-shift", "-lyrics-fix", "-lyrics-fix-working", "-lyrics-fix-checking", "-lyrics-fix-found", "-lyrics-fix-applied", "-lyrics-fix-ontime", "-lyrics-fix-unknown", "-lyrics-fix-failed", "-lyrics-focus-fix-found", "-lyrics-fix-hover", "-lyrics-fix-found-hover", "-lyrics-fix-applied-hover", "-lyrics-fix-idle", "-lyrics-fix-idle-hover", "-lyrics-fix-nudged", "-lyrics-focus-fix-found-hover"] {
+                        "-stems-failed", "-stems-button", "-stems-option", "-skip", "-skip-paused", "-tempo", "-tempo-return", "-saving", "-recording", "-mic", "-mic-fallback", "-mic-recording", "-mic-processing", "-lyrics-focus-skip", "-labels", "-lyrics-stems", "-lyrics-stems-button", "-lyrics-focus", "-lyrics-focus-stems", "-lyrics-focus-separate", "-lyrics-focus-keys", "-paused", "-lyrics-focus-paused", "-lyrics-waiting", "-lyrics-focus-waiting", "-lyrics-focus-rewind", "-lyrics-focus-restart", "-lyrics-focus-loading", "-lyrics-focus-ending", "-arriving", "-lyrics-focus-arriving", "-stems-idle", "-lyrics-idle", "-lyrics-focus-idle", "-key-hover", "-waveform-off", "-waveform-strip", "-waveform-zoom", "-waveform-lanes", "-waveform-streamed", "-waveform-stems", "-waveform-hover", "-waveform-hover-zoom", "-waveform-hover-loop-zoom", "-lanes-hover-loop-zoom", "-waveform-hover-loop", "-waveform-hover-stems", "-lanes-one", "-lanes-four", "-lanes-zoom", "-lanes-loop", "-lanes-loop-zoom", "-lanes-stems", "-lanes-loop-hover", "-lanes-separating", "-loop", "-loop-armed", "-loop-zoom", "-loop-hover", "-stems-loop-hover", "-lyrics-loop", "-lyrics-focus-loop", "-lyrics-chords", "-lyrics-focus-chords", "-lyrics-seek", "-lyrics-stems-seek", "-lyrics-stems-chords", "-queue", "-queue-labels", "-queue-drop", "-queue-drop-next", "-queue-drop-now", "-drop-live", "-notes-picker", "-notes-picker-region", "-notes-picker-whole", "-notes-outside-region", "-notes-outside-region-whole", "-notes-download", "-notes-outside", "-notes-outside-none", "-notes-outside-long", "-shift", "-lyrics-fix", "-lyrics-fix-working", "-lyrics-fix-checking", "-lyrics-fix-found", "-lyrics-fix-applied", "-lyrics-fix-ontime", "-lyrics-fix-unknown", "-lyrics-fix-failed", "-lyrics-focus-fix-found", "-lyrics-fix-hover", "-lyrics-fix-found-hover", "-lyrics-fix-applied-hover", "-lyrics-fix-idle", "-lyrics-fix-idle-hover", "-lyrics-fix-nudged", "-lyrics-focus-fix-found-hover"] {
             // The stems once without a record too, where the key column sets the height of the wide glass.
             let noRecord = suffix.isEmpty && layout.isEmpty && ["-stems", "-stems-button"].contains(variant)
             // Karaoke's record once more with a long title, and with no cover.
@@ -9866,11 +9902,18 @@ extension EnvironmentValues {
             model.tempoReturn = variant == "-tempo-return" ? 0.6 : nil
             // A save of the song in progress, rendered or recorded, which covers the HUD.
             // A recording from the microphone: 54 s of talk, a song and noise, while it records, and once it plays.
-            model.mic = variant.hasPrefix("-mic") && variant != "-mic-recording"
+            model.mic = variant.hasPrefix("-mic") && variant != "-mic-recording" && variant != "-mic-processing"
                 ? MicState(analysis: RecordingAnalysis.sample(), seconds: 54, key: variant == "-mic" ? DetectedKey(pitchClass: 1, minor: true) : nil,
                            hotkey: Shortcut.mic.symbols, device: "MacBook Pro Microphone", tried: variant == "-mic-fallback" ? "Studio Display Microphone" : nil)
                 : nil
-            model.recording = variant == "-mic-recording" ? RecordingAnalysis.sample() : nil
+            model.recording = ["-mic-recording", "-mic-processing"].contains(variant) ? RecordingAnalysis.sample() : nil
+            // A recording that just stopped, while its key is read from the file.
+            if variant == "-mic-processing" {
+                model.phase = .listening
+                model.picking = false
+                model.key = nil
+                model.pending = nil
+            }
             if variant.hasPrefix("-mic") { model.micMeter.take(level: -16, seconds: 54.1) }
             model.saving = variant == "-saving" ? SavingState(name: "Paper Lanterns (C minor, 90%)", progress: 0.42, left: nil)
                 : variant == "-recording" ? SavingState(name: "Paper Lanterns (no vocals)", progress: nil, left: "2:15 left") : nil

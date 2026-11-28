@@ -130,7 +130,8 @@ struct TitleLine: View {
                 .animation(.easeOut(duration: 0.12), value: pillShown)
                 .animation(.easeOut(duration: 0.12), value: switching)
             } else if model.phase == .listening {
-                ListenTitle(text: "Listening", size: listeningSize, progress: progress, palette: palette)
+                // A recording from the microphone is read from its file, which nobody hears as a listen.
+                ListenTitle(text: model.recording != nil ? "Processing" : "Listening", size: listeningSize, progress: progress, palette: palette)
                     .transition(.opacity)
             } else if model.phase == .idle {
                 ListenTitle(text: "Nothing playing", size: listeningSize * 0.8, progress: nil, palette: palette)
