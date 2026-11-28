@@ -1610,8 +1610,9 @@ final class ThreeFingerTap: @unchecked Sendable {
         started = nil
         most = 0
         DispatchQueue.main.async { [weak self] in
-            Logger(subsystem: LOG_SUBSYSTEM, category: "MiniPlayer").debug("three-finger tap: \(count, privacy: .public) fingers lifted\(quick ? "" : ", slow", privacy: .public)")
-            guard count == 3, quick else { return }
+                guard count == 3 else { return }
+            Logger(subsystem: LOG_SUBSYSTEM, category: "MiniPlayer").debug("three-finger tap: 3 fingers lifted\(quick ? "" : ", too slow for a tap", privacy: .public)")
+            guard quick else { return }
             Logger(subsystem: LOG_SUBSYSTEM, category: "MiniPlayer").log("three-finger tap")
             self?.onTap()
         }

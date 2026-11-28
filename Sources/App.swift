@@ -2283,7 +2283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Its key shows in the menu bar and is remembered like the key of any listen. Each song gets two tries, for one
     /// that was paused or quiet through the first. A key from Noiseblend shows during the listen, which confirms it.
     private func autoListenIfNeeded() {
-        guard prefs.alwaysListen, state == .idle, keptKey == nil, autoAnalyzer == nil, Self.lyricsTest == nil,
+        guard micRecorder == nil, prefs.alwaysListen, state == .idle, keptKey == nil, autoAnalyzer == nil, Self.lyricsTest == nil,
               AudioCapturePermission.status == .granted, let track = nowPlaying.track, track.playing,
               track.title?.isEmpty == false, songKey.map({ $0.song != track.song || $0.online }) ?? true,
               autoTries[track.song, default: 0] < 2
@@ -3686,7 +3686,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor private func endHeadlessJob() {
         headlessJobs = max(0, headlessJobs - 1)
         guard headlessJobs == 0, panel.headless else { return }
-        if state != .idle { dismiss() }
+        if state != .idle, model.mic == nil { dismiss() }
         panel.headless = false
     }
 
@@ -5979,8 +5979,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func dismiss(after delay: TimeInterval) {
         let current = session
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
-            // A song that opens keeps the HUD until it plays.
-            guard session == current, !model.picking, model.opening == nil else { return }
+            // A song that opens keeps the HUD until it plays, and a recording from the microphone keeps it until it stops.
+            guard session == current, !model.picking, model.opening == nil, model.mic == nil else { return }
             // The pointer is on the result, likely on its way to Change Key.
             if model.hovering { return dismiss(after: 1.5) }
             dismiss()
@@ -7913,6 +7913,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// that starts while the key picker is open gets a listen too, so the HUD shows its key and not the last song's.
     /// Without a kept key, the pitch change runs on at the same shift, and the keys relabel once the new key is known.
     private func songChanged(_ track: NowPlaying.Track) {
+        // A recording from the microphone keeps the HUD: a song that another player or a phone starts meanwhile gets
+        // no listen, which would take the HUD's place and close it on its silence.
+        if micRecorder != nil { return log("song changed while the microphone records, no listen", .debug) }
         let target = keptKey
         // A HUD that shows gets the new song's key, so it never shows the last song's key over the new song.
         guard target != nil || (model.shown && model.saving == nil && model.phase != .idle) else { return }
