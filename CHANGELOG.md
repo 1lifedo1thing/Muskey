@@ -1,3 +1,33 @@
+# 1.4.1
+
+**[Download Muskey 1.4.1 →](https://files.lowtechguys.com/releases/Muskey-1.4.1.dmg)**
+## Features
+
+- **Skip the listen**: press the hotkey twice to open a file, a link or the microphone right away
+    > **Hotkey action** in Settings > General can make this the single press
+
+![skip the listen](https://files.lowtechguys.com/changelog/muskey/1.4.1-sources.png)
+
+![hotkey action](https://files.lowtechguys.com/changelog/muskey/1.4.1-hotkey-action.png)
+
+- **Remove from Recents**: swipe a song, click its ✕ or press `⌫`, or clear them all with the trash button
+- **Gentle update reminders** in the HUD, instead of an update window behind other apps
+    > **Update reminder** in Settings > Updates brings back the full update dialog
+
+![update reminder](https://files.lowtechguys.com/changelog/muskey/1.4.1-update-reminder.png)
+
+## Fixes
+
+- Fix **Nothing playing** showing at the top of the HUD instead of the middle
+- Fix a finished recording coming back at every press of the hotkey after its HUD was closed
+- Fix the Open File, Open URL and Microphone buttons wrapping onto two lines in the card layout
+
+## Improvements
+
+- Red **Record** button in the HUD
+
+![record](https://files.lowtechguys.com/changelog/muskey/1.4.1-record.png)
+
 # 1.4.0
 
 **[Download Muskey 1.4.0 →](https://files.lowtechguys.com/releases/Muskey-1.4.0.dmg)**
