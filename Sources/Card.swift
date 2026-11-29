@@ -251,6 +251,38 @@ struct IdleActions: View {
     }
 }
 
+/// The gentle reminder of an update that a scheduled check found, beside the close button. A click shows Sparkle's
+/// window for it.
+struct UpdatePill: View {
+    let version: String
+    let palette: Palette
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(palette.accent)
+                Text("Update to v\(version)")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.ink)
+            }
+            .fixedSize()
+            .padding(.horizontal, 8)
+            .frame(height: 20)
+            .background(Capsule().fill(palette.accent.opacity(hovering ? 0.26 : 0.15)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .onHover { hovering = $0 }
+        .help("Show the update to v\(version)")
+        .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
 private struct IdleButton: View {
     let symbol: String
     let title: String

@@ -441,6 +441,9 @@ final class HUDModel: ObservableObject {
     var onRecentAdd: (QueueItem) -> Void = { _ in }
     var onRecentRemove: (QueueItem) -> Void = { _ in }
     var onRecentsClear: () -> Void = {}
+    /// The version that a scheduled check found, which the gentle reminder beside the close button offers.
+    @Published var newVersion: String?
+    var onUpdate: () -> Void = {}
     /// The HUD shows the sources without a listen, from the hotkey: Live system sound takes the place of Nothing
     /// playing, and starts the listen.
     @Published var sources = false
@@ -606,6 +609,16 @@ struct HUDView: View {
     private var closable: Bool { model.mic == nil && (model.picking || model.opening != nil || [.listening, .done, .idle].contains(model.phase)) }
     private var showsSave: Bool { model.mic == nil && showsStrip && model.saving == nil && model.opening == nil && !model.shortcuts && !focus && model.savable && !(model.card && model.queueShown) }
 
+    /// The gentle reminder of an update, on the HUDs that have room at the top left: a song's key and the sources.
+    private var updateShown: String? {
+        guard let version = model.newVersion, !focus, model.mic == nil, model.saving == nil, model.opening == nil, !model.shortcuts,
+              showsStrip || model.phase == .idle,
+              // The back of the card has its title in this row.
+              !(model.card && model.backShown)
+        else { return nil }
+        return version
+    }
+
     /// The large lyrics take the place of either layout.
     private var focus: Bool { model.saving == nil && model.opening == nil && !model.shortcuts && model.lyricsFocus && model.lyricsShown && showsStrip }
 
@@ -687,7 +700,7 @@ struct HUDView: View {
         .overlay(alignment: .topLeading) {
             // In karaoke, the close button, the timing of the lyrics, the key, the lyrics' source and the karaoke button
             // sit in one row.
-            if closable || karaokeTiming != nil || showsSave {
+            if closable || karaokeTiming != nil || showsSave || updateShown != nil {
                 HStack(spacing: 10) {
                     if closable {
                         // Over the shortcuts, the ✕ closes them and leaves the HUD open, as Escape does.
@@ -700,6 +713,17 @@ struct HUDView: View {
                         RoundButton(symbol: "square.and.arrow.down", help: "Save the song with its changes (⌘S)", label: "Save", key: "⌘S",
                                     labelAfter: true, palette: palette, action: model.onSave)
                             .transition(.opacity)
+                    }
+                    if let version = updateShown {
+                        // The card's circle of keys reaches up to this row, so there the pill stays a button until hovered.
+                        if model.card {
+                            RoundButton(symbol: "sparkles", help: "Show the update to v\(version)", label: "Update to v\(version)", labelAfter: true,
+                                        tint: palette.accent, palette: palette, action: model.onUpdate)
+                                .transition(.opacity)
+                        } else {
+                            UpdatePill(version: version, palette: palette, action: model.onUpdate)
+                                .transition(.opacity)
+                        }
                     }
                     if let timing = karaokeTiming {
                         LyricsTimingStatus(timing: timing, downloading: model.lyricsDownloading, writing: model.lyricsWriting && !model.lyricsSkipped,
@@ -2666,6 +2690,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Thread.sleep(forTimeInterval: seconds)
             }
         }
+        Updates.shared.onNewVersion = { [weak self] version in
+            self?.model.newVersion = version
+            self?.refreshStatus()
+        }
+        model.onUpdate = { Updates.shared.check() }
         Updates.shared.start()
         prefs.$cacheCleanup.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.sweepCaches() } }.store(in: &prefChanges)
         cacheSweeper = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in self?.sweepCaches() }
@@ -10069,6 +10098,7 @@ extension EnvironmentValues {
             if let only, only.hasSuffix("$") ? "\(name)\(suffix)\(layout)\(variant)" != only.dropLast() : !"\(name)\(suffix)\(layout)\(variant)".contains(only) { continue }
         for (scheme, backdrop) in [("light", Color(white: 0.93)), ("dark", Color(white: 0.12))] {
             let model = HUDModel()
+            model.newVersion = TestFlags.value("--update-version")
             // The renders show both rows, and the "-clean" ones the single row that new installs start with.
             model.relativeKeys = variant != "-clean"
             // The renders show the hints as the pointer over the HUD does, and the "-idle" ones as they are without it.
@@ -10366,6 +10396,7 @@ extension EnvironmentValues {
             if let only, !"\(name)\(song)\(layout)".contains(only.hasSuffix("$") ? String(only.dropLast()) : only) { continue }
             for (scheme, backdrop) in [("light", Color(white: 0.93)), ("dark", Color(white: 0.12))] {
                 let model = HUDModel()
+                model.newVersion = TestFlags.value("--update-version")
                 model.phase = song.isEmpty ? .idle : .done
                 model.card = layout == "-card"
                 model.opening = OpeningState(activity)
@@ -10398,6 +10429,7 @@ extension EnvironmentValues {
             if let only, !"\(name)\(layout)".contains(only.hasSuffix("$") ? String(only.dropLast()) : only) { continue }
             for (scheme, backdrop) in [("light", Color(white: 0.93)), ("dark", Color(white: 0.12))] {
                 let model = HUDModel()
+                model.newVersion = TestFlags.value("--update-version")
                 model.phase = .idle
                 model.card = layout == "-card"
                 model.recents = HUDSample.queue

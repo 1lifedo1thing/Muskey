@@ -1326,6 +1326,7 @@ private struct UpdatesPane: View {
     @State private var automatic = Self.currentAutomatic
     @State private var interval = Updates.shared.updater.updateCheckInterval
     @AppStorage(Updates.channelKey) private var beta = false
+    @AppStorage(Updates.gentleKey) private var gentle = true
 
     var body: some View {
         Form {
@@ -1353,6 +1354,12 @@ private struct UpdatesPane: View {
                 }
                 .disabled(automatic == .off)
                 .onChange(of: interval) { Updates.shared.updater.updateCheckInterval = $1 }
+                // Only Check and notify shows a reminder: Install silently installs without asking.
+                Picker("Update reminder", selection: $gentle) {
+                    Text("Gentle reminder in the HUD").tag(true)
+                    Text("Full update dialog").tag(false)
+                }
+                .disabled(automatic != .notify)
                 // A Picker in a Form row keeps room for its label even when the row shows the label on the left, and
                 // that room appears as a gap on the right of the segments. The row carries the label instead.
                 LabeledContent("Update channel") {

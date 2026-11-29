@@ -1201,6 +1201,13 @@ final class StatusItem: NSObject {
         }
 
         let menu = NSMenu()
+        // The gentle reminder of an update that a scheduled check found, at the top where it's seen first.
+        if let version = Updates.shared.newVersion {
+            let update = menuItem("Update to v\(version)", #selector(checkForUpdates))
+            update.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
+            menu.addItem(update)
+            menu.addItem(.separator())
+        }
         if changing {
             let header = if let original, let heard, shift != 0 { "\(original.name) → \(heard.name)" } else { heard?.name ?? Shift.text(shift) }
             menu.addItem(.sectionHeader(title: header))
