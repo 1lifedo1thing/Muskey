@@ -35,9 +35,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.3.0</string>
+	<string>1.4.0</string>
 	<key>CFBundleVersion</key>
-	<string>1.3.0</string>
+	<string>1.4.0</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.music</string>
 	<key>LSMinimumSystemVersion</key>
@@ -46,12 +46,12 @@
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Muskey moves the song to the time picked with the seek keys, in players that ignore the seeks from Now Playing, and plays Spotify links in Spotify.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Muskey records from the microphone to find the key of the music that plays in the room, and keeps the recording so it can be played back.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Muskey listens to the song that plays to find its key, and plays it back in another key when one is picked.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Alin Panaitiu</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Muskey records from the microphone to find the key of the music that plays in the room, and keeps the recording so it can be played back.</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUFeedURL</key>
