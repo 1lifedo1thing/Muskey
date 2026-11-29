@@ -963,9 +963,10 @@ struct HUDView: View {
             }
             }
             // The key sits at the top of the space above the stems rather than in its middle, so that the stems, which
-            // take more of that space than their button, leave the title and the keys where they are. A listen with
-            // nothing under its title yet sits in the middle.
-            .frame(maxHeight: .infinity, alignment: model.phase == .listening && model.key == nil && (model.pending ?? model.heard) == nil ? .center : .top)
+            // take more of that space than their button, leave the title and the keys where they are. Without the key row
+            // nothing grows under the title, so Nothing playing, a failed listen and a listen with nothing under its title
+            // yet sit in the middle.
+            .frame(maxHeight: .infinity, alignment: !showsStrip && (model.pending ?? model.heard) == nil ? .center : .top)
             // The stems stay at the bottom of this column, beside the record, so they don't make the glass taller.
             stems(palette)
         }
