@@ -84,9 +84,12 @@ struct TitleLine: View {
     private var switching: Bool { hovering && switchable && model.flipped }
     private var pillShown: Bool { switching || hovering && redetectable }
 
+    /// The HUD shows the sources without a listen, and Live system sound takes the place of the symbol and the title.
+    private var sources: Bool { model.phase == .idle && model.sources }
+
     var body: some View {
         HStack(spacing: 10) {
-            HUDSymbol(model: model, size: symbolSize, palette: palette)
+            if !sources { HUDSymbol(model: model, size: symbolSize, palette: palette) }
             if let key = model.pending ?? model.heard {
                 HStack(alignment: .firstTextBaseline, spacing: 9) {
                     ListenTitle(text: key.name, size: keySize, progress: progress, palette: palette)
@@ -133,12 +136,51 @@ struct TitleLine: View {
                 // A recording from the microphone is read from its file, which nobody hears as a listen.
                 ListenTitle(text: model.recording != nil ? "Processing" : "Listening", size: listeningSize, progress: progress, palette: palette)
                     .transition(.opacity)
+            } else if sources {
+                LiveSoundButton(hotkey: model.hotkeySymbols, symbolSize: symbolSize * 0.8, size: listeningSize * 0.7, palette: palette, action: model.onListen)
+                    .transition(.opacity)
             } else if model.phase == .idle {
                 ListenTitle(text: "Nothing playing", size: listeningSize * 0.8, progress: nil, palette: palette)
                     .transition(.opacity)
             }
         }
         .lineLimit(1)
+    }
+}
+
+/// The HUD opened without a listen: Live system sound starts it, as the hotkey does over it.
+private struct LiveSoundButton: View {
+    let hotkey: String
+    let symbolSize: CGFloat
+    let size: CGFloat
+    let palette: Palette
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "waveform")
+                    .font(.system(size: symbolSize, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                Text("Live system sound")
+                    .font(.system(size: size, weight: .heavy, design: .rounded))
+                    .foregroundStyle(palette.ink)
+                if !hotkey.isEmpty {
+                    Text(hotkey)
+                        .font(.system(size: size * 0.45, weight: .medium, design: .rounded))
+                        .foregroundStyle(palette.muted)
+                }
+            }
+            .padding(.horizontal, size * 0.55)
+            .padding(.vertical, size * 0.22)
+            .background(Capsule().fill(palette.ink.opacity(hovering ? 0.14 : 0.08)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Listen to the song that plays" + (hotkey.isEmpty ? "" : " (\(hotkey))"))
+        .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }
 
@@ -181,12 +223,29 @@ private struct TitlePill: View {
 struct IdleActions: View {
     @ObservedObject var model: HUDModel
     let palette: Palette
+    /// Live system sound above the buttons, on the back of the card, which hides the title.
+    var liveSound = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            IdleButton(symbol: "doc", title: "Open File", key: "⌘O", palette: palette, action: model.onOpenFile)
-            IdleButton(symbol: "link", title: "Open URL", key: "⌘L", palette: palette, action: model.onOpenLocation)
-            IdleButton(symbol: "mic", title: "Microphone", key: model.micHotkey, palette: palette, action: model.onMic)
+        VStack(spacing: 8) {
+            if liveSound {
+                IdleButton(symbol: "waveform", title: "Live system sound", key: model.hotkeySymbols, palette: palette, action: model.onListen)
+                    .help("Listen to the song that plays (\(model.hotkeySymbols))")
+            }
+            // The card is too narrow for the buttons with their keys, which then leave them out and draw tighter.
+            ViewThatFits(in: .horizontal) {
+                buttons(keys: true)
+                buttons(keys: false)
+                buttons(keys: false, tight: true)
+            }
+        }
+    }
+
+    private func buttons(keys: Bool, tight: Bool = false) -> some View {
+        HStack(spacing: tight ? 6 : 8) {
+            IdleButton(symbol: "doc", title: "Open File", key: keys ? "⌘O" : "", tight: tight, palette: palette, action: model.onOpenFile)
+            IdleButton(symbol: "link", title: "Open URL", key: keys ? "⌘L" : "", tight: tight, palette: palette, action: model.onOpenLocation)
+            IdleButton(symbol: "mic", title: "Microphone", key: keys ? model.micHotkey : "", tight: tight, palette: palette, action: model.onMic)
                 .help("Record from the microphone and find the key of what plays (\(model.micHotkey))")
         }
     }
@@ -196,23 +255,28 @@ private struct IdleButton: View {
     let symbol: String
     let title: String
     let key: String
+    /// Smaller insets, for the three buttons across the card.
+    var tight = false
     let palette: Palette
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: tight ? 4 : 6) {
                 Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: tight ? 11 : 12, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                Text(key)
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundStyle(palette.muted)
+                    .font(.system(size: tight ? 12 : 13, weight: .semibold, design: .rounded))
+                if !key.isEmpty {
+                    Text(key)
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(palette.muted)
+                }
             }
+            .fixedSize()
             .foregroundStyle(palette.ink)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, tight ? 9 : 12)
             .padding(.vertical, 7)
             .background(Capsule().fill(palette.ink.opacity(hovering ? 0.14 : 0.08)))
             .contentShape(Capsule())

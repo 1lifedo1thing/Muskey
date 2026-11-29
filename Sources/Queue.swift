@@ -262,6 +262,8 @@ struct SongRow: View {
     /// The key and the tempo are still looked for, which a small spinner shows.
     var waiting = false
     var compact = false
+    /// The remove button of Recents takes the place of the key and the tempo while the pointer is over the row.
+    var accessoryHidden = false
     let palette: Palette
     @Environment(\.colorScheme) private var scheme
 
@@ -319,6 +321,7 @@ struct SongRow: View {
                     ProgressView().controlSize(.mini).scaleEffect(0.6).frame(width: 12, height: 10)
                 }
             }
+            .opacity(accessoryHidden ? 0 : 1)
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 2)
@@ -331,7 +334,8 @@ struct SongRow: View {
 }
 
 /// The songs that Muskey Player played last, on the back of the record while nothing plays. A click plays a song, and
-/// so does Return, on the song that ↑ and ↓ highlight.
+/// so does Return, on the song that ↑ and ↓ highlight. A song is removed by the ✕ that shows over its row, a swipe to
+/// the left, or Delete on the highlighted song, and the trash in the title row clears them all.
 struct RecentsView: View {
     let songs: [QueueItem]
     /// The song that Return plays.
@@ -341,6 +345,7 @@ struct RecentsView: View {
     let play: (QueueItem) -> Void
     let add: (QueueItem) -> Void
     let remove: (QueueItem) -> Void
+    let clear: () -> Void
     let close: () -> Void
     /// Where the list is in the window, or nil once it is gone.
     var frame: (CGRect?) -> Void = { _ in }
@@ -349,6 +354,7 @@ struct RecentsView: View {
 
     @Environment(\.renderingPreview) private var renderingPreview
     @State private var hovered: UUID?
+    @State private var removeHovered = false
     /// The row drawn as hovered in `--render`, which has no pointer.
     @MainActor static var previewHover: UUID?
 
@@ -358,17 +364,22 @@ struct RecentsView: View {
                 Text("Recents")
                     .font(.system(size: 14, weight: .bold, design: .rounded))
                     .foregroundStyle(palette.ink)
+                    .fixedSize()
                 Spacer(minLength: 0)
-                // The card has room for the keys of the list where the queue shows its count.
+                // The card has room for the keys of the list where the queue shows its count, but not for Delete, which
+                // the ✕ over each row stands in for.
                 if !compact {
-                    keys
+                    keys(remove: false)
                         .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
                         .padding(.trailing, 6)
                 }
-                Color.clear.frame(width: 20, height: 20)
+                Color.clear.frame(width: 46, height: 20)
             }
             .overlay(alignment: .trailing) {
-                RoundButton(symbol: "xmark", help: "Close the recents", label: "Close recents", palette: palette, action: close)
+                HStack(spacing: 6) {
+                    RoundButton(symbol: "trash", help: "Remove every song from Recents", label: "Clear recents", palette: palette, action: clear)
+                    RoundButton(symbol: "xmark", help: "Close the recents", label: "Close recents", palette: palette, action: close)
+                }
             }
             .padding(.horizontal, 4)
             .padding(.leading, headerInset)
@@ -378,10 +389,21 @@ struct RecentsView: View {
                     .frame(maxHeight: .infinity, alignment: .top)
             } else {
                 ScrollViewReader { reader in
-                    ScrollView {
-                        VStack(spacing: 0) { ForEach(songs) { row($0).id($0.id) } }
+                    // A list, for the swipe to the left that removes a song.
+                    List {
+                        ForEach(songs) { song in
+                            row(song)
+                                .id(song.id)
+                                .listRowInsets(EdgeInsets())
+                                .listRowSeparator(.hidden)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    Button(role: .destructive) { remove(song) } label: { Label("Remove", systemImage: "trash") }
+                                }
+                        }
                     }
-                    .scrollIndicators(.automatic)
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .environment(\.defaultMinListRowHeight, 20)
                     // ↑ and ↓ keep the highlighted song in sight.
                     .onChange(of: selection) { _, id in
                         guard let id else { return }
@@ -393,18 +415,22 @@ struct RecentsView: View {
             }
             // Beside the record, the column is too narrow for them next to the title.
             if compact {
-                keys.padding(.horizontal, 4)
+                keys(remove: true).padding(.horizontal, 4)
             }
         }
     }
 
-    private var keys: some View {
+    private func keys(remove: Bool) -> some View {
         HStack(spacing: 4) {
             Keycap(text: "↑", palette: palette, small: true)
             Keycap(text: "↓", palette: palette, small: true)
             Text("select").padding(.trailing, 4)
             Keycap(text: "↩", palette: palette, small: true)
             Text("play")
+            if remove {
+                Keycap(text: "⌫", palette: palette, small: true).padding(.leading, 4)
+                Text("remove")
+            }
         }
         .font(.system(size: 10.5, weight: .medium, design: .rounded))
         .foregroundStyle(palette.muted)
@@ -417,12 +443,31 @@ struct RecentsView: View {
 
     private func row(_ song: QueueItem) -> some View {
         Button { play(song) } label: {
-            SongRow(song: song, compact: compact, palette: palette)
+            SongRow(song: song, compact: compact, accessoryHidden: lit(song), palette: palette)
                 .padding(.vertical, 1)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(palette.ink.opacity(song.id == selection ? (lit(song) ? 0.16 : 0.12) : lit(song) ? 0.07 : 0)))
         }
         .buttonStyle(.plain)
+        // In the place of the key and the tempo, inside the hover of the row so it stays while the pointer is on it.
+        .overlay(alignment: .trailing) {
+            if lit(song) {
+                Button { remove(song) } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(removeHovered ? palette.ink : palette.muted)
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(palette.ink.opacity(removeHovered ? 0.16 : 0.08)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .onHover { removeHovered = $0 }
+                .help("Remove from Recents")
+                .padding(.trailing, 7)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: lit(song))
         .onHover { hovered = $0 ? song.id : (hovered == song.id ? nil : hovered) }
         .contextMenu {
             Button("Play") { play(song) }

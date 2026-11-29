@@ -440,6 +440,13 @@ final class HUDModel: ObservableObject {
     var onRecentPlay: (QueueItem) -> Void = { _ in }
     var onRecentAdd: (QueueItem) -> Void = { _ in }
     var onRecentRemove: (QueueItem) -> Void = { _ in }
+    var onRecentsClear: () -> Void = {}
+    /// The HUD shows the sources without a listen, from the hotkey: Live system sound takes the place of Nothing
+    /// playing, and starts the listen.
+    @Published var sources = false
+    /// The hotkey's symbols, on Live system sound.
+    @Published var hotkeySymbols = ""
+    var onListen: () -> Void = {}
     var onQueueRemove: (Set<UUID>) -> Void = { _ in }
     var onQueueMove: (Set<UUID>, Int) -> Void = { _, _ in }
     var onQueuePlayNext: (UUID) -> Void = { _ in }
@@ -579,6 +586,9 @@ struct HUDView: View {
     @State private var keysCollapse: Task<Void, Never>?
     @State private var stemsCollapse: Task<Void, Never>?
 
+    /// The symbol of Record, in the red of the recording's orb, to stand out from the other buttons in its corner.
+    private var recordRed: Color { colorScheme == .dark ? Color(red: 1, green: 0.3, blue: 0.27) : Color(red: 0.88, green: 0.16, blue: 0.14) }
+
     /// The key strip shows with the first estimate and stays on the result. Using it pins the HUD open.
     private var showsStrip: Bool { model.key != nil && (model.picking || model.phase == .done || model.phase == .listening) }
 
@@ -645,7 +655,7 @@ struct HUDView: View {
                 // Every key and gesture, in place of the layout that they work on, until ?, Escape or the ✕ closes
                 // them. A key opens them, so they show at once.
                 ShortcutsSheet(card: model.card, otherMode: model.key.map { $0.minor != model.relative ? "major" : "minor" } ?? "major",
-                               hotkey: Preferences.shared.hotkey.symbols, palette: palette) { model.shortcuts = false }
+                               hotkey: Preferences.shared.hotkey.symbols, sourcesFirst: Preferences.shared.hotkeyAction == .sources, palette: palette) { model.shortcuts = false }
             } else if focus {
                 lyricsFocus(palette)
             } else if model.card, let picking = model.notesPicking {
@@ -727,7 +737,7 @@ struct HUDView: View {
                     // Starts a recording from the microphone, and shows that Muskey can record at all.
                     if !focus {
                         RoundButton(symbol: "record.circle", help: "Record from the microphone (\(model.micHotkey))", label: "Record", key: model.micHotkey,
-                                    palette: palette, action: model.onMic)
+                                    tint: recordRed, palette: palette, action: model.onMic)
                             .transition(.opacity)
                     }
                     // Karaoke has a button too, besides Return and ⌘K, so that it can be found and clicked like the lyrics.
@@ -904,10 +914,10 @@ struct HUDView: View {
         if model.recentsFlipped {
             VStack(spacing: 12) {
                 RecentsView(songs: model.recents, selection: model.recentsSelection, palette: palette, compact: !model.card, play: model.onRecentPlay, add: model.onRecentAdd,
-                            remove: model.onRecentRemove, close: { model.recentsShown = false }, frame: { model.queueFrame = $0 },
+                            remove: model.onRecentRemove, clear: model.onRecentsClear, close: { model.recentsShown = false }, frame: { model.queueFrame = $0 },
                             headerInset: model.card ? 22 : 0)
                 // The whole card turns over, so the buttons of Nothing playing come along under the recents.
-                if model.card { IdleActions(model: model, palette: palette) }
+                if model.card { IdleActions(model: model, palette: palette, liveSound: model.sources) }
             }
         } else {
             queue(palette)
@@ -2662,6 +2672,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.sweepCaches() }
         prefs.$hotkey.combineLatest(prefs.$recordingHotkey).sink { [weak self] shortcut, recording in
             self?.registerHotKey(recording ? nil : shortcut)
+            self?.model.hotkeySymbols = shortcut.symbols
         }.store(in: &prefChanges)
         prefs.$micHotkey.combineLatest(prefs.$recordingMicHotkey).sink { [weak self] shortcut, recording in
             self?.registerMicHotKey(recording ? nil : shortcut)
@@ -2910,9 +2921,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         model.onRecentAdd = { [weak self] song in self?.add([song.url], next: false) }
         model.onRecentRemove = { [weak self] song in self?.removeRecent(song) }
+        model.onRecentsClear = { [weak self] in self?.clearRecents() }
+        model.onListen = { [weak self] in self?.listenFromSources() }
         // A listen or a song that opens takes the HUD from the recents, which wait for the next time nothing plays.
         model.$phase.removeDuplicates().sink { [weak self] phase in
             if phase != .idle, self?.model.recentsShown == true { self?.model.recentsShown = false }
+            if phase != .idle, self?.model.sources == true { self?.model.sources = false }
         }.store(in: &prefChanges)
         // Published before the change, so the keys over the HUD are read again on the next turn.
         model.$recentsShown.dropFirst().removeDuplicates().sink { [weak self] _ in
@@ -2926,7 +2940,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             guard let self, event.window == nil || event.window === panel, model.recentsFlipped, model.opening == nil,
                   event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-                  [kVK_UpArrow, kVK_DownArrow, kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(event.keyCode))
+                  [kVK_UpArrow, kVK_DownArrow, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Delete, kVK_ForwardDelete].contains(Int(event.keyCode))
             else { return event }
             return handleKey(Int(event.keyCode), shift: false, option: false) ? nil : event
         }
@@ -4009,6 +4023,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 state = .showing
                 model.key = nil
                 model.phase = .idle
+                model.sources = false
                 model.shown = true
                 raisedForOpening = true
                 // A HUD that closed while the song kept opening has no record to keep in place any more.
@@ -5510,7 +5525,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // Someone is at the Mac: the sound that the remote muted plays again. While a phone listens, the song
                 // plays on the phone, and the Mac sends its output silence whatever the mute says.
                 if self?.phoneListening == false { self?.restoreRemoteMute() }
-                self?.toggle()
+                self?.toggle(fromHotkey: true)
             }
         } catch {
             prefs.hotkeyFailed = true
@@ -5632,7 +5647,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// While a pitch change runs or a key is kept, the hotkey opens the key picker instead of starting another listen.
-    private func toggle() {
+    /// The hotkey, and the command line, the first launch and `--listen`, which always listen: only the hotkey opens the
+    /// sources, when Settings says so, and tells a double press apart.
+    private func toggle(fromHotkey: Bool = false) {
         // While the microphone records, the hotkey brings its HUD back, also one that a phone hid.
         if micRecorder != nil {
             if panel.headless, micHeadless {
@@ -5643,10 +5660,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return showMic()
         }
         if state != .idle, panel.headless { return revealHeadless() }
-        switch state {
-        case .idle: (pitch.running && changesNeedPitch) || keptKey != nil ? pickKey() : start()
-        case .listening, .showing: dismiss()
+        // A second press soon after the first one opened the HUD opens the other mode instead of closing it. The
+        // first press acts at once, so the HUD never waits to find out whether a second one follows.
+        let opened = hotkeyOpenedAt
+        hotkeyOpenedAt = nil
+        if fromHotkey, let opened, state != .idle, Date().timeIntervalSince(opened) < Self.doublePress {
+            log("hotkey pressed twice")
+            return model.sources ? listenFromSources() : showSources()
         }
+        switch state {
+        case .idle:
+            guard fromHotkey else { return listenToSystem() }
+            hotkeyOpenedAt = Date()
+            prefs.hotkeyAction == .sources ? showSources() : listenToSystem()
+        // The sources wait for a choice, and the hotkey picks Live system sound.
+        case .listening, .showing: model.sources ? listenFromSources() : dismiss()
+        }
+    }
+
+    /// When the hotkey opened the HUD, for telling a double press from a press that closes the HUD.
+    private var hotkeyOpenedAt: Date?
+    /// The time between the presses of a double press: the double-click speed of System Settings, within bounds that
+    /// keep a quick close of the HUD from counting as one.
+    private static var doublePress: TimeInterval { min(max(NSEvent.doubleClickInterval, 0.25), 0.5) }
+
+    private func listenToSystem() {
+        (pitch.running && changesNeedPitch) || keptKey != nil ? pickKey() : start()
+    }
+
+    /// Live system sound, or the hotkey, over the sources: the listen that the hotkey starts in the other mode.
+    private func listenFromSources() {
+        log("sources: listening to the system sound")
+        model.sources = false
+        listenToSystem()
+    }
+
+    /// The HUD with Live system sound in place of Nothing playing, the buttons that open a song, and the recents,
+    /// without a listen: from the hotkey, or from a double press of it.
+    private func showSources() {
+        stopCapture()
+        analyzer = nil
+        follow = nil
+        // A double press over the key picker leaves the pitch change as it was before the first press.
+        if model.picking {
+            if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+            keyMonitor = nil
+            model.picking = false
+        }
+        session += 1
+        state = .showing
+        model.pending = nil
+        model.key = nil
+        model.phase = .idle
+        model.sources = true
+        model.shown = true
+        panel.setInteraction(clickable: true, keyboard: true)
+        panel.present()
+        updateHoverKeys()
+        log("sources shown without a listen")
+        showRecents()
     }
 
     private func start() {
@@ -5999,6 +6071,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         state = .showing
         model.key = nil
         model.phase = .idle
+        model.sources = false
         model.shown = true
         panel.setInteraction(clickable: true, keyboard: true)
         panel.present()
@@ -6105,6 +6178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func removeRecent(_ song: QueueItem) {
+        log("recents: removed song \((model.recents.firstIndex { $0.id == song.id } ?? 0) + 1) of \(model.recents.count)")
         RecentSongs.remove(song.url)
         recentRows[song.url.absoluteString] = nil
         let at = model.recents.firstIndex { $0.id == song.id }
@@ -6113,6 +6187,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.recentsSelection = at.flatMap { model.recents.isEmpty ? nil : model.recents[min($0, model.recents.count - 1)].id }
         }
         if model.recents.isEmpty { model.recentsShown = false }
+    }
+
+    private func clearRecents() {
+        log("recents: cleared \(model.recents.count) songs")
+        RecentSongs.clear()
+        recentRows = [:]
+        model.recentsShown = false
+        model.recentsSelection = nil
+        model.recents = []
     }
 
     private var recentsKeyMonitor: Any?
@@ -6131,6 +6214,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let song = songs.first { $0.id == model.recentsSelection } ?? songs[0]
             log("recents: Return plays song \(songs.firstIndex { $0.id == song.id }.map { $0 + 1 } ?? 1) of \(songs.count)")
             model.onRecentPlay(song)
+        // Delete removes the highlighted song, and the one after it is highlighted.
+        case kVK_Delete, kVK_ForwardDelete:
+            guard let song = songs.first(where: { $0.id == model.recentsSelection }) else { return true }
+            log("recents: Delete removes song \(songs.firstIndex { $0.id == song.id }.map { $0 + 1 } ?? 1) of \(songs.count)")
+            removeRecent(song)
         default:
             return false
         }
@@ -8886,7 +8974,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Q shows the queue, which takes the arrows, Return and Delete while it shows, and M the mini player.
         if !model.lyricsFocus { keys += (model.otherPlayer ? [] : [(kVK_ANSI_Q, 0)]) + [(kVK_ANSI_T, 0)] }
         keys.append((kVK_ANSI_M, 0))
-        if model.recentsFlipped { keys += [kVK_UpArrow, kVK_DownArrow, kVK_Return, kVK_ANSI_KeypadEnter].map { ($0, 0) } }
+        if model.recentsFlipped { keys += [kVK_UpArrow, kVK_DownArrow, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Delete, kVK_ForwardDelete].map { ($0, 0) } }
         if model.queueShown {
             keys += [kVK_UpArrow, kVK_DownArrow].flatMap { [($0, 0), ($0, shiftKey)] }
             keys += [kVK_Return, kVK_ANSI_KeypadEnter, kVK_Delete, kVK_ForwardDelete].map { ($0, 0) }
@@ -10304,7 +10392,8 @@ extension EnvironmentValues {
         }
     }
     // Nothing plays, and the record turned over to the recents, in both layouts, with the pointer over a row once.
-    for (name, hover) in [("idle-recents", false), ("idle-recents-hover", true), ("idle-recents-front", false)] {
+    // `idle-sources` is the HUD that the hotkey opens without a listen, with Live system sound for a title.
+    for (name, hover) in [("idle-recents", false), ("idle-recents-hover", true), ("idle-recents-front", false), ("idle-sources", false), ("idle-sources-labels", false)] {
         for layout in ["", "-card"] {
             if let only, !"\(name)\(layout)".contains(only.hasSuffix("$") ? String(only.dropLast()) : only) { continue }
             for (scheme, backdrop) in [("light", Color(white: 0.93)), ("dark", Color(white: 0.12))] {
@@ -10323,12 +10412,16 @@ extension EnvironmentValues {
                 for at in [2, 3] { model.recents[at].key = nil; model.recents[at].bpm = nil }
                 model.recentsShown = name != "idle-recents-front"
                 model.recentsSelection = model.recents[0].id
+                model.sources = name.hasPrefix("idle-sources")
+                model.hotkeySymbols = "⌃⌘M"
+                model.micHotkey = "⌃⌥⌘M"
                 RecentsView.previewHover = hover ? model.recents[1].id : nil
                 let view = HUDView(model: model)
                     .frame(width: HUDPanel.size.width, height: HUDPanel.size.height)
                     .background(backdrop)
                     .environment(\.colorScheme, scheme == "dark" ? .dark : .light)
                     .environment(\.renderingPreview, true)
+                    .environment(\.cornerLabelsShown, name.hasSuffix("-labels"))
                 let renderer = ImageRenderer(content: view)
                 renderer.scale = 2
                 if let image = renderer.nsImage, let tiff = image.tiffRepresentation,

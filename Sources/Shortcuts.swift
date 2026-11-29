@@ -9,6 +9,8 @@ struct ShortcutsSheet: View {
     let otherMode: String
     /// The hotkey from Settings, which finds the key of the song that plays.
     let hotkey: String
+    /// The hotkey shows the sources, and a double press listens (Settings > General > Hotkey action).
+    var sourcesFirst = false
     let palette: Palette
     let close: () -> Void
 
@@ -51,7 +53,8 @@ struct ShortcutsSheet: View {
             Row(caps: [.key("=")], name: "original tempo"),
         ])
         let hud = KeyGroup(name: "HUD", symbol: "macwindow", hue: 95, rows: [
-            Row(caps: [.key(hotkey)], name: "find key"),
+            Row(caps: [.key(hotkey)], name: sourcesFirst ? "sources" : "find key"),
+            Row(caps: [.key(hotkey), .key("twice")], name: sourcesFirst ? "find key" : "sources"),
             Row(caps: [.key("S")], name: card ? "wide style" : "card style"),
             Row(caps: [.key("M")], name: "mini player"),
             Row(caps: [.key("esc"), .key("⌫")], name: "hide mini player", condition: "over the mini player"),
@@ -59,6 +62,7 @@ struct ShortcutsSheet: View {
             Row(caps: [.key("⌘"), .key(",")], name: "settings"),
             Row(caps: [.key("?")], name: "shortcuts"),
             Row(caps: [.key("esc")], name: "close"),
+            Row(caps: [.key("⌫")], name: "remove from Recents", condition: "in Recents"),
         ])
         let playback = KeyGroup(name: "Playback", symbol: "playpause", hue: 45, rows: [
             Row(caps: [.key("space")], name: "play or pause"),

@@ -225,6 +225,16 @@ private struct GeneralPane: View {
                 }
                 .padding(.vertical, -2)
                 LabeledContent {
+                    Picker("Hotkey action", selection: $prefs.hotkeyAction) {
+                        ForEach(HotkeyAction.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                } label: {
+                    Text("Hotkey action")
+                    Text(prefs.hotkeyAction == .listen ? "Double press to show sources" : "Double press to listen to system sound")
+                }
+                LabeledContent {
                     ShortcutRecorder(shortcut: $prefs.micHotkey, recording: $prefs.recordingMicHotkey, failed: prefs.micHotkeyFailed, standard: .mic)
                 } label: {
                     Text("Microphone hotkey").frame(minHeight: 24)

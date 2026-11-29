@@ -165,6 +165,23 @@ enum LyricsTranscription: String, CaseIterable {
     case model
 }
 
+/// What the hotkey opens, and a double press opens the other one.
+enum HotkeyAction: String, CaseIterable {
+    /// A listen to the song that plays.
+    case listen
+    /// The HUD with Live system sound, Open File, Open URL, Microphone and the recents, without a listen.
+    case sources
+
+    var title: String {
+        switch self {
+        case .listen: "Listen to system sound"
+        case .sources: "Show sources"
+        }
+    }
+
+    var other: HotkeyAction { self == .listen ? .sources : .listen }
+}
+
 /// Settings that Muskey reads as it runs. Each change is saved right away.
 final class Preferences: ObservableObject {
     static let shared = Preferences()
@@ -174,6 +191,11 @@ final class Preferences: ObservableObject {
 
     @Published var hotkey: Shortcut {
         didSet { defaults.set(try? JSONEncoder().encode(hotkey), forKey: "hotkey") }
+    }
+    /// What a press of the hotkey opens: a listen to the system sound, or the HUD with the sources and no listen, for
+    /// people who mostly open files and links. A double press opens the other one (Settings > General > Hotkey action).
+    @Published var hotkeyAction: HotkeyAction {
+        didSet { defaults.set(hotkeyAction.rawValue, forKey: "hotkeyAction") }
     }
     /// Records from the microphone, and stops the recording (Settings > General > Microphone hotkey).
     @Published var micHotkey: Shortcut {
@@ -371,6 +393,7 @@ final class Preferences: ObservableObject {
     private init() {
         defaults.register(defaults: ["launchAtLogin": true, "rememberKeys": true, "onlineKeys": false, "relativeKeys": false, "listenSeconds": 20, "karaokeMutesVocals": true, "karaokeRestarts": true, "karaokeBackdrop": true, "lyricsLiveTiming": true, "pauseStop": true, "pauseStopSeconds": 10, "autoHide": false, "autoHideSeconds": 6, "cacheCleanup": CacheCleanup.weekly.rawValue, "waveform": true, "enableSentry": true])
         hotkey = defaults.data(forKey: "hotkey").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .default
+        hotkeyAction = defaults.string(forKey: "hotkeyAction").flatMap(HotkeyAction.init) ?? .listen
         micHotkey = defaults.data(forKey: "micHotkey").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .mic
         micDevice = defaults.string(forKey: "micDevice") ?? ""
         micDeviceName = defaults.string(forKey: "micDeviceName") ?? ""

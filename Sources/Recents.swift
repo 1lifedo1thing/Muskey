@@ -36,6 +36,11 @@ enum RecentSongs {
         save((stored ?? seed()).filter { !same($0.url, url) })
     }
 
+    /// An empty list is kept as one, so the seed of downloaded links doesn't fill it again.
+    static func clear() {
+        save([])
+    }
+
     private static var stored: [Entry]? {
         UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Entry].self, from: $0) }
     }

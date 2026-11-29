@@ -79,6 +79,8 @@ struct RoundButton: View {
     var size: CGFloat = 20
     /// The label opens to the right of the symbol, for a button at the left edge, so the symbol stays where it was.
     var labelAfter = false
+    /// A colour for the symbol that stands out from the other buttons, like the red of Record.
+    var tint: Color? = nil
     let palette: Palette
     let action: () -> Void
     @State private var hovering = false
@@ -106,7 +108,7 @@ struct RoundButton: View {
                         Text(text ?? "").font(.system(size: size * 0.55, weight: .heavy, design: .rounded))
                     }
                 }
-                .foregroundStyle(isOn || hovering || expanded ? palette.ink : palette.muted)
+                .foregroundStyle(tint ?? (isOn || hovering || expanded ? palette.ink : palette.muted))
                 .frame(width: size, height: size)
                 if expanded, let label, labelAfter {
                     HStack(spacing: 5) {
