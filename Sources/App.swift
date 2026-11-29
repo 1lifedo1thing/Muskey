@@ -2752,7 +2752,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if Self.logKeys { self?.log("click \(shift)\(relative ? " other mode" : "")", .debug) }
             self?.change(to: shift, relative: relative)
         }
-        model.onClose = { [weak self] in self?.dismiss() }
+        model.onClose = { [weak self] in self?.closeHUD() }
         model.onRedetect = { [weak self] in self?.redetect() }
         model.onStop = { [weak self] in self?.stopPitch() }
         model.onKeep = { [weak self] in self?.toggleKeep() }
@@ -6455,7 +6455,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if model.lyricsShown {
             switch code {
-            case kVK_Escape: dismiss()
+            case kVK_Escape: closeHUD()
             case kVK_Return, kVK_ANSI_KeypadEnter: toggleLyricsFocus()
             case kVK_ANSI_L: toggleLyrics()
             // Karaoke has no layout button, and the layout under it would change out of sight.
@@ -6472,9 +6472,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         switch code {
         case kVK_ANSI_L: toggleLyrics()
-        case kVK_Escape, kVK_Return, kVK_ANSI_KeypadEnter: dismiss()
+        case kVK_Escape, kVK_Return, kVK_ANSI_KeypadEnter: closeHUD()
         // In the original key, with no move waiting for a new song's key, there is nothing to undo: close the HUD.
-        case kVK_Delete where model.shift == 0 && !model.relative && model.pending == nil: dismiss()
+        case kVK_Delete where model.shift == 0 && !model.relative && model.pending == nil: closeHUD()
         case kVK_Delete: change(to: 0, relative: false)
         case kVK_ANSI_K: toggleKeep()
         case kVK_ANSI_S: toggleLayout()
@@ -9608,6 +9608,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 saveActivity = .recovered(name: newest.deletingPathExtension().lastPathComponent)
             }
         }
+    }
+
+    /// Escape, Return and the ✕ close the HUD. A recording from the microphone that Muskey Player plays is closed with
+    /// it: left in Muskey Player, it kept looping its music out of sight, and the hotkey read it again in place of the
+    /// Mac's sound, so Nothing playing and its buttons never came back. It stays in Recents and on disk.
+    private func closeHUD() {
+        let recording = model.recording != nil && model.mic == nil && micRecorder == nil && recordingPath != nil && filePlayer.current?.path == recordingPath
+        dismiss()
+        guard recording else { return }
+        log("recording: closed with the HUD")
+        filePlayer.close()
     }
 
     private func dismiss() {
