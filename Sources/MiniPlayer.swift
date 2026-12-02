@@ -1562,7 +1562,11 @@ final class ThreeFingerTap: @unchecked Sendable {
     private typealias Start = @convention(c) (UnsafeMutableRawPointer, Int32) -> Void
     private typealias Stop = @convention(c) (UnsafeMutableRawPointer) -> Void
 
-    private var devices: [UnsafeMutableRawPointer] = []
+    /// The trackpads, held until every one of them has stopped. The framework runs each trackpad on a thread that
+    /// holds a reference to it, and `MTDeviceStop` stops that thread and then waits a millisecond before it finishes
+    /// tearing the trackpad down. When the thread's reference was the last one, the thread freed the trackpad in that
+    /// millisecond, and the stop went on in freed memory or the two teardowns crashed into each other.
+    private var devices: [AnyObject] = []
     private var unregister: Register?
     private var stopDevice: Stop?
 
@@ -1586,8 +1590,8 @@ final class ThreeFingerTap: @unchecked Sendable {
             let pointer = Unmanaged.passUnretained(device).toOpaque()
             register(pointer, Self.frame)
             start(pointer, 0)
-            devices.append(pointer)
         }
+        devices = list
         kind = "\(devices.count) trackpad\(devices.count == 1 ? "" : "s")"
     }
 
@@ -1620,9 +1624,11 @@ final class ThreeFingerTap: @unchecked Sendable {
 
     func stop() {
         for device in devices {
-            unregister?(device, Self.frame)
-            stopDevice?(device)
+            let pointer = Unmanaged.passUnretained(device).toOpaque()
+            unregister?(pointer, Self.frame)
+            stopDevice?(pointer)
         }
+        // Released only after every stop has returned, see `devices`.
         devices = []
         if Self.current === self { Self.current = nil }
     }
