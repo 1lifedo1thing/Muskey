@@ -1,3 +1,10 @@
+# 1.4.2
+
+**[Download Muskey 1.4.2 →](https://files.lowtechguys.com/releases/Muskey-1.4.2.dmg)**
+## Fixes
+
+- Fixed a possible crash when the mini player hides
+
 # 1.4.1
 
 **[Download Muskey 1.4.1 →](https://files.lowtechguys.com/releases/Muskey-1.4.1.dmg)**
