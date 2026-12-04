@@ -137,7 +137,10 @@ struct TitleLine: View {
                 ListenTitle(text: model.recording != nil ? "Processing" : "Listening", size: listeningSize, progress: progress, palette: palette)
                     .transition(.opacity)
             } else if sources {
-                LiveSoundButton(hotkey: model.hotkeySymbols, symbolSize: symbolSize * 0.8, size: listeningSize * 0.7, palette: palette, action: model.onListen)
+                // Refused System Audio Recording: the button turns red, with an ✕ and Open System Settings.
+                LiveSoundButton(hotkey: model.hotkeySymbols, symbolSize: symbolSize * 0.8, size: listeningSize * 0.7, palette: palette,
+                                refused: model.captureReminder == .listen, action: model.onListen,
+                                open: model.onCaptureSettings, dismiss: model.onCaptureDismiss)
                     .transition(.opacity)
             } else if model.phase == .idle {
                 ListenTitle(text: "Nothing playing", size: listeningSize * 0.8, progress: nil, palette: palette)
@@ -148,39 +151,62 @@ struct TitleLine: View {
     }
 }
 
-/// The HUD opened without a listen: Live system sound starts it, as the hotkey does over it.
+/// The HUD opened without a listen: Live system sound starts it, as the hotkey does over it. Refused System Audio
+/// Recording, it turns red, with an ✕ in its corner and Open System Settings beside it.
 private struct LiveSoundButton: View {
     let hotkey: String
     let symbolSize: CGFloat
     let size: CGFloat
     let palette: Palette
+    var refused = false
     let action: () -> Void
+    var open: () -> Void = {}
+    var dismiss: () -> Void = {}
     @State private var hovering = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: "waveform")
-                    .font(.system(size: symbolSize, weight: .semibold))
-                    .foregroundStyle(palette.accent)
-                Text("Live system sound")
-                    .font(.system(size: size, weight: .heavy, design: .rounded))
-                    .foregroundStyle(palette.ink)
-                if !hotkey.isEmpty {
-                    Text(hotkey)
-                        .font(.system(size: size * 0.45, weight: .medium, design: .rounded))
-                        .foregroundStyle(palette.muted)
+        HStack(spacing: 10) {
+            Button(action: action) {
+                HStack(spacing: 10) {
+                    Image(systemName: "waveform")
+                        .font(.system(size: symbolSize, weight: .semibold))
+                        .foregroundStyle(refused ? StripColors.text(.red, colorScheme) : palette.accent)
+                    Text("Live system sound")
+                        .font(.system(size: size, weight: .heavy, design: .rounded))
+                        .foregroundStyle(refused ? StripColors.text(.red, colorScheme) : palette.ink)
+                    if !hotkey.isEmpty, !refused {
+                        Text(hotkey)
+                            .font(.system(size: size * 0.45, weight: .medium, design: .rounded))
+                            .foregroundStyle(palette.muted)
+                    }
                 }
+                .padding(.horizontal, size * 0.55)
+                .padding(.vertical, size * 0.22)
+                .background(Capsule().fill(background))
+                .contentShape(Capsule())
             }
-            .padding(.horizontal, size * 0.55)
-            .padding(.vertical, size * 0.22)
-            .background(Capsule().fill(palette.ink.opacity(hovering ? 0.14 : 0.08)))
-            .contentShape(Capsule())
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .help(refused ? "Needs System Audio Recording" : "Listen to the song that plays" + (hotkey.isEmpty ? "" : " (\(hotkey))"))
+            .overlay(alignment: .topTrailing) {
+                if refused { CaptureDismissButton(action: dismiss).offset(x: 4, y: -4) }
+            }
+            if refused {
+                Button("Open System Settings", action: open)
+                    .controlSize(.small)
+                    .focusable(false)
+                    .transition(.opacity)
+            }
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help("Listen to the song that plays" + (hotkey.isEmpty ? "" : " (\(hotkey))"))
         .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(.easeOut(duration: 0.15), value: refused)
+    }
+
+    private var background: Color {
+        guard refused else { return palette.ink.opacity(hovering ? 0.14 : 0.08) }
+        let tint = StripColors.tint(.red, strong: false, colorScheme)
+        return hovering ? tint.mix(with: palette.ink, by: 0.08) : tint
     }
 }
 
@@ -328,7 +354,9 @@ struct ShiftPills: View {
     @Environment(\.keyPillExpanded) private var forcedExpanded
 
     var body: some View {
-        if model.pitchFailed {
+        if model.captureReminder == .pitch {
+            CaptureReminderPill(title: "Pitch change", open: model.onCaptureSettings, dismiss: model.onCaptureDismiss)
+        } else if model.pitchFailed {
             ShiftPill(text: "Pitch change failed", palette: palette)
         } else {
             // One row where it fits, as in the wide layout. The card is narrower, so its pills of the tempo and of the
@@ -373,7 +401,10 @@ struct ShiftPills: View {
                         }
                         .animation(.easeOut(duration: 0.15), value: model.tempoReturn == nil)
                     if let failed = model.slowFailed {
-                        FailedSpeedPill(speed: failed, dismiss: { model.slowFailed = nil }, retry: model.onSlowRetry)
+                        // Refused System Audio Recording, Open System Settings takes the place of Retry.
+                        let refused = model.captureReminder == .tempo
+                        FailedSpeedPill(speed: failed, dismiss: refused ? model.onCaptureDismiss : { model.slowFailed = nil },
+                                        retry: refused ? model.onCaptureSettings : model.onSlowRetry, retryTitle: refused ? "Open System Settings" : "Retry")
                             .offset(y: inner)
                             .transition(.opacity)
                     }
@@ -511,6 +542,7 @@ struct FailedSpeedPill: View {
     let speed: Double
     let dismiss: () -> Void
     let retry: () -> Void
+    var retryTitle: LocalizedStringKey = "Retry"
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -530,7 +562,7 @@ struct FailedSpeedPill: View {
             .padding(.vertical, 3)
             .background(Capsule().fill(StripColors.tint(.red, strong: false, colorScheme)))
             .fixedSize()
-            Button("Retry", action: retry)
+            Button(retryTitle, action: retry)
                 .controlSize(.mini)
                 .focusable(false)
         }
@@ -679,9 +711,10 @@ struct HUDCard: View {
                         .padding(.bottom, StemsRow.pillHeight / 2)
                         .transition(.opacity)
                 } else {
-                    SeparateButton(palette: palette, action: model.onSeparate)
+                    SeparateButton(palette: palette, action: model.onSeparate, refused: model.captureReminder == .stems,
+                                   open: model.onCaptureSettings, dismiss: model.onCaptureDismiss)
                         // Quiet until the pointer is over it, so the ring and the key read first.
-                        .modifier(FocusDim(on: true))
+                        .modifier(FocusDim(on: model.captureReminder != .stems))
                         .padding(.top, 14)
                         .transition(.opacity)
                 }

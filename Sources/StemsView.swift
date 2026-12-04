@@ -60,9 +60,17 @@ enum StemsProgress: Equatable {
 struct SeparateButton: View {
     let palette: Palette
     let action: () -> Void
+    /// Refused System Audio Recording: the button turns red, with an ✕ and Open System Settings.
+    var refused = false
+    var open: () -> Void = {}
+    var dismiss: () -> Void = {}
 
     var body: some View {
-        HUDButton(title: "Separate instruments and vocals", symbol: "slider.vertical.3", palette: palette, small: true, action: action)
+        if refused {
+            CaptureReminderPill(title: "Separate instruments and vocals", symbol: "slider.vertical.3", size: 11, open: open, dismiss: dismiss, press: action)
+        } else {
+            HUDButton(title: "Separate instruments and vocals", symbol: "slider.vertical.3", palette: palette, small: true, action: action)
+        }
     }
 }
 

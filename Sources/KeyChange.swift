@@ -54,7 +54,7 @@ struct HUDButton: View {
     }
 }
 
-private struct SpacedLabel: LabelStyle {
+struct SpacedLabel: LabelStyle {
     let spacing: CGFloat
 
     func makeBody(configuration: Configuration) -> some View {

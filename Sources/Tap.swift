@@ -1,6 +1,9 @@
 import AudioToolbox
 import CoreAudio
 import Foundation
+import OSLog
+
+private let captureLog = Logger(subsystem: LOG_SUBSYSTEM, category: "AudioCapture")
 
 struct TapError: Error, CustomStringConvertible {
     let step: String
@@ -47,6 +50,7 @@ final class SystemAudioTap: AudioTapping {
 
     /// Creates the tap and reads its format, so `sampleRate` is known before any audio arrives.
     func prepare() throws {
+        try AudioCapturePermission.require()
         description.uuid = UUID()
         description.isPrivate = true
         try check(AudioHardwareCreateProcessTap(description, &tapID), "Creating the process tap")
@@ -153,13 +157,28 @@ enum AudioProcess {
 }
 
 /// System audio capture sits behind TCC's kTCCServiceAudioCapture, which has no public preflight API.
+///
+/// Without it, Muskey works with files and links only: Muskey Player plays them, their key is read from the file, and
+/// Muskey Player changes their key and keeps their pitch at another tempo itself. Muskey asks for it only when a
+/// feature that hears other apps is used, never at launch or for a file.
 enum AudioCapturePermission {
     enum Status { case granted, denied, undetermined }
 
     private static let tcc = dlopen("/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC", RTLD_NOW)
     private static let service = "kTCCServiceAudioCapture" as CFString
 
+    /// `--audio-capture denied` or `--audio-capture undetermined` makes a dev build act as if macOS answered that, to
+    /// test the files-only mode without touching the permission that the installed Muskey shares with it. A request
+    /// then answers no without asking.
+    private static let simulated: Status? = switch TestFlags.value("--audio-capture") {
+    case "denied": .denied
+    case "undetermined": .undetermined
+    case "granted": .granted
+    default: nil
+    }
+
     static var status: Status {
+        if let simulated { return simulated }
         typealias Preflight = @convention(c) (CFString, CFDictionary?) -> Int
         guard let symbol = dlsym(tcc, "TCCAccessPreflight") else { return .undetermined }
         switch unsafeBitCast(symbol, to: Preflight.self)(service, nil) {
@@ -169,11 +188,31 @@ enum AudioCapturePermission {
         }
     }
 
+    static var granted: Bool { status == .granted }
+
+    /// A tap made without the permission asks for it, so every tap checks it first: only a person using a feature that
+    /// hears other apps makes Muskey ask.
+    static func require() throws {
+        guard granted else { throw TapError(step: "System audio recording is not allowed", status: -1) }
+    }
+
     static func request(_ completion: @escaping (Bool) -> Void) {
+        captureLog.notice("asking for System Audio Recording")
+        if let simulated {
+            captureLog.notice("System Audio Recording is simulated as \(String(describing: simulated), privacy: .public), answering \(simulated == .granted ? "allowed" : "not allowed", privacy: .public)")
+            return DispatchQueue.main.async { completion(simulated == .granted) }
+        }
         typealias Request = @convention(c) (CFString, CFDictionary?, @escaping @convention(block) (Bool) -> Void) -> Void
         guard let symbol = dlsym(tcc, "TCCAccessRequest") else { return completion(true) }
         unsafeBitCast(symbol, to: Request.self)(service, nil) { granted in
-            DispatchQueue.main.async { completion(granted) }
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: changed, object: nil)
+                completion(granted)
+            }
         }
     }
+
+    /// Posted when a request was answered, and when Muskey becomes active with another answer than before, as after a
+    /// change in System Settings.
+    static let changed = Notification.Name("muskey.audioCapture.changed")
 }

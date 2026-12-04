@@ -8,6 +8,9 @@ enum MuskeyPermissions {
     /// app that isn't there could only show its bundle ID.
     static let scriptedPlayers = ["com.spotify.client", "com.apple.Music", "com.apple.TV", "com.swinsian.Swinsian", "org.videolan.vlc"]
 
+    /// The row whose pane the reminders of the features that hear other apps open.
+    @MainActor static var systemAudioRecording: PermissionRow { rows[0] }
+
     @MainActor static var rows: [PermissionRow] {
         [
             PermissionRow(

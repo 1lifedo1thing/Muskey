@@ -322,6 +322,7 @@ final class PitchChanger {
     }
 
     private func build() throws {
+        try AudioCapturePermission.require()
         // A global tap that included Muskey would hear its own output and feed it back.
         guard let me = AudioProcess.own else { throw TapError(step: "Finding Muskey's audio process", status: -1) }
         // A process that hasn't played anything yet has no process object, and the tap hears every app until it has.

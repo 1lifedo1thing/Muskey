@@ -54,6 +54,7 @@ final class SongRecorder {
     var heard: Bool { lock.withLock { left.count > silent } }
 
     func start() throws {
+        try AudioCapturePermission.require()
         try check(AudioHardwareCreateProcessTap(description, &tapID), "Creating the recording tap")
         var format = AudioStreamBasicDescription()
         var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)

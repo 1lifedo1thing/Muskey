@@ -1071,14 +1071,40 @@ private struct ListeningPane: View {
     @ObservedObject var prefs: Preferences
     @ObservedObject var keyCache: KeyCache
     @State private var confirmForget = false
+    /// System Audio Recording is refused, which Always listening needs. Read again every 2 seconds while the pane
+    /// shows, for a change in System Settings.
+    @State private var captureDenied = AudioCapturePermission.status == .denied
 
     var body: some View {
         let songs = keyCache.songs
         Form {
             Section("Listen") {
-                Toggle(isOn: $prefs.alwaysListen) {
-                    Text("Always listening")
-                    Text("Detect the key of each song in the background")
+                // Turned on while System Audio Recording is refused: a red pill and Open System Settings beside the switch.
+                Group {
+                    if prefs.alwaysListen, captureDenied {
+                        LabeledContent {
+                            HStack(spacing: 8) {
+                                PermissionPill(text: String(localized: "Not allowed"), style: .bad)
+                                Button("Open System Settings") { PermissionsKit.openSettings(for: MuskeyPermissions.systemAudioRecording) }
+                                    .controlSize(.small)
+                                Toggle("Always listening", isOn: $prefs.alwaysListen)
+                                    .labelsHidden()
+                                    .toggleStyle(.switch)
+                            }
+                        } label: {
+                            Text("Always listening")
+                            Text("Detect the key of each song in the background")
+                        }
+                    } else {
+                        Toggle(isOn: $prefs.alwaysListen) {
+                            Text("Always listening")
+                            Text("Detect the key of each song in the background")
+                        }
+                    }
+                }
+                .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
+                    let denied = AudioCapturePermission.status == .denied
+                    if denied != captureDenied { captureDenied = denied }
                 }
                 Picker(selection: $prefs.listenSeconds) {
                     ForEach(Preferences.listenLengths, id: \.self) { Text("\($0) seconds").tag($0) }

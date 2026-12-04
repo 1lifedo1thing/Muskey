@@ -197,6 +197,10 @@ final class HUDModel: ObservableObject {
     /// The HUD waits for a key to be picked, and stays up until closed.
     @Published var picking = false
     @Published var pitchFailed = false
+    /// A feature that hears other apps was refused System Audio Recording: its control shows the reminder.
+    @Published var captureReminder: CaptureFeature?
+    var onCaptureSettings: () -> Void = {}
+    var onCaptureDismiss: () -> Void = {}
     /// A key is locked, and every song that starts playing gets moved to it. Lock Key shows red only then.
     @Published var keepKey = false
     /// The key that Lock Key moved a new song from, and the key it moved it to: G♯ minor to C minor.
@@ -1163,7 +1167,8 @@ struct HUDView: View {
                     StemsRow(model: model, palette: palette, compact: true)
                         .frame(width: Self.keyRowWidth)
                 } else {
-                    SeparateButton(palette: palette, action: model.onSeparate)
+                    SeparateButton(palette: palette, action: model.onSeparate, refused: model.captureReminder == .stems,
+                                   open: model.onCaptureSettings, dismiss: model.onCaptureDismiss)
                 }
             }
             .padding(.horizontal, 14)
@@ -1212,9 +1217,10 @@ struct HUDView: View {
                     .frame(width: Self.keyRowWidth)
                     .transition(.opacity)
             } else {
-                SeparateButton(palette: palette, action: model.onSeparate)
+                SeparateButton(palette: palette, action: model.onSeparate, refused: model.captureReminder == .stems,
+                               open: model.onCaptureSettings, dismiss: model.onCaptureDismiss)
                     // Quiet until the pointer is over it, so the keys read first.
-                    .modifier(FocusDim(on: true))
+                    .modifier(FocusDim(on: model.captureReminder != .stems))
                     .transition(.opacity)
             }
         }
@@ -2401,7 +2407,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let id = KeyCache.id(song) { heardKeys[id] = (key, tempo) }
             keyLookup.heard(key, for: song)
             // A pitch change that runs on into this song starts from its key.
-            if pitch.running, keptKey == nil { shiftBase = key }
+            if pitchActive, keptKey == nil { shiftBase = key }
             songKey = (song, key, true, false)
         }
     }
@@ -2838,6 +2844,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onStemsReset = { [weak self] in self?.playAllStems() }
         model.onStemsRetry = { [weak self] in self?.retryStems() }
         model.onSeparate = { [weak self] in self?.separate() }
+        model.onCaptureSettings = { [weak self] in self?.openCaptureSettings() }
+        model.onCaptureDismiss = { [weak self] in self?.dismissCaptureReminder() }
         lyricsSync.onChange = { [weak self] in self?.lyricsTimingChanged() }
         lyricsSync.whisper = { [weak self] in self?.whisperBackend() }
         lyricsSync.onOffset = { [weak self] song, key, offset in
@@ -3080,6 +3088,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.checkKaraokeRestart()
             self?.syncTrack()
             self?.startOnKnownKey()
+            self?.readFileWhenNamed()
             self?.syncSongKey()
             self?.syncNotesPlaying()
         }
@@ -3243,7 +3252,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if firstLaunch || TestFlags.has("--first-launch") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 guard let self, state == .idle else { return }
-                toggle()
+                // Muskey never asks for System Audio Recording at launch: without it, the HUD offers the ways to open a
+                // song, and Live system sound, which asks when pressed.
+                AudioCapturePermission.granted ? toggle() : showSources()
             }
         }
         launched = true
@@ -5478,11 +5489,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func filePlays() {
         if let song = nowPlaying.track?.song { staleSong = (song, Date().addingTimeInterval(3)) }
+        fileStartedAt = Date()
         syncStemsCache()
         raisedForOpening = false
         // The HUD that showed the song while it opened, or that offered to open one, goes on to the listen.
         guard state == .idle || (state == .showing && model.phase == .idle && model.shown) else { return }
-        (pitch.running && changesNeedPitch) || keptKey != nil ? pickKey() : start()
+        (pitchActive && changesNeedPitch) || keptKey != nil ? pickKey() : start()
     }
 
     @objc private func stopPlaying() { filePlayer.close() }
@@ -5741,7 +5753,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static var doublePress: TimeInterval { min(max(NSEvent.doubleClickInterval, 0.25), 0.5) }
 
     private func listenToSystem() {
-        (pitch.running && changesNeedPitch) || keptKey != nil ? pickKey() : start()
+        (pitchActive && changesNeedPitch) || keptKey != nil ? pickKey() : start()
     }
 
     /// Live system sound, or the hotkey, over the sources: the listen that the hotkey starts in the other mode.
@@ -5774,6 +5786,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.present()
         updateHoverKeys()
         log("sources shown without a listen")
+        if AudioCapturePermission.status == .denied, !listenReminderDismissed { remindCapture(.listen) }
         showRecents()
     }
 
@@ -5785,16 +5798,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         followByPerson = false
         model.moved = nil
         model.pending = nil
+        // The key of a song in Muskey Player is read from its file, which needs no permission: Muskey asks for it only
+        // for a listen to a song that another app plays.
+        if AudioCapturePermission.granted || listenFile != nil || fileStarting { return listen() }
         switch AudioCapturePermission.status {
         case .granted: listen()
-        case .denied: fail(.denied, "system audio recording is not allowed")
+        case .denied: listenRefused()
         case .undetermined:
             let current = session
             AudioCapturePermission.request { [self] granted in
                 guard session == current, state == .listening else { return }
-                granted ? listen() : fail(.denied, "system audio recording was not allowed")
+                granted ? listen() : listenRefused()
             }
         }
+    }
+
+    /// A listen to another app's song without System Audio Recording: the HUD shows the sources instead, with the ways
+    /// to open a file or a link, and Live system sound as the reminder.
+    private func listenRefused() {
+        log("listening to other apps needs system audio recording, which is not allowed", .notice)
+        listenReminderDismissed = false
+        showSources()
+        // The sources remind of a refusal by themselves, but not of the first one, which macOS may not have saved yet.
+        if model.captureReminder != .listen { remindCapture(.listen) }
+    }
+
+    /// Muskey Player started a song that Now Playing doesn't name yet.
+    private var fileStartedAt: Date?
+    private var fileStarting: Bool {
+        filePlayer.hasSong && !playsInFilePlayer && fileStartedAt.map { Date().timeIntervalSince($0) < Self.fileNameWait } == true
+    }
+
+    private static let fileNameWait = 4.0
+    /// The listen that waits for Now Playing to name Muskey Player's song, to read its key from the file.
+    private var fileWait: Int?
+
+    /// Without System Audio Recording, a listen that started before Now Playing named Muskey Player's song reads the
+    /// file once it does.
+    private func readFileWhenNamed() {
+        guard let wait = fileWait, wait == session, state == .listening else { return }
+        guard let path = listenFile else { return }
+        fileWait = nil
+        readKey(of: path)
     }
 
     /// An open picker keeps its key and its keys during a listen that a song change started.
@@ -5820,7 +5865,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startedAt = Date()
         listenHeardPlaying = false
         listenFromFile = false
+        fileWait = nil
         if let path = listenFile { return readKey(of: path) }
+        if !AudioCapturePermission.granted {
+            guard fileStarting else { return listenRefused() }
+            let current = session
+            fileWait = current
+            log("waiting for Now Playing to name Muskey Player's song, to read its key from the file")
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.fileNameWait) { [self] in
+                guard fileWait == current, session == current, state == .listening else { return }
+                fileWait = nil
+                if let path = listenFile { return readKey(of: path) }
+                fail(.failed, "Now Playing never named Muskey Player's song")
+            }
+            return
+        }
 
         let tap = SystemAudioTap()
         self.tap = tap
@@ -6285,6 +6344,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func listenWhenPlaying() {
         // The song of another app still plays while a link downloads, and the listen waits for the song that opens.
         guard model.phase == .idle, model.shown, model.opening == nil, nowPlaying.track?.playing == true else { return }
+        // Without System Audio Recording, only a song in Muskey Player gets a listen, which reads its file.
+        guard AudioCapturePermission.granted || listenFile != nil || fileStarting else { return }
         log("a song plays, listening")
         start()
     }
@@ -6800,8 +6861,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func saveSource() -> SaveSource? {
         guard let track = nowPlaying.track else { return nil }
         if track.bundleID == FilePlayer.bundleID { return filePlayer.current.map { .file(path: $0.path) } }
-        // Another player has to move the song to its start, and the song has to fit in memory.
-        guard model.restartable, let id = track.bundleID, let seconds = track.duration, seconds > 1, seconds <= SongRecorder.maxSeconds
+        // Another player has to move the song to its start, the song has to fit in memory, and Muskey has to be allowed
+        // to record it.
+        guard AudioCapturePermission.granted, model.restartable, let id = track.bundleID, let seconds = track.duration, seconds > 1, seconds <= SongRecorder.maxSeconds
         else { return nil }
         return .player(bundleID: id, song: track.song, seconds: seconds)
     }
@@ -7503,6 +7565,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// so that the HUD stays up with the change.
     private func setStemVolume(_ stem: Stem, _ volume: Double) {
         guard model.stemsAvailable else { return }
+        guard AudioCapturePermission.granted else { return withCapture(.stems) { [self] in setStemVolume(stem, volume) } }
         if !model.picking, model.shown { pickKey() }
         model.stemsFailed = false
         let adjusted = model.stemsAdjusted
@@ -7529,6 +7592,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `fade` for the vocals of karaoke and of V, which fade out and back in; keys and clicks mute a stem at once.
     private func setStems(_ muted: Set<Stem>, fade: Bool = false) {
         guard model.stemsAvailable || muted.isEmpty, muted != model.stemsMuted else { return }
+        guard muted.isEmpty || AudioCapturePermission.granted else { return withCapture(.stems) { [self] in setStems(muted, fade: fade) } }
         if !muted.isEmpty, !model.picking, model.shown { pickKey() }
         model.stemsFailed = false
         model.stemsMuted = muted
@@ -7913,7 +7977,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // region loop, which snap to the audio around them. A song that plays to its end for its notes is heard with
         // the HUD hidden too.
         let wanted = model.shown || liveCapture?.recorder === recorder
-        if wanted, !recorder.running {
+        // Without System Audio Recording, another app's song shows only the waveform drawn before.
+        if wanted, !recorder.running, AudioCapturePermission.granted {
             do {
                 try recorder.start(SystemAudioTap())
                 log("waveform: drawing the song while it plays")
@@ -8101,6 +8166,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// place of the button. Like the keys, it pins the HUD open.
     private func separate() {
         guard model.stemsAvailable, !model.stemsEngaged else { return }
+        // The stems play through the pitch change, which hears the system's audio.
+        guard AudioCapturePermission.granted else { return withCapture(.stems) { [self] in separate() } }
         if !model.picking, model.shown { pickKey() }
         model.stemsFailed = false
         lastMutedStems = model.stemsMuted
@@ -8270,15 +8337,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         redetecting = false
         if !model.shown { stayOpen = false }
         log(target.map { "song changed, moving it to \($0.name)" } ?? "song changed, listening for its key", .notice)
-        switch AudioCapturePermission.status {
-        case .granted: break
-        case .denied: return log("system audio recording is not allowed", .error)
-        case .undetermined:
-            // Each song change while the dialog is up asks again, so only the song that still plays gets a listen.
-            return AudioCapturePermission.request { [self] granted in
-                guard granted else { return log("system audio recording was not allowed", .error) }
-                if keptKey != nil || model.shown, nowPlaying.track?.song == track.song, state != .listening { songChanged(track) }
-            }
+        // A song in Muskey Player has its key read from its file. Another app's song needs System Audio Recording, which
+        // a song change never asks for: only a person using a feature that hears other apps does.
+        guard AudioCapturePermission.granted || listenFile != nil || fileStarting else {
+            return log("no listen without system audio recording", .notice)
         }
         stopCapture()
         analyzer = nil
@@ -9141,6 +9203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if model.keepKey, let heard = model.heard { keptKey = heard }
         }
         refreshStatus()
+        syncPlayerPitch()
         if pitchWanted, !pitch.running {
             startPitch()
         } else if !pitchWanted, !model.picking, follow == nil, pitch.running {
@@ -9217,6 +9280,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if playsInFilePlayer {
             filePlayer.setSpeed(target)
         } else if let player = nowPlaying.player {
+            // Slowing another app's song plays it through the pitch change, which hears the system's audio.
+            guard AudioCapturePermission.granted else {
+                return withCapture(.tempo, refused: { [self] in
+                    slowFailedPlayer = player.bundleID
+                    model.slowFailed = target
+                }) { [self] in playSpeed(target) }
+            }
             slowedPlayer = player.bundleID
             slow.setSpeed(target, track: player)
         }
@@ -9227,7 +9297,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Muskey Player's speed, and the correction that keeps its song in its key. The pitch change hears every app, so
     /// the correction applies only while Muskey Player is the player that macOS shows as playing.
     private func syncSpeed() {
-        defer { syncStemsCache() }
+        defer {
+            syncStemsCache()
+            syncPlayerPitch()
+        }
         if pitch.heardProcess != heardProcess { pitch.heardProcess = heardProcess }
         // Another player taking over, or a save that records the song, ends the slowing: the output jumps to the player.
         if slow.active, nowPlaying.player?.bundleID != slowedPlayer || songRecording != nil {
@@ -9309,10 +9382,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Without the permission the tap would hear silence while still muting the Mac, so it is checked first.
+    /// Without the permission the tap would hear silence while still muting the Mac, so it is checked first. A song in
+    /// Muskey Player then gets its key change and its tempo correction from the player itself, and Muskey doesn't ask.
     private func startPitch() {
+        if !AudioCapturePermission.granted, playerShiftable, !pitchNeedsCapture { return syncPlayerPitch() }
         switch AudioCapturePermission.status {
         case .granted:
+            syncPlayerPitch()
             do {
                 let started = CACurrentMediaTime()
                 pitch.heardProcess = heardProcess
@@ -9323,13 +9399,115 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 pitchFailed("\(error)")
             }
         case .denied:
-            pitchFailed("system audio recording is not allowed")
+            pitchRefused()
         case .undetermined:
             AudioCapturePermission.request { [self] granted in
                 guard pitchWanted, !pitch.running else { return }
-                granted ? startPitch() : pitchFailed("system audio recording was not allowed")
+                granted ? startPitch() : pitchRefused()
             }
         }
+    }
+
+    /// The stems, a phone that listens and a slowed song from another app play through the pitch change, which hears
+    /// the system's audio. Muskey Player can't play them.
+    private var pitchNeedsCapture: Bool { model.stemsEngaged || lyricsDelayed || phoneListening || slow.active }
+    /// The song plays in Muskey Player, which can change its key itself, also while Now Playing still names the last song.
+    private var playerShiftable: Bool { filePlayer.hasSong && (playsInFilePlayer || fileStarting) }
+    /// The pitch change runs, or Muskey Player changes the key of its song itself.
+    private var pitchActive: Bool { pitch.running || filePlayer.pitchCents != 0 }
+
+    /// While Muskey can't record the system's audio, Muskey Player shifts its song by the key change, and by the
+    /// correction that keeps the song in its key at another tempo. 0 once the pitch change runs, which hears the player.
+    private func syncPlayerPitch() {
+        // Runs on every Now Playing update, so the permission, which asks tccd, is read only while the player has a song.
+        guard filePlayer.hasSong || filePlayer.pitchCents != 0 else { return }
+        let shifts = filePlayer.hasSong && !pitch.running && !AudioCapturePermission.granted
+        filePlayer.setPitch(shifts ? Int(((Double(model.shift) + pitch.correction) * 100).rounded()) : 0)
+    }
+
+    /// A change that needs the pitch change was refused System Audio Recording. Muskey Player's song keeps its key
+    /// change and tempo, which the player plays itself. Another app's song plays as it is, and the pill of what was
+    /// changed shows the reminder.
+    private func pitchRefused() {
+        if playerShiftable, !pitchNeedsCapture { return syncPlayerPitch() }
+        let wanted = slow.active ? slow.speed : nil
+        let feature: CaptureFeature = model.stemsEngaged ? .stems : wanted != nil && model.shift == 0 ? .tempo : .pitch
+        pitchFailed("system audio recording is not allowed")
+        if feature == .tempo, let wanted {
+            slowFailedPlayer = nowPlaying.player?.bundleID
+            model.slowFailed = wanted
+        }
+        remindCapture(feature)
+    }
+
+    /// The reminder that the ✕ dismissed on Live system sound stays away while the sources show, until a listen is
+    /// refused again.
+    private var listenReminderDismissed = false
+    private var captureWatch: Timer?
+
+    /// Shows the reminder on the control of a feature that was refused, and reads the permission every 2 seconds for
+    /// the next 5 minutes, so the features work once System Settings allows it.
+    private func remindCapture(_ feature: CaptureFeature) {
+        log("\(feature.rawValue) needs system audio recording, which is not allowed", .notice)
+        if feature == .listen { listenReminderDismissed = false }
+        model.captureReminder = feature
+        watchCapture()
+    }
+
+    private func watchCapture() {
+        captureWatch?.invalidate()
+        let until = Date().addingTimeInterval(300)
+        captureWatch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, Date() < until else { return timer.invalidate() }
+                guard AudioCapturePermission.granted else { return }
+                timer.invalidate()
+                self.captureAllowed()
+            }
+        }
+    }
+
+    /// System Settings allowed System Audio Recording: the reminders go, and the pitch change takes over from Muskey
+    /// Player.
+    private func captureAllowed() {
+        log("system audio recording is allowed now", .notice)
+        model.captureReminder = nil
+        model.pitchFailed = false
+        if model.slowFailed != nil { model.slowFailed = nil }
+        syncPlayerPitch()
+        if pitchWanted, !pitch.running { startPitch() }
+    }
+
+    /// Open System Settings on a reminder: the Screen & System Audio Recording pane, and the reminder goes.
+    private func openCaptureSettings() {
+        log("opening System Settings for system audio recording")
+        dismissCaptureReminder()
+        MainActor.assumeIsolated { PermissionsKit.openSettings(for: MuskeyPermissions.systemAudioRecording) }
+        watchCapture()
+    }
+
+    /// A feature that hears other apps, used by a person: it runs with System Audio Recording, Muskey asks for it the
+    /// first time, and a refusal turns the feature's control into the reminder.
+    private func withCapture(_ feature: CaptureFeature, refused: @escaping () -> Void = {}, _ run: @escaping () -> Void) {
+        switch AudioCapturePermission.status {
+        case .granted: run()
+        case .denied:
+            refused()
+            remindCapture(feature)
+        case .undetermined:
+            AudioCapturePermission.request { [self] granted in
+                guard !granted else { return run() }
+                refused()
+                remindCapture(feature)
+            }
+        }
+    }
+
+    private func dismissCaptureReminder() {
+        if model.captureReminder == .listen { listenReminderDismissed = true }
+        if model.captureReminder == .tempo { model.slowFailed = nil }
+        if model.captureReminder == .pitch { model.pitchFailed = false }
+        model.captureReminder = nil
     }
 
     private func pitchFailed(_ reason: String) {
@@ -9353,6 +9531,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if filePlayer.speed != 1 { filePlayer.setSpeed(1) }
         pitch.correction = 0
         model.speed = 1
+        syncPlayerPitch()
     }
 
     /// Stop Pitch Change in the HUD and in the menu: back to the original key, no key kept for the next songs,

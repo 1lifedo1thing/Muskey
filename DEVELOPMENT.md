@@ -6,6 +6,12 @@
 
 Muskey listens through a Core Audio process tap on the whole system mix. The tap needs the **System Audio Recording** permission, and no loopback driver.
 
+#### Without System Audio Recording
+
+Muskey works with files and links without the permission. Muskey Player plays them, the key and the tempo are read from the file, and Muskey Player changes the key itself: a `pitch <cents>` line on its stdin puts Apple's time-pitch unit in the song's audio mix (an `MTAudioProcessingTap`, after AVPlayer's rate change), which also keeps the song in its key at another tempo. The tap goes on a song only once its pitch has to change. Saving a file renders it from the file, as it does with the permission.
+
+Muskey never asks for the permission at launch, for a file or for a link. Every tap checks it first (`AudioCapturePermission.require()`), since a tap made without it makes macOS ask. Muskey asks only when a feature that hears other apps is used: Live system sound or the hotkey over another app's song, a key or tempo change of another app's song, the stems, a phone that listens through the web remote, and Always listening when it is turned on. A refusal shows on the control that was used, as a red pill with an ✕ that dismisses it and **Open System Settings** beside it. Always listening shows a red *Not allowed* pill in Settings > Listening. Muskey reads the permission every 2 seconds for 5 minutes after a reminder shows, and the reminders go once it is allowed. The first launch shows the sources instead of a listen. The lyrics aren't timed from what Muskey hears, and the waveform of another app's song shows only what was drawn before.
+
 ### Finding the key
 
 Muskey finds the key with [Essentia](https://essentia.upf.edu)'s KeyExtractor and the `shaath` profile. It runs the KeyExtractor once a second over everything that it heard so far.
@@ -340,6 +346,7 @@ Builds made with `make` or `make install` take these flags, and release builds i
 | Flag | Action |
 |---|---|
 | `--listen` | Start a listen at launch |
+| `--audio-capture denied` | Act as if System Audio Recording were refused, without touching the permission that the installed Muskey shares with the dev build. `undetermined` acts as if it was never asked, and a request answers no without asking |
 | `--seconds N` | Listen for N seconds |
 | `--wav PATH` | Save what the listen heard as a mono WAV |
 | `--pick` | Open the key picker on a sample key |
