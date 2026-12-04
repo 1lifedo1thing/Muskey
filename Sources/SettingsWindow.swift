@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 /// The panes of Settings, in the sidebar's order.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, hud, mini, listening, remote, lyrics, stems, permissions, updates, about
+    case general, hud, mini, listening, remote, lyrics, stems, updates, about
 
     var id: String { rawValue }
 
@@ -18,7 +18,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .remote: "Remote"
         case .lyrics: "Lyrics"
         case .stems: "Instruments and vocals"
-        case .permissions: "Permissions"
         case .updates: "Updates"
         case .about: "About"
         }
@@ -33,7 +32,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .remote: "iphone.and.arrow.forward"
         case .lyrics: "quote.bubble"
         case .stems: "slider.vertical.3"
-        case .permissions: "hand.raised"
         case .updates: "arrow.triangle.2.circlepath"
         case .about: "info.circle"
         }
@@ -48,7 +46,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .remote: .periwinkle
         case .lyrics: .plum
         case .stems: .sage
-        case .permissions: .terracotta
         case .updates: .ochre
         case .about: .dustyRose
         }
@@ -169,7 +166,7 @@ struct SettingsView: View {
                     row(.stems)
                 }
                 Section("Support") {
-                    row(.permissions)
+                    PermissionsRow()
                     row(.updates)
                     row(.about)
                 }
@@ -187,7 +184,6 @@ struct SettingsView: View {
                 case .remote: RemotePane(prefs: prefs)
                 case .lyrics: LyricsPane(prefs: prefs)
                 case .stems: StemsPane(prefs: prefs)
-                case .permissions: PermissionsPane()
                 case .updates: UpdatesPane()
                 case .about: AboutPane()
                 }
@@ -206,6 +202,29 @@ struct SettingsView: View {
         NavigationLink(value: pane) {
             Label { Text(pane.title) } icon: { SidebarIcon(symbol: pane.symbol, hue: pane.hue) }
         }
+    }
+}
+
+/// Permissions in the sidebar opens the Permissions window, which lists every permission with its state and the
+/// button that fixes it, in place of the pane that showed System Audio Recording alone.
+private struct PermissionsRow: View {
+    var body: some View {
+        Button {
+            PermissionsWindow.show(.muskey)
+        } label: {
+            Label {
+                HStack {
+                    Text("Permissions")
+                    Spacer()
+                    Image(systemName: "arrow.up.forward.app")
+                        .foregroundStyle(.secondary)
+                        .imageScale(.small)
+                }
+            } icon: { SidebarIcon(symbol: "hand.raised", hue: .terracotta) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Open the Permissions window")
     }
 }
 
@@ -1284,38 +1303,6 @@ private struct StemsPane: View {
             notesDownload.refresh()
             alignerDownload.refresh()
         }
-    }
-}
-
-private struct PermissionsPane: View {
-    @State private var permission = AudioCapturePermission.status
-
-    var body: some View {
-        Form {
-            Section("Permissions") {
-                LabeledContent("System Audio Recording") {
-                    HStack {
-                        switch permission {
-                        case .granted:
-                            Pill(text: "Allowed", color: .green)
-                        case .denied:
-                            Pill(text: "Not allowed", color: .red)
-                            Button("Open System Settings") {
-                                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
-                            }
-                        case .undetermined:
-                            Pill(text: "Not asked", color: .secondary)
-                            Button("Request Access") {
-                                AudioCapturePermission.request { _ in permission = AudioCapturePermission.status }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .onAppear { permission = AudioCapturePermission.status }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in permission = AudioCapturePermission.status }
     }
 }
 

@@ -30,7 +30,8 @@ extension FeedbackApp {
         // the web remote lists and the address it serves on, and the path of the login item.
         redactedSettings: "webremotekey|whisperserver|remotefolders|remoteaddress|loginitempath|token|secret|passw|email",
         summaryLines: MuskeyFeedback.summaryLines,
-        uploadFields: { ["userid": ErrorReports.machineID] }
+        uploadFields: { ["userid": ErrorReports.machineID] },
+        permissions: MuskeyPermissions.rows
     )
 }
 
