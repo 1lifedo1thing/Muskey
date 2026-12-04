@@ -122,6 +122,17 @@ final class FilePlayer {
         send(String(format: "speed %.3f", rate))
     }
 
+    /// The cents that Muskey Player shifts its songs by itself, while Muskey can't record the system's audio and its
+    /// pitch change can't hear the player. 0 everywhere else.
+    private(set) var pitchCents = 0
+
+    func setPitch(_ cents: Int) {
+        guard cents != pitchCents else { return }
+        pitchCents = cents
+        log.info("Muskey Player shifts its songs by \(cents) cents itself")
+        send("pitch \(cents)")
+    }
+
     private var process: Process?
     private var input: Pipe?
     private var buffer = Data()
@@ -544,6 +555,7 @@ final class FilePlayer {
         self.process = process
         self.input = input
         buffer.removeAll()
+        if pitchCents != 0 { send("pitch \(pitchCents)") }
         return true
     }
 

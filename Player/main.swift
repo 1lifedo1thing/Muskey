@@ -10,6 +10,8 @@
 //   play, pause, toggle, seek <seconds>
 //   speed <rate>  every song plays at this rate from then on, faster or slower with its pitch, like a turntable
 //                 (Muskey's pitch change shifts the pitch back to the key)
+//   pitch <cents> every song plays this many cents higher or lower from then on, for a Mac where Muskey can't
+//                 record the system's audio and its own pitch change can't run. 0 plays the songs in their key.
 // and reads one line per event from stdout:
 //   ready <seconds>   the song plays, and lasts that long
 //   failed <reason>   the song can't be played
@@ -51,6 +53,9 @@ final class Player: NSObject, NSApplicationDelegate {
     /// Counts the moves of the song, so that only the last one gets its second report.
     private var moves = 0
     private var loopObserver: Any?
+    /// The cents from `pitch`, and the tap that shifts the song that plays by them, once one had to.
+    private var pitchCents: Float = 0
+    private var pitchTap: PitchTap?
 
     func applicationDidFinishLaunching(_: Notification) {
         player.actionAtItemEnd = .pause
@@ -116,6 +121,8 @@ final class Player: NSObject, NSApplicationDelegate {
             if parts.count == 2, let seconds = Double(parts[1]) { seek(to: seconds) }
         case "speed":
             if parts.count == 2, let rate = Float(parts[1]), (0.25 ... 4).contains(rate) { setSpeed(rate) }
+        case "pitch":
+            if parts.count == 2, let cents = Float(parts[1]), (-2400 ... 2400).contains(cents) { setPitch(cents) }
         case "loop":
             // `loop A B` repeats the song from A to B seconds, and `loop off` lets it play on.
             setLoop(parts.count == 2 ? parts[1].split(separator: " ").compactMap { Double($0) } : [])
@@ -155,6 +162,15 @@ final class Player: NSObject, NSApplicationDelegate {
                 // Faster or slower with the pitch, which Muskey's Rubber Band shifts back in one pass with any key
                 // change: of the stretches tried, this one kept the sound closest to the original.
                 item.audioTimePitchAlgorithm = .varispeed
+                pitchTap = nil
+                if pitchCents != 0 {
+                    let tap = PitchTap(cents: pitchCents)
+                    if let mix = await tap.mix(for: asset) {
+                        item.audioMix = mix
+                        pitchTap = tap
+                    }
+                    guard current == opened else { return }
+                }
                 endWatch?.cancel()
                 endWatch = Task { @MainActor [weak self] in
                     for await _ in NotificationCenter.default.notifications(named: AVPlayerItem.didPlayToEndTimeNotification, object: item) {
@@ -241,6 +257,7 @@ final class Player: NSObject, NSApplicationDelegate {
     /// at once, its time still read the end of the song, and Muskey took the song for paused at its end and stopped its
     /// output while the song played from the start.
     private func playFrom(_ seconds: Double) {
+        pitchTap?.reset()
         say(String(format: "moved %.3f", max(0, seconds)))
         player.seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             DispatchQueue.main.async {
@@ -280,7 +297,22 @@ final class Player: NSObject, NSApplicationDelegate {
         report()
     }
 
+    /// The tap goes on the song that plays the first time its pitch has to change, and stays on it after that.
+    private func setPitch(_ cents: Float) {
+        pitchCents = cents
+        if let pitchTap { return pitchTap.cents = cents }
+        guard cents != 0, let item = player.currentItem else { return }
+        let tap = PitchTap(cents: cents)
+        pitchTap = tap
+        Task { @MainActor [weak self] in
+            guard let mix = await tap.mix(for: item.asset) else { return }
+            guard let self, self.pitchTap === tap, self.player.currentItem === item else { return }
+            item.audioMix = mix
+        }
+    }
+
     private func seek(to seconds: Double) {
+        pitchTap?.reset()
         say(String(format: "moved %.3f", max(0, seconds)))
         let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
