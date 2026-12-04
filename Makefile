@@ -125,7 +125,7 @@ $(SENTRY):
 # repository: the first build reads it from 1Password into a gitignored file. A build without access to it gets an
 # empty key, and the feedback server refuses its reports.
 FEEDBACK_KEY_SWIFT := Sources/FeedbackKey.swift
-FEEDBACK_KEY ?= Scripts/op-env.sh op read -n "op://Agent/Feedback keys/76yswmwx3eap6iovgw3zp44beq"
+FEEDBACK_KEY ?= Scripts/op-env.sh op read -n "op://Agent/Feedback keys/Muskey"
 
 $(FEEDBACK_KEY_SWIFT):
 	{ $(FEEDBACK_KEY) 2>/dev/null || true; } | python3 -I Scripts/feedback-key.py > $@
