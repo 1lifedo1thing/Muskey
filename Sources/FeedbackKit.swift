@@ -2963,15 +2963,18 @@ enum PermissionsKit {
         }
     }
 
-    /// Full Disk Access shows no prompt, so a read of the TCC database is the whole check: it
-    /// opens with the grant and is refused without it.
+    /// Full Disk Access shows no prompt, so a read of a TCC database is the whole check: it opens
+    /// with the grant and is refused without it. macOS 27 keeps no database in the user's Library,
+    /// so the system one comes first. On a Mac with SIP off every process can read both.
     static func hasFullDiskAccess() -> Bool {
-        let db = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db")
-        guard let handle = try? FileHandle(forReadingFrom: db) else {
-            return false
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return ["/Library/Application Support/com.apple.TCC/TCC.db", home + "/Library/Application Support/com.apple.TCC/TCC.db"].contains { path in
+            guard let handle = FileHandle(forReadingAtPath: path) else {
+                return false
+            }
+            try? handle.close()
+            return true
         }
-        try? handle.close()
-        return true
     }
 
     /// The Automation state for each target that is installed, read off the main thread because
@@ -2980,7 +2983,7 @@ enum PermissionsKit {
         await withTaskGroup(of: (String, PermissionState).self) { group in
             for bundleID in targets {
                 group.addTask {
-                    (bundleID, Self.automationState(bundleID, ask: false))
+                    await (bundleID, Self.boundedAutomationState(bundleID))
                 }
             }
             var states: [String: PermissionState] = [:]
@@ -2988,6 +2991,33 @@ enum PermissionsKit {
                 states[id] = state
             }
             return states
+        }
+    }
+
+    /// An app that stopped answering Apple Events never answers the permission read either: the
+    /// call waits until the app quits (seen with Chrome Canary). The read runs on a thread of its
+    /// own and counts as unknown after 2 seconds, and a target whose read is still waiting isn't
+    /// read again, so a stuck app holds one thread instead of one per refresh.
+    nonisolated static func boundedAutomationState(_ bundleID: String) async -> PermissionState {
+        guard PermissionsAutomationReads.shared.begin(bundleID) else {
+            return .unknown
+        }
+        return await withCheckedContinuation { continuation in
+            let lock = NSLock()
+            var resumed = false
+            let finish: (PermissionState) -> Void = { state in
+                lock.lock()
+                defer { lock.unlock() }
+                guard !resumed else { return }
+                resumed = true
+                continuation.resume(returning: state)
+            }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let state = automationState(bundleID, ask: false)
+                PermissionsAutomationReads.shared.end(bundleID)
+                finish(state)
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { finish(.unknown) }
         }
     }
 
@@ -3153,6 +3183,28 @@ enum PermissionsKit {
         "permissionsAsked.\(kind.rawValue)"
     }
 
+}
+
+// MARK: - PermissionsAutomationReads
+
+/// The Automation targets whose permission read hasn't returned yet.
+final class PermissionsAutomationReads: @unchecked Sendable {
+    static let shared = PermissionsAutomationReads()
+
+    func begin(_ bundleID: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return waiting.insert(bundleID).inserted
+    }
+
+    func end(_ bundleID: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        waiting.remove(bundleID)
+    }
+
+    private let lock = NSLock()
+    private var waiting: Set<String> = []
 }
 
 // MARK: - PermissionsModel
@@ -3560,6 +3612,11 @@ final class PermissionsWindow: NSObject, NSWindowDelegate {
         if #available(macOS 13.3, *) {
             hosting.safeAreaRegions = []
         }
+        // As the window's content view, the hosting view grew the window to the full height of
+        // the rows, past the bottom of the screen, and AppKit threw for an endless Update
+        // Constraints loop as the window opened. That is a crash in an app that sets
+        // NSApplicationCrashOnExceptions, as Lunar does when Sentry is on.
+        hosting.sizingOptions = []
         // The scroll view has no height of its own, so the window is sized from its content.
         let view = PermissionsView(model: model)
         let measure = NSHostingView(rootView: VStack(spacing: 0) { view.header; view.sections }.frame(width: 600))
@@ -3574,7 +3631,11 @@ final class PermissionsWindow: NSObject, NSWindowDelegate {
         window.title = String(localized: "Permissions")
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
-        window.contentView = hosting
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
+        hosting.frame = container.bounds
+        hosting.autoresizingMask = [.width, .height]
+        container.addSubview(hosting)
+        window.contentView = container
         window.delegate = self
         window.center()
         self.window = window
