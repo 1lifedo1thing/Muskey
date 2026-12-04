@@ -10,8 +10,9 @@ VENDOR ?= $(CURDIR)/vendor
 
 # Notarization needs the hardened runtime and a secure timestamp. Debug builds skip the timestamp, which needs the network.
 TIMESTAMP ?= --timestamp=none
-# The flags for testing exist only in builds made with `make` or `make install`, never in a release.
-DEV ?= -D MUSKEY_DEV
+# The flags for testing exist only in builds made with `make` or `make install`, never in a release. DEBUG turns on
+# the Debug-only parts of FeedbackKit.swift, like `muskey://feedback?test=send`, which every app shares.
+DEV ?= -D MUSKEY_DEV -D DEBUG
 SIGN = codesign --force --options runtime $(TIMESTAMP) --sign "$(IDENTITY)"
 
 VERSION ?= $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist | sed -E 's/b[0-9]+$$//')
@@ -120,6 +121,15 @@ $(SENTRY):
 	mv $@.tmp/Sentry $@.tmp/$(SENTRY_SLICE)/Sentry.framework/Versions/A/Sentry
 	mv $@.tmp/$(SENTRY_SLICE) $@ && rm -rf $@.tmp && touch $@
 
+# The key that the Send feedback window sends its reports with. It ships in the app, but stays out of this public
+# repository: the first build reads it from 1Password into a gitignored file. A build without access to it gets an
+# empty key, and the feedback server refuses its reports.
+FEEDBACK_KEY_SWIFT := Sources/FeedbackKey.swift
+FEEDBACK_KEY ?= Scripts/op-env.sh op read -n "op://Agent/Feedback keys/76yswmwx3eap6iovgw3zp44beq"
+
+$(FEEDBACK_KEY_SWIFT):
+	{ $(FEEDBACK_KEY) 2>/dev/null || true; } | python3 -I Scripts/feedback-key.py > $@
+
 # Reads the song that is playing through the private MediaRemote framework. mediaremoted answers only code signed
 # with a com.apple. identifier, so the helper is signed as one.
 HELPER := com.apple.controlcenter.Muskey.NowPlaying
@@ -154,7 +164,7 @@ $(BUILD)/obj/Assets.car: muskey.icon/icon.json muskey.icon/Assets/*
 	xcrun actool muskey.icon --compile $(@D) --app-icon muskey --platform macosx --target-device mac \
 		--minimum-deployment-target $(MACOS) --output-partial-info-plist $(@D)/icon.plist >/dev/null
 
-$(BUNDLE): Sources/*.swift Shared/*.swift Sources/*.h Web/* Info.plist Muskey.entitlements $(LAME_LIB) $(BUILD)/obj/ekshim.o $(BUILD)/obj/pitch.o $(BUILD)/obj/rubberband.o \
+$(BUNDLE): $(FEEDBACK_KEY_SWIFT) Sources/*.swift Shared/*.swift Sources/*.h Web/* Info.plist Muskey.entitlements $(LAME_LIB) $(BUILD)/obj/ekshim.o $(BUILD)/obj/pitch.o $(BUILD)/obj/rubberband.o \
 		$(BUILD)/obj/$(HELPER) $(BUILD)/obj/player $(BUILD)/obj/muskey Player/Info.plist $(BUILD)/obj/Assets.car $(WHISPER_LIB) $(SPARKLE) $(SENTRY)
 	rm -rf $@ $(APP_DSYM)
 	mkdir -p $@/Contents/MacOS $@/Contents/Helpers $@/Contents/Frameworks $@/Contents/Resources

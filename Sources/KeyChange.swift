@@ -1248,6 +1248,8 @@ final class StatusItem: NSObject {
         menu.addItem(.separator())
         menu.addItem(menuItem("Settings…", #selector(settings), key: ","))
         menu.addItem(menuItem("Check for Updates…", #selector(checkForUpdates)))
+        // Send debug data… (the Send feedback window), Permissions…, the contact form and Discord.
+        menu.addItem(MainActor.assumeIsolated { FeedbackMenu.contactItem(.muskey, sendDebugData: { MuskeyFeedback.show() }) })
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit Muskey", action: #selector(NSApplication.terminate), keyEquivalent: "q"))
         item.menu = menu

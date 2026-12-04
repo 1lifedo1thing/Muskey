@@ -297,7 +297,7 @@ private struct GeneralPane: View {
                 }
             }
             Section("Logs") {
-                KeptLogsRow(logs: .shared)
+                KeptLogsRow(logs: .shared(.muskey))
             }
         }
         .formStyle(.grouped)

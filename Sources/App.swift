@@ -2696,6 +2696,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         model.onUpdate = { Updates.shared.check() }
         Updates.shared.start()
+        // Keep debug logs: the time that the old Settings row kept, and the state of a daemon that ran out while Muskey
+        // wasn't running.
+        KeptLogsRow.migrate()
+        MainActor.assumeIsolated { FeedbackKeptLogs.resume(.muskey) }
         prefs.$cacheCleanup.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.sweepCaches() } }.store(in: &prefChanges)
         cacheSweeper = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in self?.sweepCaches() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.sweepCaches() }
@@ -3305,10 +3309,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Open With in Finder, or a file dropped on Muskey's icon.
+    /// Open With in Finder, or a file dropped on Muskey's icon. A `muskey://` link opens one of Muskey's windows and is
+    /// never played: without this, it would reach yt-dlp as a link to a song.
     func application(_: NSApplication, open urls: [URL]) {
-        guard launched else { return openedEarly = (openedEarly ?? []) + urls }
-        open(urls)
+        let links = urls.filter { $0.scheme?.lowercased() == "muskey" }
+        for link in links { openLink(link) }
+        let songs = urls.filter { $0.scheme?.lowercased() != "muskey" }
+        guard !songs.isEmpty else { return }
+        guard launched else { return openedEarly = (openedEarly ?? []) + songs }
+        open(songs)
+    }
+
+    /// `muskey://feedback[?channel=email|discord]` opens the Send feedback window, and
+    /// `muskey://permissions[?highlight=<row id>]` the Permissions window. Support replies link
+    /// `https://muskey.lowtechguys.com/feedback` and `/permissions`, which redirect to these.
+    private func openLink(_ url: URL) {
+        MainActor.assumeIsolated {
+            #if DEBUG
+                if FeedbackKit.handleTestSend(url, app: .muskey) { return }
+            #endif
+            if FeedbackKit.isFeedbackURL(url) {
+                log("link: the Send feedback window")
+                return MuskeyFeedback.show(channel: FeedbackKit.channel(in: url))
+            }
+            if PermissionsWindow.handle(url, app: .muskey) { return log("link: the Permissions window") }
+            log("link: nothing opens \(url.absoluteString)", .error)
+        }
     }
 
     /// Plays files or links: dropped on the HUD, pasted, or picked with Open File… and Open URL…, or sent by the tool
@@ -5593,6 +5619,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         let app = NSMenu()
         app.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        app.addItem(MainActor.assumeIsolated { FeedbackMenu.contactItem(.muskey, sendDebugData: { MuskeyFeedback.show() }) })
         app.addItem(.separator())
         app.addItem(withTitle: "Quit Muskey", action: #selector(NSApplication.terminate), keyEquivalent: "q")
         let file = NSMenu(title: "File")
