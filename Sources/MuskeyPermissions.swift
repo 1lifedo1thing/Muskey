@@ -39,6 +39,15 @@ enum MuskeyPermissions {
                 without: "All of the listed features will stop working",
                 automationTargets: scriptedPlayers.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
             ),
+            // The web remote only listens, which needs no permission. The address menu of Settings > Remote looks up the
+            // Mac's network names, which makes macOS ask, and so does a Whisper server on the same network. The state is
+            // read by browsing for `_muskey._tcp`, which nothing advertises, listed in NSBonjourServices for that.
+            PermissionRow(
+                id: "localNetwork", kind: .localNetwork, section: .optional,
+                use: "Needed for the network names of this Mac in Settings > Remote, and for a Whisper server on the same network",
+                without: "Some network names won't be listed, and a Whisper server on the same network can't be reached",
+                bonjourType: "_muskey._tcp"
+            ),
             PermissionRow(
                 id: "administratorPassword", kind: .administratorPassword, section: .accounts,
                 use: "Needed for the “Keep debug logs” feature",

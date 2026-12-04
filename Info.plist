@@ -59,8 +59,14 @@
 	<string>Muskey moves the song to the time picked with the seek keys, in players that ignore the seeks from Now Playing, and plays Spotify links in Spotify.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Muskey listens to the song that plays to find its key, and plays it back in another key when one is picked.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_muskey._tcp</string>
+	</array>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Alin Panaitiu</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Muskey looks up the network names of this Mac for the web remote, and connects to a Whisper server on your network when one is set.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Muskey records from the microphone to find the key of the music that plays in the room, and keeps the recording so it can be played back.</string>
 	<key>SUEnableAutomaticChecks</key>
