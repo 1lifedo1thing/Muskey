@@ -1079,11 +1079,15 @@ private struct ListeningPane: View {
         let songs = keyCache.songs
         Form {
             Section("Listen") {
-                // Turned on while System Audio Recording is refused: a red pill and Open System Settings beside the switch.
+                // Turned on while System Audio Recording is refused: a red pill and Open System Settings beside the switch,
+                // on the title's line. Built by hand because LabeledContent moves its content under the subtitle when the
+                // pill, the button and the switch don't fit next to the longer subtitle.
                 Group {
                     if prefs.alwaysListen, captureDenied {
-                        LabeledContent {
+                        VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 8) {
+                                Text("Always listening")
+                                Spacer(minLength: 8)
                                 PermissionPill(text: String(localized: "Not allowed"), style: .bad)
                                 Button("Open System Settings") { PermissionsKit.openSettings(for: MuskeyPermissions.systemAudioRecording) }
                                     .controlSize(.small)
@@ -1091,9 +1095,9 @@ private struct ListeningPane: View {
                                     .labelsHidden()
                                     .toggleStyle(.switch)
                             }
-                        } label: {
-                            Text("Always listening")
                             Text("Detect the key of each song in the background")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
                         }
                     } else {
                         Toggle(isOn: $prefs.alwaysListen) {
