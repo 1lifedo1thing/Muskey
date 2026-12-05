@@ -1,3 +1,16 @@
+# 1.5.0
+
+**[Download Muskey 1.5.0 →](https://files.lowtechguys.com/releases/Muskey-1.5.0.dmg)**
+## Features
+
+- **Files and links** work without the System Audio Recording permission
+- **Send feedback** window with an option to attach debug logs (under **Contact the developer**)
+- **Permissions** window that lists what each permission is used for (under **Contact the developer**)
+
+## Improvements
+
+- Features that listen to other apps show *Not allowed* while System Audio Recording is denied
+
 # 1.4.2
 
 **[Download Muskey 1.4.2 →](https://files.lowtechguys.com/releases/Muskey-1.4.2.dmg)**
