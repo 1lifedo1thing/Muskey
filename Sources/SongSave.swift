@@ -343,7 +343,7 @@ enum SongRender {
         }
     }
 
-    /// Writes the song in `format`. WAV is 16-bit, M4A is AAC at 256 kbit/s, and MP3 is 320 kbit/s. M4A and MP3 carry
+    /// Writes the song in `format`. WAV is 16-bit, M4A is AAC at up to 256 kbit/s, and MP3 is 320 kbit/s. M4A and MP3 carry
     /// the tags and the cover.
     static func write(_ audio: StereoAudio, as format: SaveFormat, to url: URL, tags: SongTags = SongTags(),
                       progress: @escaping (Double) -> Bool = { _ in true }) throws {
@@ -358,13 +358,40 @@ enum SongRender {
             // AVAudioFile writes no tags, so the tagged file is a copy of its audio that a passthrough export makes.
             let plain = tags.isEmpty ? url : url.deletingLastPathComponent().appending(path: "untagged \(UUID().uuidString).m4a")
             defer { if plain != url { try? FileManager.default.removeItem(at: plain) } }
+            guard let bitRate = aacBitRate(rate: audio.rate) else {
+                throw SaveError(message: "M4A can't be saved at \(String(format: "%g", audio.rate / 1000)) kHz, use WAV or MP3")
+            }
             try writeAV(audio, to: plain, settings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: audio.rate, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 256_000,
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: audio.rate, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: bitRate,
             ], progress: progress)
             if plain != url { try tagM4A(plain, to: url, tags: tags) }
         case .mp3:
             try writeMP3(audio, to: url, tags: tags, progress: progress)
         }
+    }
+
+    /// The highest stereo AAC bit rate up to 256 kbit/s that the encoder takes at `rate`, or nil when no AAC encoder
+    /// takes that rate. The encoder's ceiling falls with the sample rate and it refuses any bit rate above it, which made
+    /// a fixed 256 kbit/s fail for songs at low sample rates.
+    static func aacBitRate(rate: Double) -> Int? {
+        var input = AudioStreamBasicDescription(
+            mSampleRate: rate, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: 8, mFramesPerPacket: 1, mBytesPerFrame: 8, mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0
+        )
+        var output = AudioStreamBasicDescription(
+            mSampleRate: rate, mFormatID: kAudioFormatMPEG4AAC, mFormatFlags: 0,
+            mBytesPerPacket: 0, mFramesPerPacket: 1024, mBytesPerFrame: 0, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0
+        )
+        var converter: AudioConverterRef?
+        guard AudioConverterNew(&input, &output, &converter) == noErr, let converter else { return nil }
+        defer { AudioConverterDispose(converter) }
+        var size: UInt32 = 0
+        guard AudioConverterGetPropertyInfo(converter, kAudioConverterApplicableEncodeBitRates, &size, nil) == noErr,
+              size >= UInt32(MemoryLayout<AudioValueRange>.size)
+        else { return nil }
+        var ranges = [AudioValueRange](repeating: AudioValueRange(), count: Int(size) / MemoryLayout<AudioValueRange>.size)
+        guard AudioConverterGetProperty(converter, kAudioConverterApplicableEncodeBitRates, &size, &ranges) == noErr else { return nil }
+        return ranges.map { Int($0.mMaximum) }.filter { $0 > 0 && $0 <= 256_000 }.max()
     }
 
     private static func tagM4A(_ source: URL, to url: URL, tags: SongTags) throws {
