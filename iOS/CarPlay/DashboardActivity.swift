@@ -134,7 +134,7 @@ final class DashboardActivity {
         let gap = lastSent.map { Date().timeIntervalSince($0.at) } ?? 0
         lastSent = (state, Date())
         sentCount += 1
-        log.debug("Live Activity update \(self.sentCount) after \(String(format: "%.2f", gap), privacy: .public) s: \(state.line, privacy: .public)")
+        log.info("Live Activity update \(self.sentCount) after \(String(format: "%.2f", gap), privacy: .public) s: \(state.line, privacy: .public)")
         Task { await activity.update(ActivityContent(state: state, staleDate: nil)) }
     }
 }
