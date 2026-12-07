@@ -107,6 +107,26 @@ enum StemModelError: LocalizedError {
     }
 }
 
+/// iOS keeps the GPU from apps in the background, and Core ML runs the model on the CPU there instead. On the CPU it
+/// takes about 5 GB (4964 MB at most in the simulator), more than iOS lets an app have on most iPhones, which would end
+/// the app and the song with it. There the separation waits until the app is in front again.
+enum SeparationLimits {
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var inBackground = false
+    static let cpuMemory: UInt64 = 5_500_000_000
+
+    static func setBackground(_ value: Bool) { lock.withLock { inBackground = value } }
+
+    /// What iOS still lets the app take is enough for the model on the CPU; 0 means that iOS sets no limit, as in
+    /// the simulator.
+    static var cpuFits: Bool {
+        let available = UInt64(os_proc_available_memory())
+        return available == 0 || available > cpuMemory
+    }
+
+    static var mustWait: Bool { lock.withLock { inBackground } && !cpuFits }
+}
+
 /// One of the Mac's separation models, converted to Core ML, which gives the stems of stereo audio at 44.1 kHz in
 /// windows of 388 STFT frames (about 4.5 seconds):
 /// - `instruments`: BS-Roformer-SW, which gives bass, drums, other, vocals, guitar and piano.
@@ -246,9 +266,8 @@ final class StemWindowSeparator {
 /// Where the compiled models are: what the model store downloaded (a compiled model, a package that is compiled once
 /// here, or a folder holding either), or the Models folder in Application Support.
 enum StemModelFiles {
-    static var folder: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Models")
-    }
+    /// The model store's folder, where the Instruments model installs as `BSRoformerSW-388.mlmodelc`.
+    static var folder: URL { LiveModelStore.folder }
 
     static func compiled(_ kind: ModelKind, from location: URL?) throws -> URL? {
         let name = StemModelRunner.fileName(kind)

@@ -29,7 +29,7 @@ final class Playhead: @unchecked Sendable {
 /// A file in the Mac's stems cache format, mapped into memory: a header of 64 bytes, then the left and the right
 /// channel of each stem one after the other, as 16-bit samples at 44.1 kHz. A file that the iPhone separates is written
 /// through the mapping as `.partial` and renamed once every stem of the whole song is in it.
-final class StemsFile: @unchecked Sendable {
+final class StemsCacheFile: @unchecked Sendable {
     static let headerSize = 64
     static let planeCount = Stem.allCases.count * 2
     static let version: UInt32 = 1
@@ -198,7 +198,7 @@ final class StemsFile: @unchecked Sendable {
 /// song, then from the start; when the song moves to a place without stems, it starts again there, and its runs meet
 /// with a crossfade where one reaches stems that another wrote.
 final class StemsController: @unchecked Sendable {
-    let file: StemsFile
+    let file: StemsCacheFile
     let pointer: OpaquePointer
     var frames: Int { file.frames }
     private let playhead: Playhead
@@ -217,7 +217,7 @@ final class StemsController: @unchecked Sendable {
     var timing: (secondsPerWindow: Double, windows: Int, seconds: Double) { lock.withLock { (_secondsPerWindow, _windows, _separationSeconds) } }
 
     /// Stems that are all on disk.
-    init(file: StemsFile, playhead: Playhead) {
+    init(file: StemsCacheFile, playhead: Playhead) {
         self.file = file
         self.playhead = playhead
         pointer = me_stems_create(file.planes, UInt64(file.frames), file.scale)
@@ -226,7 +226,7 @@ final class StemsController: @unchecked Sendable {
     }
 
     /// Separates `song` into a new file, with the models at the given places.
-    init(separating song: SongBuffer, into file: StemsFile, playhead: Playhead, instruments: URL?, winds: URL?) {
+    init(separating song: SongBuffer, into file: StemsCacheFile, playhead: Playhead, instruments: URL?, winds: URL?) {
         self.file = file
         self.playhead = playhead
         pointer = me_stems_create(file.planes, UInt64(file.frames), file.scale)
@@ -322,22 +322,29 @@ final class StemsController: @unchecked Sendable {
                 run = Run(start: target, next: fade ? target - overlap : target, tail: nil, fadeFromWritten: fade)
             }
             guard var current = run else { break }
+            if SeparationLimits.mustWait {
+                Thread.sleep(forTimeInterval: 1)
+                continue
+            }
             let windowStart = Date()
             let w = current.next
             guard let window = read(song, from: w, count: chunk) else { break }
             var out: [[[Float]]]
             do {
-                out = try separator.separate(window)
+                // Core ML hands back its outputs autoreleased, and this thread drains its pool only when it ends.
+                out = try autoreleasepool { try separator.separate(window) }
             } catch {
-                // A GPU that can't be used, as in the background: the rest runs on the CPU.
-                guard !onCPU, let cpu = try? StemWindowSeparator(cpuFrom: separator) else {
+                // A GPU that can't be used, as in the background: the window waits for the app to come back when the
+                // CPU doesn't have the memory for the model, and the rest runs on the CPU when it does.
+                if SeparationLimits.mustWait { continue }
+                guard !onCPU, SeparationLimits.cpuFits, let cpu = try? StemWindowSeparator(cpuFrom: separator) else {
                     fail(error.localizedDescription)
                     break
                 }
                 log.info("stems: separating on the CPU after \(error.localizedDescription, privacy: .public)")
                 onCPU = true
                 separator = cpu
-                do { out = try separator.separate(window) } catch {
+                do { out = try autoreleasepool { try separator.separate(window) } } catch {
                     fail(error.localizedDescription)
                     break
                 }

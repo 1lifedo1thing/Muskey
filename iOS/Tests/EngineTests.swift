@@ -239,7 +239,7 @@ final class EngineTests: XCTestCase {
         }
         let seconds = Date().timeIntervalSince(began)
         let timing = engine.stems!.timing
-        print("stems: \(fmt(duration)) s of song separated in \(fmt(seconds)) s, \(fmt(seconds / duration)) s for each second of audio, \(timing.windows) windows at \(fmt(timing.secondsPerWindow)) s each; memory \(memoryBefore / 1_000_000) MB before, \(peakMemory / 1_000_000) MB at most")
+        print("stems: \(fmt(duration)) s of song separated in \(fmt(seconds)) s, \(fmt(seconds / duration)) s for each second of audio, \(timing.windows) windows at \(fmt(timing.secondsPerWindow)) s each; memory \(memoryBefore / 1_000_000) MB before, \(peakMemory / 1_000_000) MB at most, \(footprint() / 1_000_000) MB after")
 
         // The stems add up to the song.
         let song = engine.song!
@@ -261,6 +261,14 @@ final class EngineTests: XCTestCase {
         print("stems: the stems add up to the song within \(fmt(Double(snr))) dB; vocals at \(fmt(Double(rms(vocals)))) RMS, drums at \(fmt(Double(rms(drums)))) RMS")
         XCTAssertGreaterThan(snr, 15)
         XCTAssertGreaterThan(rms(vocals), 0.005)
+        let stemsURL = engine.stems!.file.url
+        defer { try? FileManager.default.removeItem(at: stemsURL) }
+
+        // The lyrics timing and Transcribe find the stems of the song file once they are whole.
+        try await Task.sleep(for: .milliseconds(400))
+        StemsLookup.find = { StemsIndex.find($0) }
+        XCTAssertEqual(StemsLookup.file(for: clip), stemsURL)
+        XCTAssertEqual(try StemsFile(url: stemsURL).frames, frames)
 
         // The waveform of a stem, the melody of the vocals, and the stems in the output.
         let lane = await engine.waveform(of: .vocals, bins: 50)
@@ -296,6 +304,9 @@ final class EngineTests: XCTestCase {
         _ = try await engine.load(clip)
         await engine.song!.waitUntilFinished()
         engine.seek(to: 6)
+        // A window can take a minute where the model runs on the CPU, as in the simulator: the loop keeps the song near
+        // the moment asked for until its stems are there.
+        engine.setLoop(6 ... 15)
         engine.play()
         let pump = RenderPump(core: engine.core)
         pump.start()
@@ -309,6 +320,11 @@ final class EngineTests: XCTestCase {
         }
         let heard = engine.currentTime
         pump.stop()
+        if let url = engine.stems?.file.url {
+            engine.stems?.stop()
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: url.appendingPathExtension("partial"))
+        }
         print("stems: asked at \(fmt(askedAt)) s, playing \(fmt(Date().timeIntervalSince(began))) s later at \(fmt(heard)) s after \(engine.core.snapshot.spins) backspin")
         XCTAssertTrue(engine.core.snapshot.stemsPlaying)
         XCTAssertEqual(engine.core.snapshot.spins, 1)
@@ -554,7 +570,8 @@ final class EngineTests: XCTestCase {
     }
 }
 
-final class Box<T> {
+/// A value that closures share, read and written on one queue at a time.
+final class Box<T>: @unchecked Sendable {
     var value: T
     init(_ value: T) { self.value = value }
 }
@@ -614,15 +631,15 @@ final class StreamServer: @unchecked Sendable {
 
     func start() async throws -> UInt16 {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UInt16, Error>) in
-            var resumed = false
+            let resumed = Box(false)
             listener.stateUpdateHandler = { [listener] state in
-                guard !resumed else { return }
+                guard !resumed.value else { return }
                 switch state {
                 case .ready:
-                    resumed = true
+                    resumed.value = true
                     continuation.resume(returning: listener.port?.rawValue ?? 0)
                 case let .failed(error):
-                    resumed = true
+                    resumed.value = true
                     continuation.resume(throwing: error)
                 default: break
                 }

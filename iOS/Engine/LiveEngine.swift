@@ -2,6 +2,7 @@ import Accelerate
 import AVFoundation
 import Foundation
 import os
+import UIKit
 
 private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "Engine")
 
@@ -127,7 +128,25 @@ final class LiveEngine: AudioEngine {
         await buffer.wait(for: Int(engineRate))
         if let error = buffer.error, buffer.decoded == 0 { throw error }
         publish()
+        indexCachedStems(of: buffer)
         return buffer.duration
+    }
+
+    /// Stems separated before, kept in the cache, are found by the lyrics timing and the notes before they are opened.
+    private func indexCachedStems(of buffer: SongBuffer) {
+        let key = stemsKey()
+        Task.detached {
+            await buffer.waitUntilFinished()
+            guard buffer.error == nil else { return }
+            let url = StemsCacheFile.url(key: key ?? Self.fileKey(buffer.url), frames: buffer.frames)
+            if FileManager.default.fileExists(atPath: url.path) { StemsIndex.add(url, for: buffer.url) }
+        }
+    }
+
+    private func indexStems() {
+        guard let stems, let song, stems.complete, !StemsIndex.has(stems.file.url),
+              FileManager.default.fileExists(atPath: stems.file.url.path) else { return }
+        StemsIndex.add(stems.file.url, for: song.url)
     }
 
     func loadStream(_ url: URL, headers: [String: String]) async throws {
@@ -304,6 +323,8 @@ final class LiveEngine: AudioEngine {
     func setSemitones(_ semitones: Double) {
         self.semitones = max(-12, min(12, semitones))
         me_set_semitones(core.pointer, Float(self.semitones))
+        // Now Playing shows the key shift on the album line.
+        publish()
     }
 
     func setSpeed(_ speed: Double) {
@@ -311,6 +332,8 @@ final class LiveEngine: AudioEngine {
         me_set_speed(core.pointer, self.speed)
         // A stream is the Mac's sound: its clock follows the speed that the Mac plays at.
         if reader != nil { me_stream_set_clock_speed(core.pointer, self.speed) }
+        // Now Playing moves its elapsed time at the speed.
+        publish()
     }
 
     func setLoop(_ range: ClosedRange<TimeInterval>?) {
@@ -365,12 +388,12 @@ final class LiveEngine: AudioEngine {
             let result = await Task.detached { () -> Result<StemsController, Error> in
                 do {
                     let frames = song.frames
-                    let url = StemsFile.url(key: key ?? Self.fileKey(song.url), frames: frames)
-                    if let file = try? StemsFile(opening: url), file.frames == frames {
+                    let url = StemsCacheFile.url(key: key ?? Self.fileKey(song.url), frames: frames)
+                    if let file = try? StemsCacheFile(opening: url), file.frames == frames {
                         return .success(StemsController(file: file, playhead: playhead))
                     }
                     guard try StemModelFiles.compiled(.instruments, from: instruments) != nil else { throw StemModelError.missing }
-                    let file = try StemsFile(creating: url, frames: frames)
+                    let file = try StemsCacheFile(creating: url, frames: frames)
                     return .success(StemsController(separating: song, into: file, playhead: playhead, instruments: instruments, winds: winds))
                 } catch {
                     return .failure(error)
@@ -385,6 +408,7 @@ final class LiveEngine: AudioEngine {
             case let .success(controller):
                 self.stems = controller
                 me_set_stems(self.core.pointer, controller.pointer)
+                self.indexStems()
             case let .failure(error):
                 self.stemsFailure = error.localizedDescription
             }
@@ -402,7 +426,7 @@ final class LiveEngine: AudioEngine {
     }
 
     func useStems(at url: URL) {
-        guard let song, let file = try? StemsFile(opening: url) else {
+        guard let song, let file = try? StemsCacheFile(opening: url) else {
             stemsFailure = "The stems from the Mac couldn't be read"
             publish()
             return
@@ -418,6 +442,7 @@ final class LiveEngine: AudioEngine {
         let controller = StemsController(file: file, playhead: playhead)
         stems = controller
         me_set_stems(core.pointer, controller.pointer)
+        StemsIndex.add(url, for: song.url)
         for (i, volume) in volumes.enumerated() { me_stems_set_volume(core.pointer, Int32(i), volume) }
         me_stems_enable(core.pointer, enabled ? 1 : 0)
         publish()
@@ -559,6 +584,7 @@ final class LiveEngine: AudioEngine {
             }
         }
         let stemsState = stemsState
+        if stemsState == .ready { indexStems() }
         if stemsState != published.stems || duration != published.duration || wantsPlay != published.playing { publish() }
         if case .separating = stemsState { return true }
         return wantsPlay || pending != nil
@@ -573,6 +599,12 @@ final class LiveEngine: AudioEngine {
 
     private func observeSession() {
         let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            SeparationLimits.setBackground(true)
+        })
+        observers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
+            SeparationLimits.setBackground(false)
+        })
         // A call, an alarm or another app's audio took the session: the song pauses, and plays again when iOS says so.
         observers.append(center.addObserver(forName: AVAudioSession.didBecomeInactiveNotification, object: nil, queue: .main) { [weak self] note in
             let context = note.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext
@@ -621,6 +653,23 @@ final class LiveEngine: AudioEngine {
 
 /// Finds where a short reference sits in a longer region: a normalized cross-correlation at a quarter of the rate,
 /// then at the full rate around its peak.
+/// The stems files that are whole, by the song file they were separated from, for `StemsLookup`: lyrics are timed on
+/// the vocals and Transcribe hears one instrument once a song's stems are there.
+enum StemsIndex {
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var files: [String: URL] = [:]
+
+    private static func key(_ audio: URL) -> String { audio.standardizedFileURL.resolvingSymlinksInPath().path }
+
+    static func add(_ stems: URL, for audio: URL) { lock.withLock { files[key(audio)] = stems } }
+    static func has(_ stems: URL) -> Bool { lock.withLock { files.values.contains(stems) } }
+
+    static func find(_ audio: URL) -> URL? {
+        guard let url = lock.withLock({ files[key(audio)] }) else { return nil }
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+}
+
 enum Alignment {
     static func find(_ reference: [Float], in region: [Float], threshold: Float = 0.6) -> Int? {
         let step = 4
