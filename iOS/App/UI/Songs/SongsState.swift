@@ -465,12 +465,14 @@ final class SongsState {
         }
     }
 
-    /// Asks the Mac what it plays from another app, every few seconds while the songs face is up.
+    /// Asks the Mac what it plays from another app, every few seconds while the songs face is on screen. Nothing is
+    /// asked while the app is in the background, where a song can keep it running for hours.
     func watchNowPlaying() async {
         guard let mac = model.mac else { return }
         while !Task.isCancelled, model.face == .songs {
-            nowPlaying = mac.current == nil ? nil : await mac.nowPlaying()
-            try? await Task.sleep(for: .seconds(5))
+            let shown = UIApplication.shared.applicationState == .active
+            if shown { nowPlaying = mac.current == nil ? nil : await mac.nowPlaying() }
+            try? await Task.sleep(for: .seconds(shown ? 5 : 30), tolerance: .seconds(shown ? 1 : 10))
         }
     }
 }

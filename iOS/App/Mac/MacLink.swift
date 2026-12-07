@@ -112,8 +112,8 @@ final class MacLink: MacService {
         let currentID = defaults.string(forKey: "macCurrent")
         current = macs.first { $0.id == currentID } ?? macs.first
         for mac in macs { listings[mac.id] = Self.loadListing(mac.id) }
+        // Bonjour browsing starts once the app is active (becameActive), not during launch or a background refresh.
         discovery.onChange = { [weak self] in self?.probeAll() }
-        discovery.start()
         startSchedules()
         cache.sweep()
     }
@@ -916,14 +916,34 @@ final class MacLink: MacService {
             MainActor.assumeIsolated { MacLink.shared.becameActive() }
         }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { MacLink.shared.scheduleBackgroundSync() }
+            MainActor.assumeIsolated { MacLink.shared.enteredBackground() }
         }
-        ticker = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { _ in
+        startTicker(every: 20)
+    }
+
+    /// The ticker of the open app, every 20 seconds, or of a song that plays in the background, every five minutes.
+    /// A tolerance lets iOS fire it together with other timers.
+    private func startTicker(every seconds: TimeInterval) {
+        ticker?.invalidate()
+        let timer = Timer(timeInterval: seconds, repeats: true) { _ in
             MainActor.assumeIsolated { MacLink.shared.tick() }
         }
+        timer.tolerance = seconds / 4
+        RunLoop.main.add(timer, forMode: .common)
+        ticker = timer
+    }
+
+    /// In the background only the sync is left: no probes and no Bonjour browsing, and a timer every five minutes that
+    /// fires only while a song keeps the app running.
+    private func enteredBackground() {
+        scheduleBackgroundSync()
+        discovery.stop()
+        startTicker(every: 300)
     }
 
     private func becameActive() {
+        discovery.start()
+        startTicker(every: 20)
         probeAll()
         cache.sweep()
         Task { await refreshSongs() }
@@ -935,7 +955,8 @@ final class MacLink: MacService {
     private func tick() {
         let active = UIApplication.shared.applicationState == .active
         if active { probeAll() }
-        if active || AppModel.shared?.player.isPlaying == true { syncIfDue(after: 300) }
+        // In the background the timer fires every five minutes, give or take its tolerance.
+        if active || AppModel.shared?.player.isPlaying == true { syncIfDue(after: active ? 300 : 240) }
     }
 
     private func syncIfDue(after seconds: TimeInterval) {
