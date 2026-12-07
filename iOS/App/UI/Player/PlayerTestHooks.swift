@@ -76,8 +76,12 @@ enum PlayerTestHooks {
         }
         if flag("dock") { model.dockOpen = true }
         if flag("lyrics-unavailable") {
-            // Mock lyrics answer after 200 ms; the state is set once they did.
-            try? await Task.sleep(for: .milliseconds(400))
+            // Mock lyrics answer 200 ms after the song opens, and a busy launch can open it late, so the state is set
+            // once they did, within 5 seconds.
+            for _ in 0 ..< 50 {
+                if model.lyrics != .none, model.lyrics != .loading { break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
             model.lyrics = .unavailable
         }
         if let shift = value("suggest").flatMap(Int.init) {
