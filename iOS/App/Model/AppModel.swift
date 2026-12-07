@@ -641,7 +641,7 @@ final class Player {
                 // Ten times a second while the song moves and the screen shows it; less often when nothing moves or
                 // only the lock screen, CarPlay and the Live Activity read the time, so the iPhone wakes less.
                 let moving = self.map { $0.isPlaying || $0.streaming } ?? false
-                let shown = UIApplication.shared.applicationState == .active
+                let shown = UIApplication.shared.applicationState != .background
                 try? await Task.sleep(for: .milliseconds(moving ? (shown ? 100 : 250) : 500), tolerance: .milliseconds(moving ? 20 : 100))
                 guard let self else { return }
                 let t = self.engine.currentTime
