@@ -436,7 +436,7 @@ struct MEEngine {
     double stemEnergy[stemCount];
     size_t stemFrames = 0;
     // The first stems of the song: the moment heard when they were asked for, which the output steps back to.
-    bool stemsArmed = true, stemsAwaiting = false, stemsWereWanted = false;
+    bool stemsArmed = true, stemsAwaiting = false;
     double stemsAskedAt = 0;
 
     // The reader's kernels: index 0 for speeds up to 1, then one per 0.05 up to 1.5.
@@ -1077,9 +1077,10 @@ struct MEEngine {
                 playing = running = true;
             }
         }
-        // The first stems of the song: from the moment heard when they were asked for.
+        // The first stems of the song: from the moment heard when they were asked for, or when the separation started
+        // after the ask, once the song was decoded.
         bool wanted = stemsWanted.load(std::memory_order_relaxed);
-        if (wanted && !stemsWereWanted && stemsArmed && stems && source == Source::song && !switching) {
+        if (wanted && stemsArmed && stems && source == Source::song && !switching) {
             stemsArmed = false;
             double heard = positionOf(playingFrame());
             if (!me_stems_ready(stems, uint64_t(std::max(0.0, heard)), uint64_t(std::max(0.0, heard)) + uint64_t(rate * 0.5))) {
@@ -1087,7 +1088,6 @@ struct MEEngine {
                 stemsAskedAt = std::max(0.0, heard);
             }
         }
-        stemsWereWanted = wanted;
     }
 
     // The stems of the moment heard when they were asked for are there, with some to spare: the output steps back to

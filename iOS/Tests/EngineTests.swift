@@ -285,8 +285,14 @@ final class EngineTests: XCTestCase {
         engine.play()
         _ = engine.core.render(Int(rate * 1))
         XCTAssertTrue(engine.core.snapshot.stemsPlaying)
-        XCTAssertGreaterThan(engine.stemLevel(.drums), 0)
-        XCTAssertEqual(engine.stemLevel(.vocals) >= 0, true)
+        // The meters follow every stem that has sound there, the muted vocals too.
+        let around = Int(rate * 5.5) ..< Int(rate * 6.5)
+        let levels = Stem.allCases.map { (stem: $0, rms: rms(Array(engine.stems!.mono($0)[around])), meter: engine.stemLevel($0)) }
+        print("stems: meters after a second from 5 s: " + levels.map { "\($0.stem.name) \(fmt(Double($0.meter))) (RMS \(fmt(Double($0.rms))))" }.joined(separator: ", "))
+        for level in levels where level.rms > 0.01 {
+            XCTAssertGreaterThan(level.meter, 0, level.stem.name)
+        }
+        XCTAssertTrue(levels.contains { $0.rms > 0.01 })
     }
 
     /// The separation starts at the moment heard, plays the song whole until those stems are there, then steps back to
