@@ -46,6 +46,8 @@ enum Services {
         AppModel.shared = AppModel(engine: LiveServices.engine(), mac: LiveServices.mac(), lyrics: LiveServices.lyrics(),
                                    analyzer: LiveServices.analyzer(), models: LiveServices.models(),
                                    recorder: LiveServices.recorder(), notes: LiveServices.notes())
+        // No song is loaded at launch, so the app opens on the songs instead of an empty record.
+        AppModel.shared.face = .songs
         Task { await AppModel.shared.library.scanLocal() }
     }
 }

@@ -49,6 +49,7 @@ enum EngineCheck {
             }
             let peak = Peak()
             engine.meterOutput { peak.add($0) }
+            AppModel.shared?.face = .player
             await player.play(song, context: .single)
             player.setSemitones(2)
             player.setSpeed(0.9)
