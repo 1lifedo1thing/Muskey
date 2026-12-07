@@ -47,7 +47,7 @@ struct SettingsSheet: View {
                 modelsSection
                 Section {
                     LabeledContent("Range") {
-                        Pill(text: VoiceRange.compute(songs: model.library.allSongs, memory: model.player.memory).text)
+                        Pill(text: model.voice.rangeText)
                             .accessibilityIdentifier("voice-range")
                     }
                     .listRowBackground(Theme.card)
@@ -75,6 +75,8 @@ struct SettingsSheet: View {
             .toggleStyle(SwitchToggleStyle(tint: SongsPalette.honey))
             .background(Theme.background)
             .task {
+                // Shifts saved since the last song change count towards the range.
+                model.voice.refresh()
                 // With mocks, `--settings-scroll=title|voice` shows the lower sections for a screenshot.
                 guard SongsTestProbe.enabled,
                       let id = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--settings-scroll=") })?.dropFirst(18)

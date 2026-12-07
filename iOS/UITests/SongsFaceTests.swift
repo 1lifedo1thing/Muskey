@@ -438,7 +438,7 @@ final class SongsFaceTests: XCTestCase {
         openSettings()
         let range = app.staticTexts["voice-range"]
         reveal(range)
-        XCTAssertEqual(range.label, "2 of 3 songs")
+        XCTAssertTrue(range.label.hasSuffix("2 of 3 songs"), range.label)
     }
 
     func testSettingsForgetMac() {
