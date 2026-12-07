@@ -377,7 +377,7 @@ private struct RemotePane: View {
                 } header: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Synced folder")
-                        Text("Syncs both ways with Muskey on iPhone. Files removed there go to the Trash")
+                        Text("Files removed on iPhone go to the Trash")
                             .font(.subheadline.weight(.regular))
                             .foregroundStyle(.secondary)
                     }
