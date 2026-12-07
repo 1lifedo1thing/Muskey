@@ -7,10 +7,13 @@ enum MockServices {
     static func model(scenario: String?) -> AppModel {
         let defaults = UserDefaults(suiteName: "mock")!
         defaults.removePersistentDomain(forName: "mock")
+        // Every mock launch and every test starts with no remembered key shifts, so one test can't leave a song shifted for the next.
+        let memoryFile = FileManager.default.temporaryDirectory.appendingPathComponent("mock-memory.json")
+        try? FileManager.default.removeItem(at: memoryFile)
         let model = AppModel(engine: MockEngine(), mac: MockMac(), lyrics: MockLyrics(), analyzer: nil,
                              models: MockModels(), recorder: MockRecorder(), notes: MockNotes(),
                              settings: AppSettings(defaults: defaults),
-                             memory: SongMemoryStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("mock-memory.json")))
+                             memory: SongMemoryStore(url: memoryFile))
         model.library.recentIDs = []
         model.library.queueIDs = []
         model.library.localSongs = songs.filter(\.isLocal)
