@@ -208,9 +208,10 @@ $(BUNDLE): $(FEEDBACK_KEY_SWIFT) Sources/*.swift Shared/*.swift Sources/*.h Web/
 	$(SIGN) --entitlements Muskey.entitlements $@
 
 install: $(BUNDLE)
-	killall "$(APP)" || true
+	@# Only the Mac app: iPhone simulator apps have the same process name, but their bundles have no Contents/MacOS.
+	pkill -f '\.app/Contents/MacOS/$(APP)$$' || true
 	@# open would only bring forward a copy that is still quitting, and then nothing runs.
-	@for i in $$(seq 1 100); do pgrep -x "$(APP)" >/dev/null || break; sleep 0.1; done
+	@for i in $$(seq 1 100); do pgrep -f '\.app/Contents/MacOS/$(APP)$$' >/dev/null || break; sleep 0.1; done
 	rm -rf "$(INSTALL_DIR)/$(APP).app"
 	ditto $(BUNDLE) "$(INSTALL_DIR)/$(APP).app"
 	open "$(INSTALL_DIR)/$(APP).app"
