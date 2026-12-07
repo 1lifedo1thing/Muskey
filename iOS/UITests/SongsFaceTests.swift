@@ -119,9 +119,12 @@ final class SongsFaceTests: XCTestCase {
     }
 
     private func onPlayerFace() -> Bool {
+        // Mid-turn, the search bar has no point to tap and asking whether it is hittable fails the test.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.7))
         let deadline = Date().addingTimeInterval(4)
         while Date() < deadline {
-            if !app.textFields["search"].isHittable, app.buttons["Songs"].exists { return true }
+            let search = app.textFields["search"]
+            if !(search.exists && search.frame.height > 1 && search.isHittable), app.buttons["Songs"].exists { return true }
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
         return false
