@@ -72,7 +72,7 @@ extension LyricsFinder {
     /// version from another service wait 0.6 seconds more for a service that is preferred to it. Whisper starts only
     /// once the lookup ends, so the lookup ends after nine seconds with what came by then. A service that fails or
     /// takes too long only leaves its lyrics out, and the lookup fails only when every service failed.
-    func lookup(title: String, artist: String, album: String?, duration: Double?) async -> LyricsState {
+    func lookup(title: String, artist: String, album: String?, duration: Double?) async -> LyricsAnswer {
         let song = Self.clean(title, artist: artist)
         let only = LyricsSource.forced
         let found: [Candidates] = await withTaskGroup(of: Candidates?.self) { group in

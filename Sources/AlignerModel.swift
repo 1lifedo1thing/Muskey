@@ -37,7 +37,11 @@ enum AlignerModel {
     /// `--aligner-model DIR` keeps the model elsewhere, for testing.
     static var folder: URL {
         if let dir = TestFlags.value("--aligner-model") { return URL(fileURLWithPath: dir) }
-        return StemModel.folder.appending(path: "Aligner")
+        #if os(iOS)
+            return LiveModelStore.folder.appending(path: "Aligner")
+        #else
+            return StemModel.folder.appending(path: "Aligner")
+        #endif
     }
 
     static var installed: Bool {

@@ -17,8 +17,7 @@ final class ModelDownload: NSObject, ObservableObject {
     /// The stems model, as a zipped Core ML package of 328 MB.
     static let stems = ModelDownload(
         name: "stems model",
-        url: URL(string: "https://files.lowtechguys.com/muskey/models/BSRoformerSW-388.mlpackage.zip")!,
-        sha256: "1205d30d46e31e0a332ce926a9b058d293f7530f52974785ccb002d0c8e4eda2", size: 328_096_464,
+        hosted: .stems,
         installed: { StemModel.isInstalled(.stems) }, remove: {
             StemModel.unload()
             try? FileManager.default.removeItem(at: StemModel.url(.stems))
@@ -29,8 +28,7 @@ final class ModelDownload: NSObject, ObservableObject {
     /// package of 83 MB.
     static let winds = ModelDownload(
         name: "winds model",
-        url: URL(string: "https://files.lowtechguys.com/muskey/models/BSRoformerWinds-388.mlpackage.zip")!,
-        sha256: "eba3fc2088852e84a94512445a22ad2a985799010ef738439fa53bc75bdb0cc3", size: 82_776_494,
+        hosted: .winds,
         installed: { StemModel.isInstalled(.winds) }, remove: {
             StemModel.unload()
             try? FileManager.default.removeItem(at: StemModel.url(.winds))
@@ -40,8 +38,7 @@ final class ModelDownload: NSObject, ObservableObject {
     /// Whisper large-v3-turbo for whisper.cpp, the way its authors publish it.
     static let whisper = ModelDownload(
         name: "Whisper model",
-        url: URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin")!,
-        sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69", size: 1_624_555_275,
+        hosted: .whisper,
         installed: { WhisperModel.installed }, remove: {
             WhisperModel.unload()
             try? FileManager.default.removeItem(at: WhisperModel.url)
@@ -53,8 +50,7 @@ final class ModelDownload: NSObject, ObservableObject {
     /// file name.
     static let dettato = ModelDownload(
         name: "transcription model",
-        url: URL(string: "https://files.lowtechguys.com/muskey/models/Dettato-9b72425.zip")!,
-        sha256: "947abc9d1caf6932dcd7ed051745644d79497183ffd95ed6195b122f67276756", size: 33_437_377,
+        hosted: .dettato,
         installed: { Dettato.installed }, remove: {
             Dettato.unload()
             try? FileManager.default.removeItem(at: Dettato.folder)
@@ -65,8 +61,7 @@ final class ModelDownload: NSObject, ObservableObject {
     /// `make aligner-model` converts it from facebook/omniASR-CTC-300M.
     static let aligner = ModelDownload(
         name: "lyrics timing model",
-        url: URL(string: "https://files.lowtechguys.com/muskey/models/Aligner-omniASR-CTC-300M.zip")!,
-        sha256: "ac127fe80626bc4bb4cf8f0bcae3052845b5789d9665c7e53b22443851612ef4", size: 288_929_379,
+        hosted: .aligner,
         installed: { AlignerModel.installed }, remove: {
             AlignerModel.unload()
             try? FileManager.default.removeItem(at: AlignerModel.folder)
@@ -88,13 +83,13 @@ final class ModelDownload: NSObject, ObservableObject {
     private var progress: NSKeyValueObservation?
     var log = EchoLog(category: "ModelDownload")
 
-    private init(name: String, url: URL, sha256: String, size: Int, installed: @escaping () -> Bool, remove: @escaping () -> Void,
+    private init(name: String, hosted: HostedModel, installed: @escaping () -> Bool, remove: @escaping () -> Void,
                  install: @escaping @Sendable (URL) throws -> Void)
     {
         self.name = name
-        self.url = url
-        self.sha256 = sha256
-        self.size = size
+        url = hosted.url
+        sha256 = hosted.sha256
+        size = hosted.size
         isInstalled = installed
         removal = remove
         installation = install

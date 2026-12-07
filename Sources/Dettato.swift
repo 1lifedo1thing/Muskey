@@ -38,7 +38,13 @@ enum Dettato {
     static let channels = 9
     static let step = 32000
 
-    static var folder: URL { StemModel.folder.appending(path: "Dettato") }
+    static var folder: URL {
+        #if os(iOS)
+            LiveModelStore.folder.appending(path: "Dettato")
+        #else
+            StemModel.folder.appending(path: "Dettato")
+        #endif
+    }
     static var installed: Bool {
         (1 ... 4).allSatisfy { FileManager.default.fileExists(atPath: folder.appending(path: "Part\($0).mlmodelc").path) }
             && FileManager.default.fileExists(atPath: folder.appending(path: "gru.bin").path)
