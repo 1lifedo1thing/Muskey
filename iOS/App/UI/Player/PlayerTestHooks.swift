@@ -34,7 +34,6 @@ enum PlayerTestHooks {
         if let seconds = value("seek").flatMap(Double.init) { player.seek(to: seconds) }
         if let shift = value("shift").flatMap(Int.init) { player.setSemitones(shift) }
         if flag("relatives") { ui.ringRelatives = true }
-        if let shift = value("suggest").flatMap(Int.init) { model.suggestedShift = shift }
         if let loop = value("loop") {
             let ends = loop.split(separator: "-").compactMap { Double($0) }
             if ends.count == 2, ends[0] < ends[1] { player.setLoop(ends[0] ... ends[1]) }
@@ -80,6 +79,11 @@ enum PlayerTestHooks {
             // Mock lyrics answer after 200 ms; the state is set once they did.
             try? await Task.sleep(for: .milliseconds(400))
             model.lyrics = .unavailable
+        }
+        if let shift = value("suggest").flatMap(Int.init) {
+            // My voice works out its suggestion again once a changed key is saved, a second after the change.
+            try? await Task.sleep(for: .milliseconds(1500))
+            model.suggestedShift = shift
         }
     }
 
