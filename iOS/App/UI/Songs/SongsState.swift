@@ -87,10 +87,12 @@ final class SongsState {
     // MARK: Playing
 
     /// Plays a song from a list and turns the page back to the record. The page turn plays its own haptic. A song
-    /// that doesn't start leaves a red pill on its row, seen once the page turns back.
+    /// that doesn't start leaves a red pill on its row, seen once the page turns back. The row of the song that plays
+    /// only turns the page back, since a double tap on the record is what starts a song over.
     func play(_ song: Song, _ context: PlaybackContext) {
         rowFailures[song.id] = nil
         model.face = .player
+        if model.player.song?.id == song.id, model.player.activity?.failed != true { return }
         Task {
             let player = model.player
             // A failure left by an earlier song would read as this one's.
