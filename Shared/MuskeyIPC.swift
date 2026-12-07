@@ -6,6 +6,17 @@ import Foundation
 /// The name of the app's message port. Only processes of the same user on this Mac can reach it.
 let muskeyPortName = "com.lowtechguys.Muskey.cli" as CFString
 
+/// The path of a file or folder with every symbolic link followed, as the file system names it: `/tmp/song.mp3` is
+/// `/private/tmp/song.mp3`. The tool, the folders of the web remote and the caches that are kept by path all use this
+/// form, so one song has one path. Foundation's `resolvingSymlinksInPath` and `standardizingPath` can't be used for
+/// it, because they turn `/private/tmp` back into `/tmp`, while a folder walk names its files under `/private/tmp`.
+/// A path that doesn't exist is returned as it is.
+func realPath(_ path: String) -> String {
+    guard let resolved = realpath(path, nil) else { return path }
+    defer { free(resolved) }
+    return String(cString: resolved)
+}
+
 /// The instruments that the stems model separates, by the names that the tool takes.
 let muskeyStemNames = ["bass", "drums", "guitar", "piano", "vocals", "winds", "other"]
 

@@ -51,14 +51,18 @@ struct FolderIndex: Sendable {
         var byPath: [String: Int] = [:]
         var full = false
         for path in paths {
-            let root = URL(fileURLWithPath: path, isDirectory: true)
+            // The walk names every file under the folder's real path: a folder under /tmp lists its files under
+            // /private/tmp, and a link to a folder isn't walked at all. So the folder is walked by its real path, and
+            // keeps the name that Settings gives it.
+            let given = URL(fileURLWithPath: path, isDirectory: true)
+            let root = URL(fileURLWithPath: realPath(path), isDirectory: true)
             guard byPath[root.path] == nil, (try? root.checkResourceIsReachable()) == true,
                   let walker = fm.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey, .addedToDirectoryDateKey, .creationDateKey],
                                              options: [.skipsHiddenFiles, .skipsPackageDescendants])
             else { continue }
             byPath[root.path] = folders.count
             roots.append(folders.count)
-            folders.append(Folder(path: root.path, id: id(root), name: root.lastPathComponent, parent: nil))
+            folders.append(Folder(path: root.path, id: id(root), name: given.lastPathComponent, parent: nil))
             for case let url as URL in walker {
                 guard let parent = byPath[url.deletingLastPathComponent().path] else { continue }
                 let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .addedToDirectoryDateKey, .creationDateKey])
