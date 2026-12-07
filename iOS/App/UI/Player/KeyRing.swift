@@ -5,9 +5,9 @@ import SwiftUI
 /// keys a whole step from it are sage, and the relative of the selected key is outlined. A song without a key shows
 /// the shifts in semitones. My voice's suggested key gets a honey dot outside its slice.
 ///
-/// Three gestures start on the ring, told apart by the first 12 points: along the ring turns it like a dial, one
-/// semitone per slice; fast towards or away from the middle is a flick, which turns every key over to its relative;
-/// a touch that never moves that far is a tap, which picks the key under it.
+/// Two gestures start on the ring, as on the web remote: a tap picks the key under it, and a flick up or down on any
+/// key turns every key over to its relative, which the next tap then picks from. A touch that moves sideways does
+/// nothing.
 struct KeyRing: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -62,16 +62,10 @@ struct KeyRing: View {
     // MARK: Gestures
 
     private struct RingDrag {
-        enum Mode { case pending, dial, flick, idle }
+        enum Mode { case pending, flick, idle }
         var start: CGPoint
         var pressed: Int?
         var mode = Mode.pending
-        /// When the finger started moving, for the speed of a flick: a finger may rest before it flicks.
-        var moveStart: Date?
-        var lastAngle: Double
-        var turned = 0.0
-        var steps = 0
-        let startShift: Int
     }
 
     /// The angle of a point clockwise from the top, from −π to π.
@@ -86,47 +80,23 @@ struct KeyRing: View {
     }
 
     private func changed(_ value: DragGesture.Value) {
-        let player = model.player
-        // A finger of a pinch on the lyrics never turns the ring.
+        // A finger of a pinch on the lyrics never picks a key.
         if ui.pinching {
             drag?.mode = .idle
+            drag?.pressed = nil
             return
         }
-        if drag == nil {
-            drag = RingDrag(start: value.startLocation, pressed: slot(at: value.startLocation),
-                            lastAngle: angle(of: value.startLocation), startShift: player.semitones)
-        }
-        guard var current = drag else { return }
-        let moved = hypot(value.translation.width, value.translation.height)
-        if current.moveStart == nil, moved >= 3 { current.moveStart = value.time }
-        if current.mode == .pending, moved >= 12 {
-            let rx = current.start.x - size / 2, ry = current.start.y - size / 2
-            let radius = max(1, hypot(rx, ry))
-            let radial = (value.translation.width * rx + value.translation.height * ry) / radius
-            let along = (value.translation.height * rx - value.translation.width * ry) / radius
-            if abs(radial) > abs(along) {
-                let elapsed = max(0.001, value.time.timeIntervalSince(current.moveStart ?? value.time))
-                current.mode = abs(radial) / elapsed > 250 ? .flick : .idle
-                if current.mode == .flick { flick() }
-            } else {
-                current.mode = .dial
-            }
+        if drag == nil { drag = RingDrag(start: value.startLocation, pressed: slot(at: value.startLocation)) }
+        guard var current = drag, current.mode == .pending else { return }
+        let dx = value.translation.width, dy = value.translation.height
+        // The web remote's flick: 18 points up or down, mostly vertical.
+        if abs(dy) >= 18, abs(dy) >= abs(dx) * 1.4 {
+            current.mode = .flick
             current.pressed = nil
-        }
-        if current.mode == .dial {
-            let now = angle(of: value.location)
-            var delta = now - current.lastAngle
-            if delta > .pi { delta -= 2 * .pi } else if delta < -.pi { delta += 2 * .pi }
-            current.turned += delta
-            current.lastAngle = now
-            // A step for each line between slices that the finger crosses, so the key changes where the slices meet.
-            let steps = Int((current.turned / (.pi / 6)).rounded())
-            if steps != current.steps {
-                current.steps = steps
-                let before = player.semitones
-                player.setSemitones(current.startShift + steps)
-                if player.semitones != before { Haptics.tick() }
-            }
+            flick()
+        } else if hypot(dx, dy) >= 12, abs(dx) > abs(dy) {
+            current.mode = .idle
+            current.pressed = nil
         }
         drag = current
     }

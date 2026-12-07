@@ -172,15 +172,15 @@ final class PlayerFaceTests: XCTestCase {
 
     // MARK: Ring
 
-    func testDialAlongTheRingChangesKeyBySemitones() {
+    func testDragAlongTheRingLeavesTheKey() {
         launch()
         let ring = element("ring")
         waitFor { self.value("ring") == "E major, 0" }
-        // From the top slice to two slices clockwise.
-        let start = point(on: ring, slot: 0)
-        start.press(forDuration: 0.05, thenDragTo: point(on: ring, slot: 2), withVelocity: .slow, thenHoldForDuration: 0.1)
-        waitFor { self.value("ring") == "F♯ major, +2" }
-        XCTAssertTrue(element("resetKey").exists)
+        // From the top slice to two slices clockwise: the ring is no dial, so nothing changes.
+        point(on: ring, slot: 0).press(forDuration: 0.05, thenDragTo: point(on: ring, slot: 2), withVelocity: .slow, thenHoldForDuration: 0.1)
+        sleep(1)
+        XCTAssertEqual(value("ring"), "E major, 0")
+        XCTAssertFalse(element("resetKey").exists)
     }
 
     func testTapOnSlicePicksItsKey() {
@@ -199,6 +199,18 @@ final class PlayerFaceTests: XCTestCase {
         start.press(forDuration: 0.01, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -70)), withVelocity: .fast, thenHoldForDuration: 0)
         sleep(1)
         // A tap on the song's own slice now picks it in the other mode.
+        point(on: ring, slot: 0).tap()
+        waitFor { self.value("ring") == "C♯ minor, 0" }
+    }
+
+    func testFlickDownOnAnyKeyTurnsKeysToRelatives() {
+        launch()
+        let ring = element("ring")
+        waitFor { self.value("ring") == "E major, 0" }
+        let start = point(on: ring, slot: 3)
+        start.press(forDuration: 0.01, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 70)), withVelocity: .fast, thenHoldForDuration: 0)
+        sleep(1)
+        XCTAssertEqual(value("ring"), "E major, 0")
         point(on: ring, slot: 0).tap()
         waitFor { self.value("ring") == "C♯ minor, 0" }
     }
