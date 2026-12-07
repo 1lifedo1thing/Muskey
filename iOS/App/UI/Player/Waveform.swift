@@ -2,20 +2,20 @@ import os
 import SwiftUI
 import UIKit
 
-/// How the waveform draws its columns, in the Metal shader `waveBars`. Only the default (segments, like the lights
-/// of a level meter) shows in a release build; mock launches and debug builds can pick another with
-/// `--wave-style=phosphor|matrix|segments`.
+/// How the waveform draws its columns, in the Metal shader `waveBars`. Only the default (phosphor: thin lines one pixel
+/// apart, which Alin picked on 2026-12-07) shows in a release build; mock launches and debug builds can pick another
+/// with `--wave-style=phosphor|matrix|segments`.
 enum WaveStyle: Float {
     case phosphor = 0, matrix = 1, segments = 2
 
     static let current: WaveStyle = {
         let arguments = ProcessInfo.processInfo.arguments
         guard testable, let name = arguments.first(where: { $0.hasPrefix("--wave-style=") })?.dropFirst(13)
-        else { return .segments }
+        else { return .phosphor }
         return switch name {
-        case "phosphor": .phosphor
+        case "segments": .segments
         case "matrix": .matrix
-        default: .segments
+        default: .phosphor
         }
     }()
 
