@@ -94,6 +94,21 @@ private struct SongsList: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            list
+                .onChange(of: state.scrollTarget) { _, target in
+                    guard let target else { return }
+                    state.scrollTarget = nil
+                    // A frame later, the open album's songs are laid out, and an album that closed above it is gone.
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(50))
+                        withAnimation(.snappy(duration: 0.35)) { proxy.scrollTo(target, anchor: .top) }
+                    }
+                }
+        }
+    }
+
+    private var list: some View {
         List {
             if !state.query.isEmpty {
                 SongsSearchSections(state: state)

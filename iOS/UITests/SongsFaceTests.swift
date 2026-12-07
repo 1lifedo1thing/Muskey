@@ -61,6 +61,23 @@ final class SongsFaceTests: XCTestCase {
         return element
     }
 
+    /// Opens an album's songs under its row with a long press on its sleeve, since a tap plays the album.
+    @discardableResult
+    private func openAlbum(_ title: String, tries: Int = 8) -> XCUIElement {
+        let tile = reveal(app.buttons["album-tile.\(title)"], tries: tries)
+        // A sleeve that the swipes left at the bottom edge, under the mini player, is dragged up into full view.
+        let list = app.collectionViews.firstMatch
+        var drags = 0
+        while tile.frame.maxY > list.frame.maxY - 140, drags < 4 {
+            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -220)), withVelocity: .slow, thenHoldForDuration: 0.2)
+            settle(tile)
+            drags += 1
+        }
+        tile.press(forDuration: 0.7)
+        return tile
+    }
+
     /// Waits until an element stays in one place. A tap that lands while the list still coasts from a swipe only
     /// stops the scroll.
     private func settle(_ element: XCUIElement) {
@@ -145,7 +162,7 @@ final class SongsFaceTests: XCTestCase {
 
     func testPlayFromAlbum() {
         launch("songs")
-        reveal(app.buttons["album-tile.Low Tide"]).tap()
+        openAlbum("Low Tide")
         let row = reveal(app.buttons["album.Northbound"])
         shot("album-open")
         row.tap()
@@ -156,8 +173,8 @@ final class SongsFaceTests: XCTestCase {
 
     func testPlayFromArtist() {
         launch("songs")
-        // The artist's Play button heads the songs of an open album.
-        reveal(app.buttons["album-tile.Quiet Engines"]).tap()
+        // The artist's name heads the songs of an open album, and a tap on it plays the artist.
+        openAlbum("Quiet Engines")
         reveal(app.buttons["artist-play.Mira Os"]).tap()
         XCTAssertTrue(onPlayerFace())
         backToSongs()
@@ -249,7 +266,7 @@ final class SongsFaceTests: XCTestCase {
     func testSwipeRightQueues() {
         launch("songs")
         XCTAssertFalse(app.staticTexts["Queue"].exists)
-        reveal(app.buttons["album-tile.Low Tide"]).tap()
+        openAlbum("Low Tide")
         swipeAndTap(reveal(app.buttons["album.Salt and Cedar"]), right: true, action: "Queue")
         waitForProbe("queue=Salt and Cedar")
         app.collectionViews.firstMatch.swipeDown(velocity: .fast)
@@ -273,7 +290,7 @@ final class SongsFaceTests: XCTestCase {
 
     func testSwipeLeftKeepsMacSong() {
         launch("songs")
-        reveal(app.buttons["album-tile.Field Notes"]).tap()
+        openAlbum("Field Notes")
         swipeAndTap(reveal(app.buttons["album.Copper Sky"]), right: false, action: "Keep on iPhone")
         XCTAssertTrue(app.images["Kept on iPhone"].waitForExistence(timeout: 4))
         shot("kept")
@@ -281,7 +298,7 @@ final class SongsFaceTests: XCTestCase {
 
     func testKeepOfAGoneSongSaysNotOnTheMac() {
         launch("songs", ["--fail=gone"])
-        reveal(app.buttons["album-tile.Field Notes"]).tap()
+        openAlbum("Field Notes")
         let row = reveal(app.buttons["album.Copper Sky"])
         swipeAndTap(row, right: false, action: "Keep on iPhone")
         XCTAssertTrue(waitForLabel(row, "Not on the Mac"), row.label)
@@ -293,7 +310,7 @@ final class SongsFaceTests: XCTestCase {
 
     func testKeepWithAChangedKeySaysPairAgain() {
         launch("songs", ["--fail=refused"])
-        reveal(app.buttons["album-tile.Field Notes"]).tap()
+        openAlbum("Field Notes")
         let row = reveal(app.buttons["album.Copper Sky"])
         swipeAndTap(row, right: false, action: "Keep on iPhone")
         XCTAssertTrue(waitForLabel(row, "Pair again"), row.label)
@@ -311,7 +328,7 @@ final class SongsFaceTests: XCTestCase {
 
     func testPlayThatDoesNotStartSaysSo() {
         launch("songs", ["--fail=play"])
-        reveal(app.buttons["album-tile.Field Notes"]).tap()
+        openAlbum("Field Notes")
         reveal(app.buttons["album.Copper Sky"]).tap()
         XCTAssertTrue(onPlayerFace())
         backToSongs()
@@ -325,7 +342,7 @@ final class SongsFaceTests: XCTestCase {
 
     func testSwipeLeftRemovesWithUndo() {
         launch("songs")
-        reveal(app.buttons["album-tile.Low Tide"]).tap()
+        openAlbum("Low Tide")
         swipeAndTap(reveal(app.buttons["album.Glass Orchard"]), right: false, action: "Remove")
         XCTAssertTrue(app.staticTexts["Removed"].waitForExistence(timeout: 3))
         waitForProbe("local=5")
@@ -335,13 +352,49 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertTrue(app.buttons["album.Glass Orchard"].waitForExistence(timeout: 3))
     }
 
-    func testLongPressAlbumQueues() {
+    func testQueueButtonQueuesTheOpenAlbum() {
         launch("songs")
-        reveal(app.buttons["album-tile.Quiet Engines"]).press(forDuration: 1.0)
+        openAlbum("Quiet Engines")
+        reveal(app.buttons["album-queue"]).tap()
         XCTAssertTrue(app.staticTexts["Album queued"].waitForExistence(timeout: 3))
         waitForProbe("queue=Harbour Lights,Night Ferry|")
         shot("album-queued")
-        XCTAssertFalse(app.buttons["album.Harbour Lights"].exists, "the long press opened the album too")
+    }
+
+    func testTapOnSleevePlaysTheAlbum() {
+        launch("songs")
+        waitForProbe("song=Paper Lanterns")
+        reveal(app.buttons["album-tile.Quiet Engines"]).tap()
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Harbour Lights|context=album:")
+        XCTAssertFalse(app.buttons["album.Harbour Lights"].exists, "the tap opened the album too")
+    }
+
+    func testTapOnThePlayingAlbumOnlyTurnsBack() {
+        launch("songs")
+        waitForProbe("song=Paper Lanterns")
+        reveal(app.buttons["album-tile.Low Tide"]).tap()
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Paper Lanterns")
+    }
+
+    func testOpenAlbumScrollsItsSongsOnScreen() {
+        launch("library", ["--albums=40"])
+        // An album open near the top closes when one further down opens, and the list must not leave the new
+        // album's first songs above the top.
+        openAlbum("Low Tide")
+        XCTAssertTrue(app.buttons["album.Paper Lanterns"].waitForExistence(timeout: 3))
+        let tile = openAlbum("Satellites", tries: 20)
+        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'album.'")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 3))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        let list = app.collectionViews.firstMatch.frame
+        XCTAssertTrue(first.isHittable, "the album's first song is on screen")
+        XCTAssertGreaterThanOrEqual(tile.frame.minY, list.minY - 1, "the sleeve's row starts on screen")
+        XCTAssertLessThan(first.frame.maxY, list.maxY)
+        shot("album-scrolled")
     }
 
     // MARK: The sleeves
@@ -354,14 +407,14 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertEqual(low.frame.minY, quiet.frame.minY, accuracy: 1)
         XCTAssertEqual(low.frame.minY, field.frame.minY, accuracy: 1)
         XCTAssertEqual(field.value as? String, "The Wending")
-        quiet.tap()
+        quiet.press(forDuration: 0.7)
         let song = app.buttons["album.Harbour Lights"]
         XCTAssertTrue(song.waitForExistence(timeout: 3))
         XCTAssertGreaterThan(song.frame.minY, quiet.frame.maxY, "the songs open under the row of sleeves")
         XCTAssertTrue(quiet.isSelected)
         shot("sleeve-open")
-        quiet.tap()
-        XCTAssertFalse(song.waitForExistence(timeout: 1.5), "a second tap closes the album")
+        quiet.press(forDuration: 0.7)
+        XCTAssertFalse(song.waitForExistence(timeout: 1.5), "a second long press closes the album")
     }
 
     func testLargeLibraryIsSplitUnderLetters() {
@@ -376,7 +429,7 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertEqual(folder.value as? String, "4 songs")
         XCTAssertTrue(app.staticTexts["Untagged"].exists)
         // An album opens under its row in the middle of a letter too.
-        folder.tap()
+        folder.press(forDuration: 0.7)
         XCTAssertTrue(reveal(app.buttons["album.Take 1"]).exists)
     }
 

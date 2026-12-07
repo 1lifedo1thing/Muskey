@@ -35,6 +35,8 @@ final class SongsState {
 
     var query = ""
     var expandedAlbumID: String?
+    /// The row that the list scrolls to the top next, set when an album opens.
+    var scrollTarget: String?
     var toast: SongsToast?
     var link: LinkJob?
     var nowPlaying: Song?
@@ -109,6 +111,29 @@ final class SongsState {
     /// Turns the page back to the record without changing the song, the way the page turned last.
     func flipToPlayer() {
         model.face = .player
+    }
+
+    /// Plays an album from its first song, after a tap on its sleeve. An album that already plays only turns the page
+    /// back, as the row of the song that plays does.
+    func playAlbum(_ album: Album) {
+        if model.player.song?.albumID == album.id, model.player.activity?.failed != true {
+            flipToPlayer()
+            return
+        }
+        guard let first = album.songs.first else { return }
+        play(first, .album(id: album.id))
+    }
+
+    /// Opens an album's songs under its row after a long press on its sleeve, or closes them. The list scrolls the
+    /// row to the top once it opens, so the songs start on screen even when an album above it just closed.
+    func toggleAlbum(_ id: String, row: String) {
+        Haptics.tick()
+        if expandedAlbumID == id {
+            expandedAlbumID = nil
+        } else {
+            expandedAlbumID = id
+            scrollTarget = SongsSleeveRowItems.scrollID(row)
+        }
     }
 
     // MARK: Queue

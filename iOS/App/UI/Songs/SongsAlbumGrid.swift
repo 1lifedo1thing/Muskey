@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The albums as vinyl sleeves in a grid that fills the width, sorted by artist. A library of more than 24 albums is
 /// split under the first letters of its artists, which the index on the right edge jumps to, and folders of songs
-/// without tags come last. A tap on a sleeve opens its songs under its row, and a long press queues the album.
+/// without tags come last. A tap on a sleeve plays the album, and a long press opens its songs under its row, which
+/// the list then scrolls to the top so they start on screen.
 struct SongsAlbumGrid: View {
     let state: SongsState
     /// The width of a row of the list, which the first row measures.
@@ -30,7 +31,7 @@ struct SongsAlbumGrid: View {
                             .listRowBackground(Theme.card)
                     }
                 } header: {
-                    SongsHeader(album.artist) { artistPlay(album.artist) }
+                    SongsOpenAlbumHeader(album: album, state: state)
                 }
                 if open + 1 < rows.count {
                     Section {
@@ -47,24 +48,8 @@ struct SongsAlbumGrid: View {
         ForEach(rows) { row in
             SongsSleeveRow(row: row, layout: layout, state: state, width: $width,
                            top: row.id == rows.first?.id ? 14 : 5, bottom: row.id == rows.last?.id ? 18 : 5)
+                .id(SongsSleeveRowItems.scrollID(row.id))
         }
-    }
-
-    /// Plays the artist's albums one after another, from the first song of the first one.
-    private func artistPlay(_ artist: String) -> some View {
-        Button {
-            if let first = model.library.songs(ofArtist: artist).first { state.play(first, .artist(name: artist)) }
-        } label: {
-            Image(systemName: "play.fill")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(Theme.ink)
-                .frame(width: 28, height: 28)
-                .background(Theme.fill, in: .circle)
-                .contentShape(.circle.inset(by: -8))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Play")
-        .accessibilityIdentifier("artist-play.\(artist)")
     }
 }
 
@@ -111,6 +96,9 @@ struct SongsAlbumGroup: Identifiable {
 struct SongsSleeveRowItems: Identifiable {
     var albums: [Album]
     var id: String { albums.first?.id ?? "" }
+
+    /// The id that the list scrolls to, for the row whose first album has this id.
+    static func scrollID(_ id: String) -> String { "sleeve-row." + id }
 }
 
 /// The size of the sleeves: as many columns as fit, at least three, and each sleeve as wide as its column allows once
@@ -147,7 +135,7 @@ private struct SongsSleeveRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: SongsSleeveLayout.gutter) {
             ForEach(row.albums) { album in
-                SongsSleeveTile(album: album, layout: layout, state: state)
+                SongsSleeveTile(album: album, rowID: row.id, layout: layout, state: state)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -166,6 +154,8 @@ private struct SongsSleeveRow: View {
 /// record slides further out while the album is open or plays, and turns while it plays.
 private struct SongsSleeveTile: View {
     let album: Album
+    /// The row that holds the sleeve, which the list scrolls to once the album opens.
+    let rowID: String
     let layout: SongsSleeveLayout
     let state: SongsState
     @Environment(AppModel.self) private var model
@@ -184,8 +174,7 @@ private struct SongsSleeveTile: View {
                 longPressed = false
                 return
             }
-            Haptics.tick()
-            state.expandedAlbumID = expanded ? nil : album.id
+            state.playAlbum(album)
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 ZStack(alignment: .leading) {
@@ -209,9 +198,10 @@ private struct SongsSleeveTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(SongsPressStyle())
-        .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in
+            // The tap that ends a long press doesn't play the album.
             longPressed = true
-            state.queueAlbum(album)
+            state.toggleAlbum(album.id, row: rowID)
             Task {
                 try? await Task.sleep(for: .seconds(1))
                 longPressed = false
@@ -220,6 +210,7 @@ private struct SongsSleeveTile: View {
         .accessibilityLabel(album.title)
         .accessibilityValue(subtitle)
         .accessibilityAddTraits(expanded ? .isSelected : [])
+        .accessibilityAction(named: expanded ? "Close songs" : "Songs") { state.toggleAlbum(album.id, row: rowID) }
         .accessibilityAction(named: "Queue") { state.queueAlbum(album) }
         .accessibilityIdentifier("album-tile.\(album.title)")
     }
@@ -256,5 +247,53 @@ private struct SongsSleeve: View {
             .overlay { shape.strokeBorder(SongsPalette.honey, lineWidth: open ? 3 : 0) }
             .compositingGroup()
             .shadow(color: Theme.shadow, radius: side * 0.035, y: side * 0.025)
+    }
+}
+
+/// The heading over an open album's songs: the artist, which plays all of the artist's albums on a tap, and Queue,
+/// which adds the album to the Queue.
+private struct SongsOpenAlbumHeader: View {
+    let album: Album
+    let state: SongsState
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button {
+                if let first = model.library.songs(ofArtist: album.artist).first { state.play(first, .artist(name: album.artist)) }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(album.artist)
+                        .font(Theme.font(13, .semibold))
+                        .foregroundStyle(Theme.muted.opacity(0.8))
+                        .lineLimit(1)
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 22, height: 22)
+                        .background(Theme.fill, in: .circle)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Play \(album.artist)")
+            .accessibilityIdentifier("artist-play.\(album.artist)")
+            Spacer(minLength: 0)
+            Button {
+                state.queueAlbum(album)
+            } label: {
+                Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
+                    .font(Theme.font(12, .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(Theme.fill, in: .capsule)
+                    .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("album-queue")
+        }
+        .textCase(nil)
+        .frame(minHeight: 28)
     }
 }
