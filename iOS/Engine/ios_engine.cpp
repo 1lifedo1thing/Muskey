@@ -18,6 +18,8 @@ using RubberBand::RubberBandStretcher;
 namespace {
 
 constexpr size_t maxChunk = 4096;
+// Fed to a voice at its start, allocated before any audio thread runs.
+static const std::vector<float> padZeros(maxChunk, 0.0f);
 // The render splits its buffer into parts of this size, so that a jump, a loop end or the end of the song lands within
 // a few milliseconds of where it belongs, and the place that plays is known that closely.
 constexpr size_t partFrames = 256;
@@ -104,6 +106,9 @@ struct Voice {
     float key = 0, pitch = 0;
     uint64_t start = 0;
     bool priming = true;
+    // Zeros fed ahead of `start`, and the output that they make, which is dropped as it comes.
+    size_t padded = 0, dropping = 0;
+    uint64_t dropped = 0;
 
     explicit Voice(double rate) : stretcher(size_t(rate), 2, realTimeOptions), output(size_t(rate) * 2) {
         stretcher.setMaxProcessSize(maxChunk);
@@ -114,30 +119,50 @@ struct Voice {
         pitch = value;
     }
 
-    void restart(float newKey, float correction, uint64_t at) {
+    // Without the start pad, Rubber Band windows away the first few thousand frames of what it is fed, which cut 40 ms
+    // from the start of every song. With it, the output lines up with the input after the start delay.
+    void restart(float newKey, float correction, uint64_t at, float *const *scratch) {
         stretcher.reset();
         key = newKey;
         setPitch(newKey + correction);
         output.written = output.read = 0;
         start = at;
         priming = true;
+        padded = stretcher.getPreferredStartPad();
+        dropping = stretcher.getStartDelay();
+        dropped = 0;
+        const float *silence[2] = {padZeros.data(), padZeros.data()};
+        for (size_t left = padded; left > 0;) {
+            size_t m = std::min(left, maxChunk);
+            stretcher.process(silence, m, false);
+            drain(scratch);
+            left -= m;
+        }
     }
 
     void feed(const float *const *input, size_t n, float *const *scratch) {
         stretcher.process(input, n, false);
+        drain(scratch);
+    }
+
+    void drain(float *const *scratch) {
         for (int guard = 0; guard < 64; guard++) {
             int available = stretcher.available();
             if (available <= 0) break;
             size_t got = stretcher.retrieve(scratch, std::min(size_t(available), maxChunk));
             if (got == 0) break;
-            output.write(scratch[0], scratch[1], got);
+            size_t skip = std::min(got, dropping);
+            dropping -= skip;
+            dropped += skip;
+            if (got > skip) output.write(scratch[0] + skip, scratch[1] + skip, got - skip);
         }
     }
 
-    // The input frame that the next frame played was made from, give or take a constant that every voice shares.
+    // The input frame that the next frame played was made from. The output runs behind the input by the start delay
+    // less the start pad, plus the zeros fed at the start; the delay and the pad change with the pitch.
     int64_t playing() {
-        int64_t lag = int64_t(stretcher.getStartDelay()) - int64_t(stretcher.getPreferredStartPad());
-        return int64_t(start) + int64_t(output.read) - lag;
+        int64_t lag = int64_t(stretcher.getStartDelay()) - int64_t(stretcher.getPreferredStartPad()) + int64_t(padded);
+        return int64_t(start) + int64_t(output.read + dropped) - lag;
     }
 
     bool play(float *left, float *right, size_t n, size_t cushion) {
@@ -377,6 +402,8 @@ struct MEEngine {
     // Switching from the stream to the song: the song runs unheard until it plays the stream's moment.
     bool switching = false;
     size_t switchFrames = 0, switchSettle = 0, switchWait = 0;
+    // The song frame less the stream frame of the same sound, found by matching what the stream played in the song.
+    double switchOffset = 0;
     float streamMix = 0; // 1 plays the stream, 0 the song
     bool playing = false, running = false;
     float playGain = 0;
@@ -425,6 +452,7 @@ struct MEEngine {
     DryLine dry;
     bool bypass = false, toDry = false;
     uint64_t dryAt = 0;
+    float *scratchFrames[2] = {nullptr, nullptr};
     size_t dryFadeFrames;
     Limiter limiter;
 
@@ -779,12 +807,17 @@ struct MEEngine {
     // MARK: The voices
 
     float playingKey() const { return bypass ? 0.0f : voices[active].key; }
+    float *const *scratch() {
+        scratchFrames[0] = nextLeft.data();
+        scratchFrames[1] = nextRight.data();
+        return scratchFrames;
+    }
     int64_t playingFrame() { return bypass ? int64_t(dryAt) : voices[active].playing(); }
 
     void resetVoices() {
         float key = semitones.load(std::memory_order_relaxed);
         float c = correction();
-        voices[active].restart(key, c, fed);
+        voices[active].restart(key, c, fed, scratch());
         // At the original key and speed the song plays straight away, without the stretcher's start-up delay.
         bypass = key == 0 && c == 0;
         dryAt = fed;
@@ -805,14 +838,14 @@ struct MEEngine {
         if (key == 0 && c == 0 && !bypass && now.key == 0 && phase == Phase::steady && fadeToDry()) return;
         bool differs = bypass ? (key != 0 || c != 0) : key != now.key;
         if (phase == Phase::steady && differs) {
-            next.restart(key, c, fed);
+            next.restart(key, c, fed, scratch());
             warmed = 0;
             phase = Phase::warming;
         } else if (phase == Phase::warming && key != next.key) {
             if (!differs) {
                 phase = Phase::steady;
             } else {
-                next.restart(key, c, fed);
+                next.restart(key, c, fed, scratch());
                 warmed = 0;
             }
         } else if (phase == Phase::warming && bypass && key == 0 && c == 0) {
@@ -842,7 +875,7 @@ struct MEEngine {
         int64_t fill = int64_t(next.output.fill());
         int64_t need = int64_t(n + cushionFrames);
         int64_t skip = std::clamp(playingFrame() - next.playing(), fill - need - int64_t(cushionFrames), fill - need);
-        bool settled = next.playing() + skip >= int64_t(next.start + next.stretcher.getPreferredStartPad());
+        bool settled = next.playing() + skip >= int64_t(next.start);
         if (skip < 0 || !settled) {
             if (warmed < maxWarmFrames || fill < int64_t(n)) return false;
             skip = std::max<int64_t>(0, std::min(skip, fill - int64_t(n)));
@@ -975,6 +1008,7 @@ struct MEEngine {
                 switchFrames = 0;
                 switchSettle = 0;
                 switchWait = 0;
+                switchOffset = start;
                 position = std::max(0.0, streamPosition + start + rate * 0.12 * streamClockSpeed.load(std::memory_order_relaxed));
                 jump = Jump::none;
                 spinLeft = 0;
@@ -1101,7 +1135,7 @@ struct MEEngine {
                     // corrected place plays, then cross over.
                     if (streamMix >= 1 && pipelineReady() && switchFrames >= switchWait) {
                         double songHeard = positionOf(playingFrame());
-                        double diff = songHeard - streamPosition;
+                        double diff = songHeard - (streamPosition + switchOffset);
                         if (std::abs(diff) > rate * 0.002 && switchSettle < 4) {
                             position = std::max(0.0, position - diff);
                             resetTimeline(position);

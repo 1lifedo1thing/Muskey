@@ -15,6 +15,25 @@ final class EngineCore: @unchecked Sendable {
 
     var state: MEState { me_state(pointer) }
 
+    /// The core's state in Swift types, for code outside this module, such as the tests.
+    struct Snapshot {
+        var position: Double
+        var playing: Bool
+        var streaming: Bool
+        var waiting: Bool
+        var stemsPlaying: Bool
+        var ends: UInt32
+        var spins: UInt32
+        var underruns: UInt64
+        var renders: UInt64
+    }
+
+    var snapshot: Snapshot {
+        let s = state
+        return Snapshot(position: s.position / engineRate, playing: s.playing != 0, streaming: s.streaming != 0, waiting: s.waiting != 0,
+                        stemsPlaying: s.stemsPlaying != 0, ends: s.ends, spins: s.spins, underruns: s.underruns, renders: s.renders)
+    }
+
     /// Renders `frames` by hand, as the audio thread would, for tests and offline checks.
     func render(_ frames: Int) -> (left: [Float], right: [Float]) {
         var left = [Float](repeating: 0, count: frames), right = [Float](repeating: 0, count: frames)
