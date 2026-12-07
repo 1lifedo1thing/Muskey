@@ -82,6 +82,8 @@ final class LiveEngine: AudioEngine {
     private var lastEnds: UInt32 = 0
     private var pending: (seeks: UInt32, renders: UInt64, time: TimeInterval)?
     private var generation = 0
+    /// The player's song that the engine's song was loaded for.
+    private var songID: String?
     private var poller: Task<Void, Never>?
     private var quietSince: Date?
     private var published: (playing: Bool, stems: StemsState, duration: TimeInterval) = (false, .none, 0)
@@ -94,6 +96,8 @@ final class LiveEngine: AudioEngine {
     /// The key of the song that loads, under which its stems are kept: the song's memory key, so a song copied
     /// from the Mac again finds the stems separated before.
     var stemsKey: () -> String? = { AppModel.shared?.player.song?.memoryKey }
+    /// The song that the player shows.
+    var shownSong: () -> String? = { AppModel.shared?.player.song?.id }
 
     init(output: Output = .device) {
         self.output = output
@@ -116,6 +120,7 @@ final class LiveEngine: AudioEngine {
         retireStems()
         let old = song
         song = buffer
+        songID = shownSong()
         wantsPlay = false
         loop = nil
         me_set_loop(core.pointer, 0, 0)
@@ -193,6 +198,7 @@ final class LiveEngine: AudioEngine {
         guard current == generation, reader != nil else { throw CancellationError() }
         let old = song
         song = buffer
+        songID = shownSong()
         if wantsPlay {
             me_switch_to_song(core.pointer, buffer.pointer, offset)
             // The core crosses over once the song plays the stream's moment; the stream stops after it.
@@ -473,9 +479,19 @@ final class LiveEngine: AudioEngine {
     // MARK: Waveforms
 
     func waveform(bins: Int) async -> [Float] {
-        guard let song, bins > 0 else { return [] }
+        guard bins > 0, let song = await songToDraw() else { return [] }
         await song.waitUntilFinished()
         return await Task.detached { Self.peaks(song, bins: bins) }.value
+    }
+
+    /// The player asks for the waveform as soon as it shows a song, before the engine opens it, and while a stream plays
+    /// the song is the file that the stream switches to later.
+    private func songToDraw() async -> SongBuffer? {
+        while !Task.isCancelled {
+            if let song, songID == shownSong() { return song }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return nil
     }
 
     nonisolated static func peaks(_ song: SongBuffer, bins: Int) -> [Float] {
