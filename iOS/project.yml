@@ -26,6 +26,18 @@ targets:
       - path: App
       - path: Engine
         optional: true
+        excludes:
+          - "*.cpp"
+      # The audio engine runs on the audio thread, and Rubber Band with it, so they are optimised in Debug builds too.
+      - path: Engine/ios_engine.cpp
+        optional: true
+        compilerFlags: "-O3 -DNDEBUG"
+      - path: ../vendor/rubberband/single/RubberBandSingle.cpp
+        group: Engine
+        compilerFlags: "-O3 -DNDEBUG -w"
+      - path: ../Sources/ekshim.cpp
+        group: Engine
+        compilerFlags: "-O2 -w -DEIGEN_MPL2_ONLY"
       - path: CarPlay
         optional: true
       - path: Shared
@@ -60,10 +72,24 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: App/Muskey-Bridging-Header.h
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_FILE: App/Info.plist
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/../vendor/rubberband
+          - $(SRCROOT)/../vendor/essentia-ios/source/src
+          - $(SRCROOT)/../vendor/essentia-ios/source/src/essentia
+          - $(SRCROOT)/../vendor/eigen3
+    preBuildScripts:
+      - name: Vendor
+        script: "\"$SRCROOT/Scripts/vendor.sh\""
+        basedOnDependencyAnalysis: false
     dependencies:
       - target: MuskeyLive
         embed: true
         optional: true
+      - framework: ../vendor/Essentia.xcframework
+        embed: false
+      - sdk: Accelerate.framework
+      - sdk: CoreML.framework
+      - sdk: SoundAnalysis.framework
 
   MuskeyLive:
     type: app-extension

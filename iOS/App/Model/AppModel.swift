@@ -142,7 +142,7 @@ final class Library {
             let rel = String(file.standardizedFileURL.path.dropFirst(root.standardizedFileURL.path.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             songs.append(await Self.readTags(file, id: "local:" + rel, source: .local(path: rel)))
         }
-        localSongs = songs
+        localSongs = SongAnalysisStore.shared.apply(to: songs)
     }
 
     static func readTags(_ file: URL, id: String, source: SongSource) async -> Song {
@@ -270,6 +270,8 @@ final class Player {
     func setActivity(_ activity: Activity?) { self.activity = activity }
     func setStreaming(_ streaming: Bool) { self.streaming = streaming }
     func setDuration(_ duration: TimeInterval) { self.duration = duration }
+    /// The song that plays got a key or a tempo from the analyzer.
+    func songChanged(_ song: Song) { if self.song?.id == song.id { self.song = song } }
 
     func togglePlay() {
         guard song != nil else { return }
@@ -521,6 +523,7 @@ final class AppModel {
             player.setDuration(try await player.engine.load(url))
             player.setStreaming(false)
             fetchLyrics(song, audio: url)
+            analyzeIfNeeded(song, file: url)
         case .mac, .macStream:
             // A copy when there is one or it arrives fast, else the Mac plays it (AppModel+Mac.swift).
             try await openMac(song, on: player)
