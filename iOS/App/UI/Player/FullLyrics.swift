@@ -1,24 +1,21 @@
 import SwiftUI
 
-/// The lyrics over the whole room of the disc, after a pinch out on the lyrics face: larger lines floating over the
-/// background like the lyrics on the disc, with the key and a button on each side of it underneath. A tap plays or
+/// The lyrics over the whole room of the disc, after a pinch out on the lyrics face: lines floating over the
+/// background like the lyrics on the disc, with as many of them as fit and nothing else under them. A tap plays or
 /// pauses. A pinch in, or the ✕ that takes the place of Songs in the top row, brings the disc back.
 struct FullLyrics: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
 
     var body: some View {
-        VStack(spacing: 12) {
-            GeometryReader { space in
-                LyricsContent(width: space.size.width, height: space.size.height, full: true)
-                    .contentShape(Rectangle())
-                    .onTapGesture { playPause(model.player) }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("lyricsFull")
-            .accessibilityAction(named: "Close full screen") { ui.setLyricsFull(false) }
-            KeyStepRow(ui: ui)
+        GeometryReader { space in
+            LyricsContent(width: space.size.width, height: space.size.height, full: true)
+                .contentShape(Rectangle())
+                .onTapGesture { playPause(model.player) }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("lyricsFull")
+        .accessibilityAction(named: "Close full screen") { ui.setLyricsFull(false) }
         // A pinch in shrinks the lyrics while the fingers move, towards the disc.
         .scaleEffect(min(1, max(0.75, ui.pinch)))
         .contentShape(Rectangle())
@@ -30,8 +27,8 @@ struct FullLyrics: View {
     }
 }
 
-/// The key under the lyrics (on the disc or over the full screen), with Key down and Key up on its sides, since the
-/// ring is hidden there: the shift in semitones matters more than the key while singing.
+/// The key under the lyrics on the disc, with Key down and Key up on its sides, since the ring is hidden there: the
+/// shift in semitones matters more than the key while singing.
 struct KeyStepRow: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI

@@ -191,8 +191,16 @@ final class PlayerFaceTests: XCTestCase {
         waitFor { !self.element("lyricsFull").exists }
     }
 
-    func testKeyButtonsUnderFullScreenLyrics() {
+    func testFullScreenLyricsHaveOnlyTheLines() {
         launch("--scenario=lyrics", "--lyrics-full")
+        XCTAssertTrue(element("lyricsFull").waitForExistence(timeout: 4))
+        XCTAssertTrue(element("lyric-1").exists)
+        XCTAssertFalse(element("keyUp").exists)
+        XCTAssertFalse(element("lyricsCredit").exists)
+    }
+
+    func testKeyButtonsUnderLyrics() {
+        launch("--scenario=lyrics")
         let up = element("keyUp")
         XCTAssertTrue(up.waitForExistence(timeout: 4))
         up.tap()

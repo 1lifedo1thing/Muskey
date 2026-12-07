@@ -63,12 +63,13 @@ struct LyricsContent: View {
         ZStack {
             switch model.lyrics {
             case let .ready(lines, credit, _):
-                LyricsLines(lines: lines, width: width, height: height, full: full, credited: credit != nil)
-                if let credit {
+                // Over the full screen, the lines get all the height, without the credit.
+                LyricsLines(lines: lines, width: width, height: height, full: full, credited: credit != nil && !full)
+                if let credit, !full {
                     VStack {
                         Spacer()
                         CreditPill(credit: credit)
-                            .padding(.bottom, full ? 14 : width * 0.07)
+                            .padding(.bottom, width * 0.07)
                     }
                 }
             case .unavailable, .none:
@@ -139,12 +140,12 @@ private struct LyricsLines: View {
         let lineWidth = (width - 2 * margin) / lift
         ScrollViewReader { reader in
             ScrollView(.vertical) {
-                LazyVStack(alignment: .leading, spacing: full ? 10 : 6) {
+                LazyVStack(alignment: .leading, spacing: full ? 7 : 6) {
                     ForEach(lines.indices, id: \.self) { i in
                         let isCurrent = i == current
                         let distance = current.map { i - $0 } ?? 1
                         Text(lines[i].text)
-                            .font(Theme.font(full ? 28 : 21, .heavy))
+                            .font(Theme.font(full ? 24 : 21, .heavy))
                             .foregroundStyle(isCurrent ? Theme.honeyText : Theme.ink.opacity(Self.opacity(distance)))
                             .multilineTextAlignment(.leading)
                             .frame(width: lineWidth, alignment: .leading)
@@ -168,16 +169,19 @@ private struct LyricsLines: View {
             }
             .scrollIndicators(.hidden)
             .onChange(of: current, initial: true) {
-                // The current line sits in the upper third, so the lines that come next have room below it.
-                withAnimation(.spring(duration: 0.55, bounce: 0.1)) { reader.scrollTo(current ?? 0, anchor: UnitPoint(x: 0.5, y: 0.36)) }
+                // The current line sits in the upper third, so the lines that come next have room below it. Over the full
+                // screen it sits higher, since there are more lines to come below it.
+                withAnimation(.spring(duration: 0.55, bounce: 0.1)) {
+                    reader.scrollTo(current ?? 0, anchor: UnitPoint(x: 0.5, y: full ? 0.26 : 0.36))
+                }
             }
         }
         .mask {
             // The lines fade out towards the top and the bottom, with no edge to the area that holds them.
             LinearGradient(stops: [
                 .init(color: .clear, location: 0),
-                .init(color: .black, location: full ? 0.14 : 0.2),
-                .init(color: .black, location: credited ? 0.74 : 0.82),
+                .init(color: .black, location: full ? 0.1 : 0.2),
+                .init(color: .black, location: credited ? 0.74 : full ? 0.86 : 0.82),
                 .init(color: .clear, location: credited ? 0.88 : 1),
             ], startPoint: .top, endPoint: .bottom)
         }
