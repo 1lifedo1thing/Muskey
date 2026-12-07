@@ -82,13 +82,45 @@ final class PlayerFaceTests: XCTestCase {
 
     // MARK: Lyrics
 
-    func testTapOnLyricSeeksToIt() {
+    func testLongPressOnLyricSeeksToIt() {
         launch("--scenario=lyrics")
         let line = element("lyric-1")
         XCTAssertTrue(line.waitForExistence(timeout: 4))
-        line.tap()
+        line.press(forDuration: 0.6)
         // The second line starts at 12.5 seconds.
         waitFor { (12 ..< 16).contains(self.elapsed()) }
+    }
+
+    func testTapOnLyricsPlaysAndPauses() {
+        launch("--scenario=lyrics")
+        let lyrics = element("lyrics")
+        XCTAssertTrue(lyrics.waitForExistence(timeout: 4))
+        let play = element("playButton")
+        waitFor { play.label == "Pause" }
+        lyrics.tap()
+        waitFor { play.label == "Play" }
+        lyrics.tap()
+        waitFor { play.label == "Pause" }
+    }
+
+    func testTapOnFullScreenLyricsPlaysAndPauses() {
+        launch("--scenario=lyrics", "--lyrics-full")
+        let full = element("lyricsFull")
+        XCTAssertTrue(full.waitForExistence(timeout: 4))
+        let play = element("playButton")
+        waitFor { play.label == "Pause" }
+        full.tap()
+        waitFor { play.label == "Play" }
+    }
+
+    func testKeyPillHidesTheShiftBeforeTheKeyChanges() {
+        launch("--scenario=lyrics")
+        XCTAssertTrue(element("lyrics").waitForExistence(timeout: 4))
+        let pill = element("keyPill")
+        XCTAssertTrue(pill.waitForExistence(timeout: 3))
+        XCTAssertFalse(pill.label.contains("0"))
+        element("keyUp").tap()
+        waitFor { pill.label.contains("+1") }
     }
 
     func testLyricsRetryAfterUnavailable() {

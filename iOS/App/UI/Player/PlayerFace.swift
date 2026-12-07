@@ -140,15 +140,15 @@ private struct RaisedCenter: Layout {
 struct KeyChangeRow: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
-    /// The shift shows as 0 before the key changed too, beside the Key down and Key up buttons under the lyrics.
-    var showsShift = false
+    /// Larger, between the Key down and Key up buttons under the lyrics.
+    var large = false
 
     var body: some View {
         let player = model.player
         let changed = player.semitones != 0 || ui.relative
         HStack(spacing: 8) {
             if changed {
-                ResetButton(label: "Reset key") {
+                ResetButton(label: "Reset key", size: large ? 40 : 28) {
                     ui.relative = false
                     ui.ringRelatives = false
                     player.resetKey()
@@ -159,23 +159,21 @@ struct KeyChangeRow: View {
             }
             if let key = player.originalKey {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    KeyNameText(key: key, size: 13, weight: .bold)
+                    KeyNameText(key: key, size: large ? 18 : 13, weight: .bold)
                     if changed {
                         Text("→")
-                        KeyNameText(key: KeySpelling.heard(key, shift: player.semitones, relative: ui.relative), size: 13, weight: .bold)
+                        KeyNameText(key: KeySpelling.heard(key, shift: player.semitones, relative: ui.relative), size: large ? 18 : 13, weight: .bold)
                         if player.semitones != 0 {
-                            ShiftChip(semitones: player.semitones)
+                            ShiftChip(semitones: player.semitones, large: large)
                         }
-                    } else if showsShift {
-                        ShiftChip(semitones: 0)
                     }
                 }
-                .font(Theme.font(13, .bold))
+                .font(Theme.font(large ? 18 : 13, .bold))
                 .foregroundStyle(changed ? Theme.honeyText : Theme.ink)
                 // Between Key down and Key up the row is narrow; the pill keeps its width and never truncates.
                 .fixedSize()
-                .padding(.horizontal, 9)
-                .frame(height: 24)
+                .padding(.horizontal, large ? 18 : 9)
+                .frame(height: large ? 44 : 24)
                 .background(changed ? Theme.honeyTint : Theme.fill, in: .capsule)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("keyPill")
@@ -186,33 +184,34 @@ struct KeyChangeRow: View {
     }
 }
 
-/// The shift in semitones beside a key, in honey once it isn't 0.
+/// The shift in semitones beside a key, in honey.
 private struct ShiftChip: View {
     let semitones: Int
+    var large = false
 
     var body: some View {
         Text(FifthsRing.label(ofShift: semitones))
-            .font(Theme.font(11, .bold))
-            .foregroundStyle(semitones == 0 ? Theme.muted : Color(Theme.honeyInk))
-            .padding(.horizontal, 5)
-            .frame(minWidth: 17)
-            .frame(height: 17)
-            .background(semitones == 0 ? Theme.ink.opacity(0.08) : Color(Theme.honey), in: .rect(cornerRadius: 8))
-            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
+            .font(Theme.font(large ? 15 : 11, .bold))
+            .foregroundStyle(Color(Theme.honeyInk))
+            .padding(.horizontal, large ? 7 : 5)
+            .frame(height: large ? 24 : 17)
+            .background(Color(Theme.honey), in: .rect(cornerRadius: large ? 11 : 8))
+            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - (large ? 5 : 4) }
     }
 }
 
 /// The small round button that resets a value, shown beside it once it changed.
 struct ResetButton: View {
     let label: String
+    var size: CGFloat = 28
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: "arrow.counterclockwise")
-                .font(.system(size: 12, weight: .bold))
+                .font(.system(size: size * 0.43, weight: .bold))
                 .foregroundStyle(Theme.ink)
-                .frame(width: 28, height: 28)
+                .frame(width: size, height: size)
                 .background(Theme.fill, in: .circle)
                 .padding(8)
                 .contentShape(Rectangle())
