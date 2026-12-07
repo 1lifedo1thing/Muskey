@@ -393,6 +393,33 @@ final class SongsFaceTests: XCTestCase {
         waitForProbe("song=Paper Lanterns|context=album:")
     }
 
+    func testMiniPlayerTurnsBackToTheRecord() {
+        launch("songs")
+        waitForProbe("song=Paper Lanterns")
+        let mini = app.buttons["miniPlayer"]
+        XCTAssertTrue(mini.waitForExistence(timeout: 4))
+        XCTAssertEqual(mini.label, "Now Playing")
+        XCTAssertEqual(mini.value as? String, "Paper Lanterns")
+        shot("mini-player")
+        mini.tap()
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+
+        // The record floats over a folder's songs too.
+        reveal(app.buttons["folder.iPhone"]).tap()
+        XCTAssertTrue(app.buttons["folder.Night Ferry"].waitForExistence(timeout: 5))
+        XCTAssertTrue(mini.waitForExistence(timeout: 2))
+        mini.tap()
+        XCTAssertTrue(onPlayerFace())
+        waitForProbe("song=Paper Lanterns|context=album:")
+    }
+
+    func testNoMiniPlayerWithNothingLoaded() {
+        launch("empty")
+        XCTAssertTrue(app.staticTexts["Add songs to On My iPhone › Muskey in the Files app"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["miniPlayer"].exists)
+    }
+
     // MARK: The Mac, in Settings
 
     func testSettingsSwitchesMacAndOutput() {

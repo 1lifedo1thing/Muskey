@@ -53,6 +53,10 @@ private struct SongsFaceContent: View {
         }
         .overlay(alignment: .topLeading) { SongsTestProbe(state: state) }
         .overlay(alignment: .bottom) { SongsToastView(state: state) }
+        .overlay(alignment: .bottomTrailing) {
+            // Over the face and every folder, and under the keyboard rather than riding on top of it.
+            SongsMiniPlayer(state: state).ignoresSafeArea(.keyboard, edges: .bottom)
+        }
         .sheet(isPresented: $state.showSettings) {
             SettingsSheet(state: state).environment(model)
         }
@@ -118,6 +122,7 @@ private struct SongsList: View {
         .listSectionSpacing(14)
         .environment(\.defaultMinListRowHeight, 40)
         .scrollDismissesKeyboard(.immediately)
+        .songsMiniPlayerRoom(model.player.song)
         .songsPullToFlip(song: model.player.song)
         .animation(.snappy(duration: 0.3), value: library.queueIDs)
         .animation(.snappy(duration: 0.3), value: state.expandedAlbumID)

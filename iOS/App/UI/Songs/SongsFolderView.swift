@@ -75,11 +75,14 @@ struct SongsFolderView: View {
             .scrollContentBackground(.hidden)
             .listSectionSpacing(14)
             .environment(\.defaultMinListRowHeight, 30)
+            .songsMiniPlayerRoom(model.player.song)
             .overlay(alignment: .trailing) {
                 if !stripLetters.isEmpty {
                     SongsLetterStrip(letters: stripLetters) { letter in
                         if let id = firstByLetter[letter] { proxy.scrollTo(id, anchor: .top) }
                     }
+                    // The letters stay above the mini player.
+                    .padding(.bottom, model.player.song == nil ? 0 : SongsMiniPlayer.room)
                 }
             }
         }
