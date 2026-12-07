@@ -374,6 +374,7 @@ struct WebNotes: Encodable {
         guard enabled, let key = storedKey else { return .notFound }
         // DNS names are compared in lowercase, since a browser may keep the capitals of a name like Studio-Mac.local.
         guard let host = host(request.headers["host"])?.lowercased(), WebAddresses.allowedHosts().contains(host) else {
+            // The iPhone app reads these words to tell an address it should skip from a key that the Mac doesn't know.
             return .text("Unknown host", status: 403)
         }
         let parts = request.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)

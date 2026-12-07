@@ -28,6 +28,7 @@ enum SongsFailure: Equatable {
             switch failure {
             case .refused: return .pairAgain
             case .unreachable, .noMac: return .notReachable
+            case .gone: return .notOnMac
             case .noSyncedFolder, .notAMacSong, .mac: return nil
             }
         }

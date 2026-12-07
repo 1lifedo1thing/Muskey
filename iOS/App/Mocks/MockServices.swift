@@ -228,7 +228,7 @@ final class MockMac: MacService {
     private func failGone(_ song: Song) throws {
         guard MockServices.failing.contains("gone") else { return }
         songList = (songList ?? MockServices.songs.filter { !$0.isLocal }).filter { $0.id != song.id }
-        throw MacLink.Failure.mac("The Mac doesn't list this song anymore")
+        throw MacLink.Failure.gone
     }
     func estimatedSeconds(forBytes bytes: Int64) -> Double { Double(bytes) / 5_000_000 }
     func download(link: URL, progress: @Sendable @escaping (Double) -> Void) async throws -> URL {

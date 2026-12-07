@@ -16,6 +16,8 @@ final class MacLink: MacService {
         case refused
         case noSyncedFolder
         case notAMacSong
+        /// The Mac doesn't list the song anymore: its file was moved, renamed or deleted there.
+        case gone
         case mac(String)
 
         var errorDescription: String? {
@@ -25,6 +27,7 @@ final class MacLink: MacService {
             case .refused: "The pairing code changed on the Mac. Scan it again"
             case .noSyncedFolder: "The Mac has no synced folder"
             case .notAMacSong: "That song isn't on a Mac"
+            case .gone: "The Mac doesn't list this song anymore"
             case let .mac(text): text
             }
         }
@@ -215,6 +218,12 @@ final class MacLink: MacService {
         }
     }
 
+    /// The Mac's answer to a request for a host name or address that it doesn't serve on, such as a Tailscale address
+    /// while it serves HTTPS only for its Tailscale name. A key it doesn't know gets a 403 with other words.
+    nonisolated static func unknownHost(_ body: Data) -> Bool {
+        String(decoding: body, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "Unknown host"
+    }
+
     /// Asks every address at once and keeps the first one that answers with this key.
     private nonisolated static func probe(_ candidates: [Route], key: String, session: URLSession) async -> Probe {
         guard !candidates.isEmpty else { return .unreachable }
@@ -225,7 +234,7 @@ final class MacLink: MacService {
                     request.setValue(key, forHTTPHeaderField: keyHeader)
                     request.timeoutInterval = route.local ? 3 : 8
                     guard let (data, response) = try? await session.data(for: request), let http = response as? HTTPURLResponse else { return .unreachable }
-                    if http.statusCode == 403 { return .refused }
+                    if http.statusCode == 403 { return unknownHost(data) ? .unreachable : .refused }
                     guard http.statusCode == 200, let hello = try? JSONDecoder().decode(MacWire.Hello.self, from: data) else { return .unreachable }
                     return .found(route, hello)
                 }
@@ -265,7 +274,7 @@ final class MacLink: MacService {
             if case let .found(route, _) = await task.value { return route }
             return nil
         }
-        if routes[mac.id] == nil, statuses[mac.id] != .unreachable { setStatus(.connecting, of: mac.id) }
+        if routes[mac.id] == nil, statuses[mac.id] != .unreachable, statuses[mac.id] != .refused { setStatus(.connecting, of: mac.id) }
         let candidates = candidates(for: mac)
         let session = session
         let task = Task { await Self.probe(candidates, key: mac.key, session: session) }
@@ -274,7 +283,7 @@ final class MacLink: MacService {
         probing[mac.id] = nil
         guard case let .found(route, hello) = result else {
             routes[mac.id] = nil
-            setStatus(.unreachable, of: mac.id)
+            if case .refused = result { setStatus(.refused, of: mac.id) } else { setStatus(.unreachable, of: mac.id) }
             return nil
         }
         routes[mac.id] = route
@@ -345,7 +354,13 @@ final class MacLink: MacService {
             do {
                 let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-                if http.statusCode == 403 { throw Failure.refused }
+                // A Mac that doesn't serve on this address answers like one that doesn't know the key, so the words
+                // tell them apart, and another address is tried.
+                if http.statusCode == 403, Self.unknownHost(data) { throw URLError(.cannotConnectToHost) }
+                if http.statusCode == 403 {
+                    setStatus(.refused, of: mac.id)
+                    throw Failure.refused
+                }
                 guard (200 ..< 300).contains(http.statusCode) else {
                     throw Failure.mac(String(data: data, encoding: .utf8).flatMap { $0.isEmpty ? nil : $0 } ?? "The Mac answered \(http.statusCode)")
                 }
@@ -488,7 +503,7 @@ final class MacLink: MacService {
 
     private func download(_ song: Song) async throws -> URL {
         guard case let .mac(macID, path) = song.source, let mac = mac(macID) else { throw Failure.notAMacSong }
-        guard let entry = await entry(of: song) else { throw Failure.mac("The Mac doesn't list this song anymore") }
+        guard let entry = await entry(of: song) else { throw Failure.gone }
         if copyDelay > 0 { try await Task.sleep(for: .seconds(copyDelay)) }
         var name = (path as NSString).lastPathComponent.replacingOccurrences(of: ":", with: "-")
         if name.isEmpty || name.hasPrefix(".") { name = "Song" + name }
@@ -518,7 +533,11 @@ final class MacLink: MacService {
             } catch let error as URLError where attempt == 0 && error.code != .cancelled {
                 attempt += 1
                 routes[mac.id] = nil
+            } catch let MacTransfer.Failure.status(403, body) where Self.unknownHost(Data(body.utf8)) && attempt == 0 {
+                attempt += 1
+                routes[mac.id] = nil
             } catch MacTransfer.Failure.status(403, _) {
+                setStatus(.refused, of: mac.id)
                 throw Failure.refused
             }
         }
@@ -555,7 +574,7 @@ final class MacLink: MacService {
         guard let mac = mac(song.macID) else { throw Failure.notAMacSong }
         var expected: String?
         if case .mac = song.source {
-            guard let entry = await entry(of: song) else { throw Failure.mac("The Mac doesn't list this song anymore") }
+            guard let entry = await entry(of: song) else { throw Failure.gone }
             expected = entry.id
             let job: MacWire.Job = try await post("/api/play", ["song": entry.id], mac: mac)
             if let error = job.error { throw Failure.mac(error) }

@@ -128,6 +128,8 @@ enum MacStatus: Equatable, Sendable {
     case connected
     case connecting
     case unreachable
+    /// The Mac answers, but not to this pairing key: it was paired again with another iPhone or its key changed.
+    case refused
 }
 
 /// Talks to paired Macs: songs of their folders, copies and streams, links, folder sync and stems.

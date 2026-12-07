@@ -152,7 +152,7 @@ struct SongsMacPill: View {
         switch status {
         case .connected: SongsPalette.connected
         case .connecting: SongsPalette.honey
-        case .unreachable: Theme.failed
+        case .unreachable, .refused: Theme.failed
         }
     }
 
@@ -161,6 +161,7 @@ struct SongsMacPill: View {
         case .connected: "Connected"
         case .connecting: "Connecting"
         case .unreachable: "Not reachable"
+        case .refused: "Pair again"
         }
     }
 }

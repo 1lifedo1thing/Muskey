@@ -43,10 +43,9 @@ final class SongsState {
     var keeping: Set<String> = []
     /// Song rows whose keep or play failed, by song id.
     var rowFailures: [String: SongsRowFailure] = [:]
-    /// Pair again on the Mac pill, after the Mac refused the pairing key. The Mac link reports a refused key as not
-    /// reachable, so only a request that failed with it says so.
+    /// Pair again on the Mac pill, after a request to the Mac failed because it refused the pairing key.
     var macFailure: SongsFailure?
-    /// The Mac whose Not reachable pill was dismissed, until it answers again.
+    /// The Mac whose Not reachable or Pair again pill was dismissed, until it answers again.
     var dismissedUnreachable: String?
     var failedModels: Set<ModelKind> = []
     var version = 0
@@ -170,9 +169,9 @@ final class SongsState {
         }
     }
 
-    /// The pill for a failed keep or play of a song row. A song that the Mac no longer lists is found by asking for
-    /// the Mac's songs again, since the Mac link says so only in a sentence for the log. The list keeps the row until
-    /// its ✕, so the pill has somewhere to show.
+    /// The pill for a failed keep or play of a song row. A play that failed has no error to read, so a song that the
+    /// Mac no longer lists is found by asking for the Mac's songs again. The list keeps the row until its ✕, so the
+    /// pill has somewhere to show.
     private func rowPill(of error: Error?, for song: Song) async -> SongsFailure? {
         if let error, let failure = SongsFailure.of(error) {
             if failure == .pairAgain { macFailure = .pairAgain }
@@ -370,7 +369,12 @@ final class SongsState {
         _ = version
         guard let mac = model.mac, let current = mac.current else { return nil }
         if let macFailure { return macFailure }
-        return mac.status(of: current) == .unreachable && dismissedUnreachable != current.id ? .notReachable : nil
+        guard dismissedUnreachable != current.id else { return nil }
+        switch mac.status(of: current) {
+        case .unreachable: return .notReachable
+        case .refused: return .pairAgain
+        case .connected, .connecting: return nil
+        }
     }
 
     /// Retry beside Not reachable: asks the Mac for its songs again, which finds a route to it first.

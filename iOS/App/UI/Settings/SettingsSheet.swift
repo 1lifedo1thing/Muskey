@@ -153,6 +153,7 @@ struct SettingsSheet: View {
         case .connected: Pill(text: "Connected", tint: Theme.sageTint, textColor: Theme.sageText)
         case .connecting: Pill(text: "Connecting", tint: Theme.honeyTint, textColor: Theme.honeyText)
         case .unreachable: Pill(text: "Not reachable", tint: Theme.redTint, textColor: Theme.redText)
+        case .refused: Pill(text: "Pair again", tint: Theme.redTint, textColor: Theme.redText)
         }
     }
 

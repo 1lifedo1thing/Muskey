@@ -70,6 +70,13 @@ final class MacPairingTests: XCTestCase {
         XCTAssertFalse(MacLink.isLocal("mac.example.ts.net"))
     }
 
+    /// The Mac's two 403 answers: an address it doesn't serve on, and a key it doesn't know.
+    func testUnknownHostIsNotARefusedKey() {
+        XCTAssertTrue(MacLink.unknownHost(Data("Unknown host".utf8)))
+        XCTAssertFalse(MacLink.unknownHost(Data("This device isn't paired".utf8)))
+        XCTAssertFalse(MacLink.unknownHost(Data()))
+    }
+
     func testFileName() {
         let response = HTTPURLResponse(url: URL(string: "http://h/")!, statusCode: 200, httpVersion: nil,
                                        headerFields: ["Content-Disposition": "inline; filename*=UTF-8''Me%20at%20the%20zoo%2Em4a"])!
