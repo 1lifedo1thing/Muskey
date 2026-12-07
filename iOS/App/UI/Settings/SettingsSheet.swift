@@ -245,16 +245,24 @@ private struct SettingsModelRow: View {
     @ViewBuilder private var control: some View {
         if let store = model.models {
             if let progress = store.downloading[kind] {
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.honeyTint)
-                    GeometryReader { proxy in
-                        Capsule().fill(SongsPalette.honey.opacity(0.75)).frame(width: max(30, proxy.size.width * progress))
+                // The fill grows from the left edge and only the pill's outline rounds it, so 1% is a sliver and not
+                // a circle. The percentage is honey over the empty part and dark over the filled part.
+                let label = Text("\(Int((progress * 100).rounded()))%")
+                    .font(Theme.font(14, .bold))
+                    .monospacedDigit()
+                    .frame(maxWidth: .infinity)
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Theme.honeyTint
+                        label.foregroundStyle(Theme.honeyText)
+                        ZStack {
+                            SongsPalette.honey
+                            label.foregroundStyle(SongsPalette.honeyInk)
+                        }
+                        .mask(alignment: .leading) {
+                            Rectangle().frame(width: proxy.size.width * min(1, max(0, progress)))
+                        }
                     }
-                    Text("\(Int((progress * 100).rounded()))%")
-                        .font(Theme.font(14, .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(SongsPalette.honeyInk)
-                        .frame(maxWidth: .infinity)
                 }
                 .frame(width: 78, height: 30)
                 .clipShape(.capsule)

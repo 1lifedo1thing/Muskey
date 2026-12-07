@@ -260,7 +260,16 @@ final class MockMac: MacService {
 @MainActor
 final class MockModels: ModelStore {
     private var present: Set<ModelKind> = [.instruments, .lyricsTiming]
-    private(set) var downloading: [ModelKind: Double] = [:]
+    /// `--downloading=winds:0.01,notes:0.6` holds downloads at those points for screenshots.
+    private(set) var downloading: [ModelKind: Double] = {
+        guard let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--downloading=") }) else { return [:] }
+        var held: [ModelKind: Double] = [:]
+        for pair in arg.dropFirst(14).split(separator: ",") {
+            let parts = pair.split(separator: ":")
+            if parts.count == 2, let kind = ModelKind(rawValue: String(parts[0])), let value = Double(parts[1]) { held[kind] = value }
+        }
+        return held
+    }()
     var onChange: (() -> Void)?
     func url(of model: ModelKind) -> URL? { present.contains(model) ? URL(fileURLWithPath: "/mock/\(model.rawValue)") : nil }
     func download(_ model: ModelKind) async throws {
