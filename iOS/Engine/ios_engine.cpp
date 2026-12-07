@@ -392,6 +392,7 @@ struct MEEngine {
     std::atomic<double> outRate{0};
     std::atomic<uint64_t> outHostTime{0};
     std::atomic<bool> outPlaying{false}, outStreaming{false}, outWaiting{false}, outStemsPlaying{false}, outAwaiting{false};
+    std::atomic<double> outAwaitedFrame{0};
     std::atomic<uint32_t> ends{0}, spins{0}, seeksDone{0};
     std::atomic<uint64_t> underruns{0};
 
@@ -1209,6 +1210,7 @@ struct MEEngine {
         outWaiting.store(waiting || (streamHeard && streamPriming && playing), std::memory_order_relaxed);
         outStemsPlaying.store(stemsMix >= 0.5f, std::memory_order_relaxed);
         outAwaiting.store(stemsAwaiting, std::memory_order_relaxed);
+        outAwaitedFrame.store(stemsAskedAt, std::memory_order_relaxed);
     }
 };
 
@@ -1352,6 +1354,7 @@ MEState me_state(MEEngine *engine) {
     state.waiting = engine->outWaiting.load(std::memory_order_relaxed) ? 1 : 0;
     state.stemsPlaying = engine->outStemsPlaying.load(std::memory_order_relaxed) ? 1 : 0;
     state.stemsAwaiting = engine->outAwaiting.load(std::memory_order_relaxed) ? 1 : 0;
+    state.stemsAwaitedFrame = engine->outAwaitedFrame.load(std::memory_order_relaxed);
     state.ends = engine->ends.load(std::memory_order_acquire);
     state.spins = engine->spins.load(std::memory_order_relaxed);
     state.seeksDone = engine->seeksDone.load(std::memory_order_acquire);

@@ -10,17 +10,21 @@ final class Playhead: @unchecked Sendable {
     private let lock = NSLock()
     private var _frame = 0
     private var _awaiting = false
+    private var _awaited = 0
     private var _speed = 1.0
 
     var frame: Int { lock.withLock { _frame } }
     /// The output waits for the stems of the moment heard when they were asked for, to step back to it.
     var awaiting: Bool { lock.withLock { _awaiting } }
+    /// The song frame of that moment.
+    var awaited: Int { lock.withLock { _awaited } }
     var speed: Double { lock.withLock { _speed } }
 
-    func set(_ frame: Int, awaiting: Bool, speed: Double) {
+    func set(_ frame: Int, awaiting: Bool, awaited: Int = 0, speed: Double) {
         lock.withLock {
             _frame = frame
             _awaiting = awaiting
+            _awaited = awaited
             _speed = speed
         }
     }
@@ -298,14 +302,13 @@ final class StemsController: @unchecked Sendable {
         var run: Run?
         var lastRunPassed = false
         while !stopped.isSet {
-            let heard = min(max(0, playhead.frame), max(0, frames - 1))
+            // While the song waits for the stems of the moment asked for, they come first, also where the song has
+            // played past that moment, as it does while the model loads or where a window takes longer than it plays.
+            let heard = min(max(0, playhead.awaiting ? playhead.awaited : playhead.frame), max(0, frames - 1))
             let heardBlock = heard / block * block
             var target = Int(me_stems_first_missing(pointer, UInt64(heardBlock)))
             if target >= frames { target = Int(me_stems_first_missing(pointer, 0)) }
             if target >= frames { break }
-            // While the song waits for the stems of the moment asked for, the run that started there carries on, also
-            // where the song has played past it, as it does where a window takes longer than it plays.
-            if playhead.awaiting, let current = run, current.frontier < frames { target = current.frontier }
             if let current = run, target > current.frontier - block, target <= current.frontier {
                 // The run carries on where the stems after the moment heard are missing.
             } else {

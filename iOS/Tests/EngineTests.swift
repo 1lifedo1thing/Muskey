@@ -383,6 +383,37 @@ final class EngineTests: XCTestCase {
         XCTAssertTrue(levels.contains { $0.rms > 0.01 })
     }
 
+    /// A stems file from the Mac, in its cache format: the instruments play at their volumes, and the lyrics timing finds
+    /// the file by the song.
+    func testStemsFromTheMac() async throws {
+        let url = try writeSine(seconds: 3)
+        let engine = LiveEngine(output: .manual)
+        _ = try await engine.load(url)
+        await engine.song!.waitUntilFinished()
+        let song = engine.song!
+        // The whole song in the Bass stem, nothing in the others.
+        let stemsURL = folder.appendingPathComponent("mac.stems")
+        let file = try StemsCacheFile(creating: stemsURL, frames: song.frames)
+        file.write(song.left, count: song.frames, stem: Stem.bass.rawValue, channel: 0, at: 0)
+        file.write(song.right, count: song.frames, stem: Stem.bass.rawValue, channel: 1, at: 0)
+        file.flush(from: 0, to: song.frames)
+        try file.finish()
+
+        engine.useStems(at: stemsURL)
+        XCTAssertEqual(engine.stemsState, .ready)
+        StemsLookup.find = { StemsIndex.find($0) }
+        XCTAssertEqual(StemsLookup.file(for: url), stemsURL)
+
+        engine.setStemVolumes([.bass: 0])
+        engine.play()
+        let muted = rms(Array(engine.core.render(Int(rate * 1)).left.suffix(Int(rate * 0.5))))
+        engine.setStemVolumes([.bass: 1, .drums: 0.5])
+        let playing = rms(Array(engine.core.render(Int(rate * 1)).left.suffix(Int(rate * 0.5))))
+        print("stems: with the Mac's stems, the Bass stem muted leaves \(fmt(Double(muted))) RMS, at 100% \(fmt(Double(playing))) RMS")
+        XCTAssertLessThan(muted, 0.01)
+        XCTAssertGreaterThan(playing, 0.3)
+    }
+
     /// The separation starts at the moment heard, plays the song whole until those stems are there, then steps back to
     /// that moment with a backspin and plays the stems.
     func testStemsStepBackWhenTheyArrive() async throws {

@@ -580,7 +580,7 @@ final class LiveEngine: AudioEngine {
             publish()
             onEnd?()
         }
-        playhead.set(Int(currentTime * engineRate), awaiting: state.stemsAwaiting != 0, speed: speed)
+        playhead.set(Int(currentTime * engineRate), awaiting: state.stemsAwaiting != 0, awaited: Int(state.stemsAwaitedFrame), speed: speed)
         // The output stops a while after a pause, which saves the battery; the core keeps its place.
         if output == .device, !wantsPlay, state.playing == 0, let engine, engine.isRunning {
             if let quietSince {

@@ -113,6 +113,8 @@ typedef struct {
     int stemsPlaying;
     // The moment of the first stems step-back is still to come (the stems of the moment heard aren't ready).
     int stemsAwaiting;
+    // The song frame that the output steps back to once its stems are there.
+    double stemsAwaitedFrame;
     uint32_t ends;
     uint32_t spins;
     uint32_t seeksDone;
