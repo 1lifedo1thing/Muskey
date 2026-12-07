@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The songs face: the Mac pill, the microphone and the gear, Search, then the Mac's song from another app, the
-/// Queue, Recents, the albums as sleeves and the folders. A tap on a song plays it and turns the page back.
+/// The songs face: Search, Record and the gear, then the Mac's song from another app, the Queue, Recents, the albums
+/// as sleeves and the folders. A tap on a song plays it and turns the page back.
 struct SongsFace: View {
     @Environment(AppModel.self) private var model
     @State private var state: SongsState?
@@ -43,7 +43,6 @@ private struct SongsFaceContent: View {
         NavigationStack(path: $state.path) {
             VStack(spacing: 0) {
                 SongsTopBar(state: state)
-                SongsSearchBar(text: $state.query)
                 SongsList(state: state)
             }
             .toolbar(.hidden, for: .navigationBar)

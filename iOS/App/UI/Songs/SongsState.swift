@@ -43,7 +43,7 @@ final class SongsState {
     var keeping: Set<String> = []
     /// Song rows whose keep or play failed, by song id.
     var rowFailures: [String: SongsRowFailure] = [:]
-    /// Pair again on the Mac pill, after a request to the Mac failed because it refused the pairing key.
+    /// Pair again in Settings, after a request to the Mac failed because it refused the pairing key.
     var macFailure: SongsFailure?
     /// The Mac whose Not reachable or Pair again pill was dismissed, until it answers again.
     var dismissedUnreachable: String?
@@ -366,8 +366,8 @@ final class SongsState {
         version += 1
     }
 
-    /// The red pill under the Mac pill: Pair again after a refused key, or Not reachable while the Mac doesn't answer.
-    var macPillFailure: SongsFailure? {
+    /// The reminder behind the gear's red dot: Pair again after a refused key, or Not reachable while the Mac doesn't answer.
+    var macReminder: SongsFailure? {
         _ = version
         guard let mac = model.mac, let current = mac.current else { return nil }
         if let macFailure { return macFailure }

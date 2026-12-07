@@ -297,11 +297,15 @@ final class SongsFaceTests: XCTestCase {
         let row = reveal(app.buttons["album.Copper Sky"])
         swipeAndTap(row, right: false, action: "Keep on iPhone")
         XCTAssertTrue(waitForLabel(row, "Pair again"), row.label)
-        let pill = app.staticTexts["mac-failure"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 3))
-        XCTAssertEqual(pill.label, "Pair again")
+        // The gear gets a red dot, and Settings has the reminder with Scan.
+        XCTAssertTrue(app.descendants(matching: .any)["settings-badge"].waitForExistence(timeout: 3))
+        XCTAssertEqual(app.buttons["Settings"].value as? String, "Pair again")
         shot("pair-again")
-        app.buttons["mac-scan"].tap()
+        openSettings()
+        let scan = app.buttons["mac-scan"]
+        XCTAssertTrue(scan.waitForExistence(timeout: 3))
+        shot("pair-again-settings")
+        scan.tap()
         XCTAssertTrue(app.navigationBars["Pair a Mac"].waitForExistence(timeout: 4))
     }
 
@@ -389,48 +393,55 @@ final class SongsFaceTests: XCTestCase {
         waitForProbe("song=Paper Lanterns|context=album:")
     }
 
-    // MARK: The Mac pill
+    // MARK: The Mac, in Settings
 
-    func testMacPillSwitchesMacAndOutput() {
+    func testSettingsSwitchesMacAndOutput() {
         launch("library")
-        app.buttons["mac-pill"].tap()
-        XCTAssertTrue(app.buttons["Pair a Mac…"].waitForExistence(timeout: 3))
-        shot("mac-menu")
-        app.buttons["Laptop"].tap()
-        waitForProbe("mac=Laptop")
+        openSettings()
+        app.buttons["settings-mac.Laptop"].tap()
+        let picker = app.segmentedControls["output-picker"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 3))
+        picker.buttons["Mac"].tap()
+        shot("settings-macs")
+        app.buttons["Close"].tap()
+        waitForProbe("output=mac|mac=Laptop")
         XCTAssertFalse(app.buttons["folder.Music"].exists)
-        app.buttons["mac-pill"].tap()
-        app.buttons["Studio Mac"].tap()
-        waitForProbe("mac=Studio Mac")
-        app.buttons["mac-pill"].tap()
-        app.buttons["Mac"].tap()
-        waitForProbe("output=mac")
-        app.buttons["mac-pill"].tap()
-        app.buttons["iPhone"].tap()
-        waitForProbe("output=iPhone")
+        openSettings()
+        app.buttons["settings-mac.Studio Mac"].tap()
+        app.segmentedControls["output-picker"].buttons["iPhone"].tap()
+        app.buttons["Close"].tap()
+        waitForProbe("output=iPhone|mac=Studio Mac")
     }
 
-    func testMacPillPairsFromMenu() {
-        launch("songs")
-        app.buttons["mac-pill"].tap()
-        app.buttons["Pair a Mac…"].tap()
-        XCTAssertTrue(app.navigationBars["Pair a Mac"].waitForExistence(timeout: 4))
-    }
-
-    func testUnreachableMacShowsRetryUnderThePill() {
+    func testOneRowAtTheTop() {
         launch("library")
-        XCTAssertFalse(app.staticTexts["mac-failure"].exists)
-        app.buttons["mac-pill"].tap()
-        app.buttons["Laptop"].tap()
-        let pill = app.staticTexts["mac-failure"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 4))
-        XCTAssertEqual(pill.label, "Not reachable")
-        XCTAssertTrue(app.buttons["mac-retry"].exists)
+        let search = app.textFields["search"], record = app.buttons["Record"], settings = app.buttons["Settings"]
+        XCTAssertEqual(search.frame.midY, record.frame.midY, accuracy: 2)
+        XCTAssertEqual(search.frame.midY, settings.frame.midY, accuracy: 2)
+        XCTAssertLessThan(search.frame.maxX, record.frame.minX)
+        XCTAssertFalse(app.buttons["mac-pill"].exists)
+    }
+
+    func testUnreachableMacPutsADotOnTheGear() {
+        launch("library")
+        let badge = app.descendants(matching: .any)["settings-badge"]
+        XCTAssertFalse(badge.exists)
+        openSettings()
+        app.buttons["settings-mac.Laptop"].tap()
+        let retry = app.buttons["mac-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 4))
+        shot("mac-unreachable-settings")
+        app.buttons["Close"].tap()
+        XCTAssertTrue(badge.waitForExistence(timeout: 3))
+        XCTAssertEqual(app.buttons["Settings"].value as? String, "Not reachable")
         shot("mac-unreachable")
-        app.buttons["mac-retry"].tap()
-        XCTAssertTrue(pill.waitForExistence(timeout: 3))
+        openSettings()
+        retry.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 3))
         app.buttons["Dismiss"].tap()
-        XCTAssertFalse(pill.waitForExistence(timeout: 1))
+        XCTAssertFalse(retry.waitForExistence(timeout: 1))
+        app.buttons["Close"].tap()
+        XCTAssertFalse(badge.waitForExistence(timeout: 1))
     }
 
     // MARK: Link, microphone
@@ -606,8 +617,8 @@ final class SongsFaceTests: XCTestCase {
 
     func testFailedPairingShowsRetry() {
         launch("songs", ["--fail=pair"])
-        app.buttons["mac-pill"].tap()
-        app.buttons["Pair a Mac…"].tap()
+        openSettings()
+        app.buttons["Pair a Mac"].tap()
         let field = app.textFields["pairing-link"]
         XCTAssertTrue(field.waitForExistence(timeout: 4))
         field.tap()
@@ -620,8 +631,8 @@ final class SongsFaceTests: XCTestCase {
 
     func testPairingWithAnotherCodeSaysSo() {
         launch("songs", ["--fail=code"])
-        app.buttons["mac-pill"].tap()
-        app.buttons["Pair a Mac…"].tap()
+        openSettings()
+        app.buttons["Pair a Mac"].tap()
         let field = app.textFields["pairing-link"]
         XCTAssertTrue(field.waitForExistence(timeout: 4))
         field.tap()

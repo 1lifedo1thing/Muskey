@@ -37,8 +37,6 @@ struct SongsSearchBar: View {
         .padding(.trailing, text.isEmpty ? 14 : 4)
         .frame(height: 44)
         .background(Theme.fill, in: .rect(cornerRadius: 14, style: .continuous))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 4)
     }
 }
 

@@ -117,31 +117,37 @@ struct SettingsSheet: View {
             if let mac = model.mac {
                 let _ = state.version
                 ForEach(mac.macs) { info in
-                    Button { state.select(info) } label: {
-                        HStack(spacing: 10) {
-                            Text(info.name)
-                                .font(Theme.font(16, .semibold))
-                                .foregroundStyle(Theme.ink)
-                                .lineLimit(1)
-                            if mac.current?.id == info.id {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundStyle(Theme.honeyText)
-                                    .accessibilityHidden(true)
-                            }
-                            Spacer(minLength: 6)
-                            statusPill(mac.status(of: info))
-                        }
-                        .frame(minHeight: 40)
+                    // The List builds each row apart from the section, so every row reads `version` too. A row that
+                    // read nothing observable kept its old checkmark and buttons after another Mac was picked.
+                    let _ = state.version
+                    let current = mac.current?.id == info.id
+                    SettingsMacRow(info: info, current: current, status: mac.status(of: info),
+                                   reminder: current ? state.macReminder : nil, select: { state.select(info) }) { failure in
+                        failureActions(failure)
                     }
-                    .buttonStyle(SongsPressStyle())
-                    .accessibilityAddTraits(mac.current?.id == info.id ? .isSelected : [])
-                    .accessibilityIdentifier("settings-mac.\(info.name)")
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                         Button(role: .destructive) { forget(info, from: mac) } label: {
                             Label("Forget", systemImage: "trash")
                         }
                         .tint(SongsTints.remove)
+                    }
+                    .listRowBackground(Theme.card)
+                }
+                if mac.current != nil {
+                    // Where the songs of the Mac are heard.
+                    LabeledContent("Output") {
+                        Picker("Output", selection: Binding(get: { mac.output }, set: { output in
+                            Haptics.tick()
+                            mac.output = output
+                            state.version += 1
+                        })) {
+                            Text("Mac").tag(MacOutput.mac)
+                            Text("iPhone").tag(MacOutput.iPhone)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+                        .accessibilityIdentifier("output-picker")
                     }
                     .listRowBackground(Theme.card)
                 }
@@ -159,13 +165,23 @@ struct SettingsSheet: View {
         }
     }
 
-    private func statusPill(_ status: MacStatus) -> some View {
-        switch status {
-        case .connected: Pill(text: "Connected", tint: Theme.sageTint, textColor: Theme.sageText)
-        case .connecting: Pill(text: "Connecting", tint: Theme.honeyTint, textColor: Theme.honeyText)
-        case .unreachable: Pill(text: "Not reachable", tint: Theme.redTint, textColor: Theme.redText)
-        case .refused: Pill(text: "Pair again", tint: Theme.redTint, textColor: Theme.redText)
+    /// Retry while the Mac doesn't answer, Scan once it refuses the pairing key, and ✕ to put the reminder away.
+    private func failureActions(_ failure: SongsFailure) -> some View {
+        HStack(spacing: 8) {
+            if failure == .pairAgain {
+                SongsCapsuleButton(title: "Scan", tint: Theme.redTint, textColor: Theme.redText) {
+                    Haptics.tap()
+                    pairing = true
+                }
+                .accessibilityIdentifier("mac-scan")
+            } else {
+                SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { state.retryMac() }
+                    .accessibilityIdentifier("mac-retry")
+            }
+            SongsDismissButton { state.dismissMacFailure() }
+            Spacer(minLength: 0)
         }
+        .padding(.bottom, 4)
     }
 
     private func forget(_ info: MacInfo, from mac: MacService) {
@@ -295,6 +311,56 @@ private struct SettingsModelRow: View {
                 state.failedModels.insert(kind)
             }
             state.version += 1
+        }
+    }
+}
+
+/// A paired Mac in Settings: its name, a checkmark on the current one and its status, with the reminder's buttons
+/// under the current Mac while it doesn't answer or refused the pairing key.
+private struct SettingsMacRow<Actions: View>: View {
+    let info: MacInfo
+    let current: Bool
+    let status: MacStatus
+    let reminder: SongsFailure?
+    let select: () -> Void
+    @ViewBuilder let actions: (SongsFailure) -> Actions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button(action: select) {
+                HStack(spacing: 10) {
+                    Text(info.name)
+                        .font(Theme.font(16, .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                    if current {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Theme.honeyText)
+                            .accessibilityHidden(true)
+                    }
+                    Spacer(minLength: 6)
+                    SettingsMacStatusPill(status: status)
+                }
+                .frame(minHeight: 40)
+            }
+            .buttonStyle(SongsPressStyle())
+            .accessibilityAddTraits(current ? .isSelected : [])
+            .accessibilityIdentifier("settings-mac.\(info.name)")
+            if let reminder { actions(reminder) }
+        }
+    }
+}
+
+private struct SettingsMacStatusPill: View {
+    let status: MacStatus
+
+    var body: some View {
+        switch status {
+        case .connected: Pill(text: "Connected", tint: Theme.sageTint, textColor: Theme.sageText)
+        case .connecting: Pill(text: "Connecting", tint: Theme.honeyTint, textColor: Theme.honeyText)
+        case .unreachable: Pill(text: "Not reachable", tint: Theme.redTint, textColor: Theme.redText)
+        case .refused: Pill(text: "Pair again", tint: Theme.redTint, textColor: Theme.redText)
         }
     }
 }

@@ -1,50 +1,26 @@
 import SwiftUI
 
-/// The top of the songs face: the Mac pill, the microphone and the gear, then the recording pill while it records.
+/// The top of the songs face in one row: Search on the left two thirds, then Record and Settings. The recording pill
+/// shows under it while the microphone records. The Mac, its output and pairing live in Settings, and the gear gets a
+/// red dot while the Mac doesn't answer or refuses the pairing key.
 struct SongsTopBar: View {
-    let state: SongsState
+    @Bindable var state: SongsState
     @Environment(AppModel.self) private var model
 
     var body: some View {
         VStack(spacing: 10) {
-            GlassEffectContainer(spacing: 10) {
-                HStack(spacing: 10) {
-                    SongsMacPill(state: state)
-                    Spacer(minLength: 0)
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    SongsSearchBar(text: $state.query)
                     if state.micFailed {
                         SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText, height: 32) {
                             state.toggleRecording()
                         }
                         SongsDismissButton { state.micFailed = false }
                     }
-                    if model.recorder != nil { micButton }
-                    GlassCircleButton(systemImage: "gearshape", label: "Settings") {
-                        Haptics.tap()
-                        state.showSettings = true
-                    }
+                    if model.recorder != nil { recordButton }
+                    settingsButton
                 }
-            }
-            // Under the Mac pill rather than beside it: the top row has no width left for a pill and two buttons on a
-            // small iPhone.
-            if let failure = state.macPillFailure {
-                HStack(spacing: 8) {
-                    Pill(text: failure.text, tint: Theme.redTint, textColor: Theme.redText)
-                        .accessibilityIdentifier("mac-failure")
-                    if failure == .pairAgain {
-                        SongsCapsuleButton(title: "Scan", tint: Theme.fill, textColor: Theme.ink) {
-                            Haptics.tap()
-                            state.showPairing = true
-                        }
-                        .accessibilityIdentifier("mac-scan")
-                    } else {
-                        SongsCapsuleButton(title: "Retry", tint: Theme.fill, textColor: Theme.ink) { state.retryMac() }
-                            .accessibilityIdentifier("mac-retry")
-                    }
-                    SongsDismissButton { state.dismissMacFailure() }
-                    Spacer(minLength: 0)
-                }
-                .padding(.leading, 4)
-                .transition(.move(edge: .top).combined(with: .opacity))
             }
             if state.isRecording, let recorder = model.recorder {
                 SongsRecordingPill(recorder: recorder) { state.stopRecording() }
@@ -53,116 +29,56 @@ struct SongsTopBar: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 6)
-        .padding(.bottom, 10)
+        .padding(.bottom, 8)
         .animation(.spring(duration: 0.35), value: state.isRecording)
         .animation(.spring(duration: 0.35), value: state.micFailed)
-        .animation(.spring(duration: 0.35), value: state.macPillFailure)
     }
 
-    private var micButton: some View {
+    /// A red dot like a recorder's button, a red square while it records.
+    private var recordButton: some View {
         Button { state.toggleRecording() } label: {
-            Image(systemName: state.isRecording ? "mic.fill" : "mic")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(state.micFailed ? Theme.failedText : state.isRecording ? Theme.failed : Theme.ink)
+            RoundedRectangle(cornerRadius: state.isRecording ? 3 : 8, style: .continuous)
+                .fill(state.micFailed ? Theme.failedText : Theme.failed)
+                .frame(width: state.isRecording ? 14 : 16, height: state.isRecording ? 14 : 16)
                 .frame(width: 44, height: 44)
                 .contentShape(.circle)
+                .animation(.snappy(duration: 0.2), value: state.isRecording)
         }
         .buttonStyle(.plain)
         .glassEffect(state.micFailed ? .regular.tint(Theme.failed.opacity(0.3)).interactive() : .regular.interactive(), in: .circle)
         .accessibilityLabel("Record")
         .accessibilityAddTraits(state.isRecording ? .isSelected : [])
     }
-}
 
-/// The current Mac's name with a status dot. Its menu switches to another paired Mac, pairs a new one, and picks
-/// where Mac songs are heard.
-struct SongsMacPill: View {
-    let state: SongsState
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let _ = state.version
-        if let mac = model.mac, let current = mac.current {
-            Menu {
-                let others = mac.macs.filter { $0.id != current.id }
-                if !others.isEmpty {
-                    Section {
-                        ForEach(others) { other in
-                            Button { state.select(other) } label: { Label(other.name, systemImage: "macbook") }
-                        }
+    private var settingsButton: some View {
+        let failure = state.macReminder
+        return Button {
+            Haptics.tap()
+            state.showSettings = true
+        } label: {
+            Image(systemName: "gearshape")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+                .frame(width: 44, height: 44)
+                .overlay(alignment: .topTrailing) {
+                    if failure != nil {
+                        Circle()
+                            .fill(Theme.failed)
+                            .frame(width: 9, height: 9)
+                            .padding(1.5)
+                            .background(Theme.background, in: .circle)
+                            .offset(x: -6, y: 6)
+                            .transition(.scale.combined(with: .opacity))
+                            .accessibilityIdentifier("settings-badge")
                     }
                 }
-                Button { state.showPairing = true } label: { Label("Pair a Mac…", systemImage: "plus") }
-                // Toggles rather than an inline Picker: the Picker makes a section of its own and the menu drops the
-                // Output title.
-                Section("Output") {
-                    outputToggle("Mac", systemImage: "macbook", output: .mac, mac: mac)
-                    outputToggle("iPhone", systemImage: "iphone", output: .iPhone, mac: mac)
-                }
-            } label: {
-                label(name: current.name, status: mac.status(of: current), failed: state.macPillFailure != nil)
-            }
-            .accessibilityLabel(current.name)
-            .accessibilityValue(statusText(mac.status(of: current)))
-            .accessibilityIdentifier("mac-pill")
-        } else {
-            Button { state.showPairing = true } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "plus").font(.system(size: 13, weight: .bold))
-                    Text("Pair a Mac").font(Theme.font(15, .semibold)).lineLimit(1)
-                }
-                .foregroundStyle(Theme.ink)
-                .padding(.horizontal, 14)
-                .frame(height: 44)
-                .contentShape(.capsule)
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .accessibilityIdentifier("mac-pill")
+                .contentShape(.circle)
+                .animation(.spring(duration: 0.35), value: failure)
         }
-    }
-
-    private func outputToggle(_ title: String, systemImage: String, output: MacOutput, mac: any MacService) -> some View {
-        Toggle(isOn: Binding(get: { mac.output == output }, set: { on in
-            guard on else { return }
-            Haptics.tick()
-            mac.output = output
-            state.version += 1
-        })) {
-            Label(title, systemImage: systemImage)
-        }
-    }
-
-    private func label(name: String, status: MacStatus, failed: Bool) -> some View {
-        HStack(spacing: 7) {
-            Circle().fill(dot(status)).frame(width: 8, height: 8)
-            Text(name).font(Theme.font(15, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-            Image(systemName: "chevron.down")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(Theme.muted.opacity(0.6))
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, 13)
-        .frame(height: 44)
-        .contentShape(.capsule)
-        .glassEffect(failed ? .regular.tint(Theme.failed.opacity(0.3)).interactive() : .regular.interactive(), in: .capsule)
-    }
-
-    private func dot(_ status: MacStatus) -> Color {
-        switch status {
-        case .connected: SongsPalette.connected
-        case .connecting: SongsPalette.honey
-        case .unreachable, .refused: Theme.failed
-        }
-    }
-
-    private func statusText(_ status: MacStatus) -> String {
-        switch status {
-        case .connected: "Connected"
-        case .connecting: "Connecting"
-        case .unreachable: "Not reachable"
-        case .refused: "Pair again"
-        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel("Settings")
+        .accessibilityValue(failure?.text ?? "")
     }
 }
 
