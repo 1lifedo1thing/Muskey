@@ -5,6 +5,7 @@ extension LiveServices {
     static func engine() -> AudioEngine {
         let engine = LiveEngine()
         StemsLookup.find = { StemsIndex.find($0) }
+        StemsLookup.findPart = { StemsIndex.find($0, from: $1, to: $2) }
         if ProcessInfo.processInfo.arguments.contains("--engine-check") { EngineCheck.run(engine) }
         return engine
     }

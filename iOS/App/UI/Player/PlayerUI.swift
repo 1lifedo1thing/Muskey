@@ -115,7 +115,48 @@ enum ShareState: Equatable {
 enum TranscribeState: Equatable {
     case idle
     case working(Double)
-    case failed
+    /// Waiting for the instruments to be separated, with how much of the song is.
+    case separating(Double)
+    /// Waiting for the Notes model to download.
+    case downloading(Double)
+    case failed(TranscribeFailure)
+
+    /// Transcribe runs or waits for what it needs, and a tap stops it.
+    var busy: Bool {
+        switch self {
+        case .working, .separating, .downloading: true
+        case .idle, .failed: false
+        }
+    }
+}
+
+/// Why Transcribe stopped, shown in a red pill on its button with the action that recovers from it.
+enum TranscribeFailure: Equatable {
+    case modelMissing
+    case notSeparated
+    case notCopied
+    case downloadFailed
+    /// Any other error, by its text.
+    case other(String)
+
+    var text: String {
+        switch self {
+        case .modelMissing: "Notes model missing"
+        case .notSeparated: "Not separated"
+        case .notCopied: "Not copied yet"
+        case .downloadFailed: "Download failed"
+        case let .other(message): message
+        }
+    }
+
+    /// The button beside the pill, nil when nothing on the iPhone recovers from it.
+    var action: String? {
+        switch self {
+        case .modelMissing: "Download"
+        case .notCopied: nil
+        case .notSeparated, .downloadFailed, .other: "Retry"
+        }
+    }
 }
 
 /// The notes of one instrument, which take the record's place.

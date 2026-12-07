@@ -410,7 +410,7 @@ struct SongsTestProbe: View {
             case .search: "search"
             case .single: "single"
             }
-            let text = "song=\(model.player.song?.title ?? "")|context=\(context)|queue=\(model.library.queue.map(\.title).joined(separator: ","))|output=\(model.mac?.output.rawValue ?? "")|mac=\(model.mac?.current?.name ?? "")|title=\(model.settings.songTitle.rawValue)|limit=\(model.settings.sizeLimitMB)|lyrics=\(model.settings.lyricsScreen)|live=\(model.settings.dashboardLiveActivity)|local=\(model.library.localSongs.count)"
+            let text = "song=\(model.player.song?.title ?? "")|context=\(context)|queue=\(model.library.queue.map(\.title).joined(separator: ","))|output=\(model.mac?.output.rawValue ?? "")|mac=\(model.mac?.current?.name ?? "")|title=\(model.settings.songTitle.rawValue)|limit=\(model.settings.sizeLimitMB)|skip=\(model.settings.skipButtons.rawValue)|lyrics=\(model.settings.lyricsScreen)|live=\(model.settings.dashboardLiveActivity)|local=\(model.library.localSongs.count)"
             Text(verbatim: text)
                 .font(.system(size: 1))
                 .frame(width: 2, height: 2)

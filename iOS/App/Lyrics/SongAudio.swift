@@ -7,11 +7,21 @@ import Foundation
 /// lyrics are timed on the whole song, and Transcribe needs the stems file passed as its audio.
 enum StemsLookup {
     nonisolated(unsafe) static var find: (@Sendable (URL) -> URL?)?
+    /// The stems of a song file with every stem separated between two frames, also while the rest is still separated.
+    nonisolated(unsafe) static var findPart: (@Sendable (URL, Int, Int) -> URL?)?
 
     /// The stems of `audio`: the file itself when it is a stems file, or the one that `find` knows.
     static func file(for audio: URL) -> URL? {
         if StemsFile.isStems(audio) { return audio }
         return find?(audio).flatMap { StemsFile.isStems($0) ? $0 : nil }
+    }
+
+    /// The stems of `audio` that hold every stem in `range` (seconds): the whole file, or the one that the iPhone is
+    /// still writing once that range of it is separated.
+    static func file(for audio: URL, covering range: ClosedRange<TimeInterval>) -> URL? {
+        if let whole = file(for: audio) { return whole }
+        let from = Int(range.lowerBound * StemsFile.rate), to = Int((range.upperBound * StemsFile.rate).rounded(.up))
+        return findPart?(audio, from, to).flatMap { StemsFile.isStems($0) ? $0 : nil }
     }
 }
 

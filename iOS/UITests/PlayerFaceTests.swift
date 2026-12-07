@@ -360,6 +360,24 @@ final class PlayerFaceTests: XCTestCase {
         waitFor { self.element("playButton").label == "Play" }
     }
 
+    // The way back (a second swipe, up or down) was checked by hand on a simulator: a second synthesized drag on these
+    // buttons doesn't reach the app in a UI test.
+    func testSwipeOnSkipButtonsFlipsThemToSongs() {
+        launch()
+        flick(element("back5"), dy: -80)
+        // UI tests list the turned-away pair too, as a pair that no touch reaches.
+        waitFor { self.element("nextSong").isHittable && self.element("previousSong").isHittable && !self.element("forward5").isHittable }
+    }
+
+    func testSongButtonsGoToTheNextAndPreviousSong() {
+        launch("--skip-buttons=songs")
+        XCTAssertTrue(app.staticTexts["Paper Lanterns"].waitForExistence(timeout: 4))
+        element("nextSong").tap()
+        XCTAssertTrue(app.staticTexts["Salt and Cedar"].waitForExistence(timeout: 4))
+        element("previousSong").tap()
+        XCTAssertTrue(app.staticTexts["Paper Lanterns"].waitForExistence(timeout: 4))
+    }
+
     func testLoopButtonSetsLoopAndLongPressRepeats() {
         launch()
         let loop = element("loopButton")
@@ -437,6 +455,31 @@ final class PlayerFaceTests: XCTestCase {
         waitFor { self.value("dockHandle") == "Closed" }
         element("closeNotes").tap()
         XCTAssertTrue(element("record").waitForExistence(timeout: 3))
+    }
+
+    func testFailedTranscribeShowsTheReasonAndItsButton() {
+        for (reason, text, action) in [("model", "Notes model missing", "Download"), ("separation", "Not separated", "Retry"),
+                                       ("copy", "Not copied yet", nil), ("download", "Download failed", "Retry"),
+                                       ("error", "The song can't be decoded", "Retry")] {
+            launch("--scenario=dock", "--transcribe-failed=\(reason)")
+            XCTAssertTrue(element("transcribeFailure").waitForExistence(timeout: 3), reason)
+            XCTAssertEqual(element("transcribeFailure").label, text)
+            XCTAssertEqual(element("transcribeRecover").exists, action != nil, reason)
+            if let action { XCTAssertEqual(element("transcribeRecover").label, action) }
+            element("transcribeDismiss").tap()
+            waitFor { !self.element("transcribeFailure").exists && self.element("transcribe").label == "Transcribe" }
+            app.terminate()
+        }
+    }
+
+    func testRetryAfterAFailedSeparationTranscribes() {
+        launch("--scenario=dock", "--transcribe-failed=separation")
+        let vocals = element("stem-vocals")
+        XCTAssertTrue(vocals.waitForExistence(timeout: 3))
+        vocals.press(forDuration: 0.9)
+        waitFor { self.value("stem-bass") == "0%" && self.value("stem-vocals") == "100%" }
+        element("transcribeRecover").tap()
+        XCTAssertTrue(element("notes").waitForExistence(timeout: 4))
     }
 
     // MARK: Top row
@@ -540,6 +583,12 @@ final class PlayerFaceTests: XCTestCase {
         let angle = Double(slot) * .pi / 6
         let radius = 132.0 / 306
         return ring.coordinate(withNormalizedOffset: CGVector(dx: 0.5 + sin(angle) * radius, dy: 0.5 - cos(angle) * radius))
+    }
+
+    /// A quick vertical swipe that starts on `element`, as a thumb does.
+    private func flick(_ element: XCUIElement, dy: CGFloat) {
+        let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .fast, thenHoldForDuration: 0)
     }
 
     private func drag(_ element: XCUIElement, by offset: CGVector) {

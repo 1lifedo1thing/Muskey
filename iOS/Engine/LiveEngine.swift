@@ -278,6 +278,7 @@ final class LiveEngine: AudioEngine {
         me_set_stems(core.pointer, nil)
         guard let old = stems else { return }
         stems = nil
+        StemsIndex.setLive(nil, for: nil)
         old.stop()
         let core = core
         Task.detached {
@@ -423,6 +424,7 @@ final class LiveEngine: AudioEngine {
             case let .success(controller):
                 self.stems = controller
                 me_set_stems(self.core.pointer, controller.pointer)
+                StemsIndex.setLive(controller, for: song.url)
                 self.indexStems()
             case let .failure(error):
                 self.stemsFailure = error.localizedDescription
@@ -709,6 +711,22 @@ enum StemsIndex {
     static func find(_ audio: URL) -> URL? {
         guard let url = lock.withLock({ files[key(audio)] }) else { return nil }
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// The stems that the iPhone separates now, with the song file they come from. Transcribe reads a loop from them
+    /// once that part is separated, before the whole song is.
+    private nonisolated(unsafe) static var live: (key: String, controller: StemsController)?
+
+    static func setLive(_ controller: StemsController?, for audio: URL?) {
+        lock.withLock { live = controller.flatMap { c in audio.map { (key($0), c) } } }
+    }
+
+    /// The stems of `audio` with every stem separated from frame `from` up to `to`: the whole file, or the one that the
+    /// iPhone still writes.
+    static func find(_ audio: URL, from: Int, to: Int) -> URL? {
+        if let whole = find(audio) { return whole }
+        guard let live = lock.withLock({ live }), live.key == key(audio), live.controller.ready(from: from, to: to) else { return nil }
+        return live.controller.file.onDisk
     }
 }
 

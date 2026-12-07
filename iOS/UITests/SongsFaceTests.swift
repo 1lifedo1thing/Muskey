@@ -700,6 +700,21 @@ final class SongsFaceTests: XCTestCase {
         waitForProbe("title=grooves")
     }
 
+    func testSettingsSkipButtons() {
+        launch("songs")
+        openSettings()
+        let picker = app.buttons["skip-buttons"]
+        reveal(picker)
+        picker.tap()
+        // The player face's Songs button has the same name, behind the sheet.
+        let item = app.buttons.matching(identifier: "Songs").allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertNotNil(item)
+        item?.tap()
+        shot("skip-buttons")
+        app.buttons["Close"].tap()
+        waitForProbe("skip=songs")
+    }
+
     func testSettingsToggles() {
         launch("songs")
         openSettings()

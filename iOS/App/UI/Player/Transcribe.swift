@@ -1,8 +1,12 @@
+import os
 import SwiftUI
+
+private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "Notes")
 
 /// Transcribe, at the bottom of the open dock: a staff (or a tab for guitar and bass) behind the label, whose notes light
 /// up as the transcription passes them. It writes the notes of the one instrument that plays alone, so with several
-/// playing it waits for a long press on one.
+/// playing it waits for a long press on one. While the instrument is still being separated it waits for it, and when
+/// something it needs is missing, a red pill on the button says what, with the button that gets it.
 struct TranscribeButton: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
@@ -20,49 +24,49 @@ struct TranscribeButton: View {
         let target = target
         let looped = model.player.loop != nil
         let state = ui.transcribe
-        let working = if case .working = state { true } else { false }
-        let failed = state == .failed
-        let enabled = target != nil || working || failed
+        let tab = target == .guitar || target == .bass
         ZStack(alignment: .topTrailing) {
-            Button { tapped(target: target) } label: {
-                ZStack {
-                    TranscribeArt(tab: target == .guitar || target == .bass, state: state, dark: scheme == .dark)
-                        .opacity(failed ? 0.25 : 1)
-                    VStack(spacing: 1) {
-                        Text(label(target: target, looped: looped, state: state))
-                            .font(Theme.font(17, .heavy))
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                        if let sub = subtitle(target: target, state: state) {
-                            Text(sub)
-                                .font(Theme.font(12.5, .semibold))
-                                .foregroundStyle(failed ? Color.white.opacity(0.8) : Theme.muted.opacity(0.85))
+            if case let .failed(failure) = state {
+                failed(failure, tab: tab)
+            } else {
+                Button { tapped(target: target) } label: {
+                    ZStack {
+                        // While it waits for the stems or the model, the notes light in a sweep, as before the first progress.
+                        TranscribeArt(tab: tab, state: state.busy && !isWorking(state) ? .working(0) : state, dark: scheme == .dark)
+                        VStack(spacing: 1) {
+                            Text(label(target: target, looped: looped, state: state))
+                                .font(Theme.font(17, .heavy))
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
+                            if let sub = subtitle(target: target, state: state) {
+                                Text(sub)
+                                    .font(Theme.font(12.5, .semibold))
+                                    .foregroundStyle(Theme.muted.opacity(0.85))
+                            }
                         }
-                    }
-                    .padding(.horizontal, 30)
-                    .padding(.vertical, 8)
-                    .background {
-                        // A soft patch of the background behind the words, which fades the staff under them.
-                        if !failed {
+                        .padding(.horizontal, 30)
+                        .padding(.vertical, 8)
+                        .background {
+                            // A soft patch of the background behind the words, which fades the staff under them.
                             Ellipse()
                                 .fill(Theme.background.opacity(0.55))
                                 .blur(radius: 10)
                         }
                     }
+                    .foregroundStyle(Theme.ink)
+                    .frame(maxWidth: .infinity, minHeight: 60)
+                    .background(Theme.fill, in: .rect(cornerRadius: 18, style: .continuous))
+                    .clipShape(.rect(cornerRadius: 18, style: .continuous))
                 }
-                .foregroundStyle(failed ? Color.white : Theme.ink)
-                .frame(maxWidth: .infinity, minHeight: 60)
-                .background(failed ? Theme.failed : Theme.fill, in: .rect(cornerRadius: 18, style: .continuous))
-                .clipShape(.rect(cornerRadius: 18, style: .continuous))
+                .buttonStyle(PressStyle())
+                .disabled(target == nil && !state.busy)
+                .opacity(target != nil || state.busy ? 1 : 0.5)
+                .accessibilityLabel(label(target: target, looped: looped, state: state))
+                .accessibilityHint(subtitle(target: target, state: state) ?? "")
+                .accessibilityIdentifier("transcribe")
             }
-            .buttonStyle(PressStyle())
-            .disabled(!enabled)
-            .opacity(enabled ? 1 : 0.5)
-            .accessibilityLabel(label(target: target, looped: looped, state: state))
-            .accessibilityHint(subtitle(target: target, state: state) ?? "")
-            .accessibilityIdentifier("transcribe")
 
-            if failed {
+            if case .failed = state {
                 Button {
                     ui.transcribe = .idle
                 } label: {
@@ -84,12 +88,46 @@ struct TranscribeButton: View {
         .animation(.snappy(duration: 0.2), value: state)
     }
 
+    /// The button after a failure: the staff faded, the reason in a red pill and the button that recovers from it.
+    private func failed(_ failure: TranscribeFailure, tab: Bool) -> some View {
+        ZStack {
+            TranscribeArt(tab: tab, state: .idle, dark: scheme == .dark)
+                .opacity(0.25)
+            HStack(spacing: 8) {
+                Pill(text: failure.text, tint: Theme.redTint, textColor: Theme.redText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityIdentifier("transcribeFailure")
+                if let action = failure.action {
+                    SongsCapsuleButton(title: action, systemImage: failure == .modelMissing ? "arrow.down" : nil,
+                                       tint: Theme.honeyTint, textColor: Theme.honeyText) { recover(failure) }
+                        .accessibilityIdentifier("transcribeRecover")
+                }
+            }
+            .padding(.horizontal, 30)
+        }
+        .frame(maxWidth: .infinity, minHeight: 60)
+        .background(Theme.fill, in: .rect(cornerRadius: 18, style: .continuous))
+        .clipShape(.rect(cornerRadius: 18, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("transcribe")
+    }
+
+    private func isWorking(_ state: TranscribeState) -> Bool {
+        if case .working = state { return true }
+        return false
+    }
+
     private func label(target: Stem?, looped: Bool, state: TranscribeState) -> String {
         switch state {
         case let .working(progress):
             return progress > 0 ? "\(Int((progress * 100).rounded()))%" : "Transcribing \((target?.name ?? "").lowercased())"
-        case .failed:
-            return "Retry"
+        case let .separating(progress):
+            return "Separating \(Int((progress * 100).rounded()))%"
+        case let .downloading(progress):
+            return "Downloading \(Int((progress * 100).rounded()))%"
+        case let .failed(failure):
+            return failure.text
         case .idle:
             let what = target.map { "Transcribe \($0.name.lowercased())" } ?? "Transcribe"
             guard looped else { return what }
@@ -99,14 +137,14 @@ struct TranscribeButton: View {
 
     private func subtitle(target: Stem?, state: TranscribeState) -> String? {
         switch state {
-        case .working: "tap to stop"
+        case .working, .separating, .downloading: "tap to stop"
         case .failed: nil
         case .idle: target == nil ? "long press an instrument to transcribe" : nil
         }
     }
 
     private func tapped(target: Stem?) {
-        if case .working = ui.transcribe {
+        if ui.transcribe.busy {
             ui.transcribeTask?.cancel()
             ui.transcribeTask = nil
             ui.transcribe = .idle
@@ -120,6 +158,19 @@ struct TranscribeButton: View {
         start(target)
     }
 
+    private func recover(_ failure: TranscribeFailure) {
+        Haptics.tap()
+        switch failure {
+        case .modelMissing, .downloadFailed:
+            download(then: target)
+        case .notSeparated:
+            model.player.engine.separateStems()
+            if let target { start(target) } else { ui.transcribe = .idle }
+        case .notCopied, .other:
+            if let target { start(target) } else { ui.transcribe = .idle }
+        }
+    }
+
     private func start(_ stem: Stem) {
         let player = model.player
         guard let song = player.song else { return }
@@ -128,34 +179,105 @@ struct TranscribeButton: View {
         case .mac: model.mac?.cachedFile(for: song)
         case .macStream: nil
         }
-        guard let transcriber = model.notes, let audio else {
-            ui.transcribe = .failed
-            Haptics.flip()
-            return
-        }
+        // A Mac song that streams, or that is still being copied, has no file to hear yet.
+        guard let audio else { return fail(.notCopied, stem: stem) }
+        guard let transcriber = model.notes else { return fail(.other("Notes unavailable"), stem: stem) }
         let range = player.loop
         let ui = ui
         let model = model
         ui.transcribe = .working(0)
         Haptics.tap()
         ui.transcribeTask = Task { @MainActor in
-            do {
-                let notes = try await transcriber.transcribe(audio, stem: stem, range: range) { progress in
-                    Task { @MainActor in
-                        if case .working = ui.transcribe { ui.transcribe = .working(progress) }
+            var askedForStems = false
+            var stalled = 0
+            while !Task.isCancelled {
+                do {
+                    let notes = try await transcriber.transcribe(audio, stem: stem, range: range) { progress in
+                        Task { @MainActor in
+                            if ui.transcribe.busy { ui.transcribe = .working(progress) }
+                        }
                     }
+                    guard !Task.isCancelled, model.player.song?.id == song.id else { return }
+                    ui.transcribeTask = nil
+                    ui.transcribe = .idle
+                    withAnimation(.snappy(duration: 0.3)) { ui.notes = NotesSheet(stem: stem, notes: notes) }
+                    model.dockOpen = false
+                    Haptics.flip()
+                    return
+                } catch NotesError.notSeparated {
+                    // The instrument isn't separated for what Transcribe hears yet: wait while the separation runs (a loop
+                    // is heard as soon as its part is there), and start it when nothing asked for it.
+                    guard !Task.isCancelled, model.player.song?.id == song.id else { return }
+                    switch model.player.stemsState {
+                    case let .separating(progress):
+                        stalled = 0
+                        ui.transcribe = .separating(progress)
+                    case .none where !askedForStems:
+                        askedForStems = true
+                        model.player.engine.separateStems()
+                        ui.transcribe = .separating(0)
+                    case .failed:
+                        return fail(.notSeparated, stem: stem, error: NotesError.notSeparated)
+                    case .none, .ready:
+                        // Finished stems are found within a moment of the separation's end, so ten tries are enough.
+                        stalled += 1
+                        if stalled > 10 { return fail(.notSeparated, stem: stem, error: NotesError.notSeparated) }
+                    }
+                    try? await Task.sleep(for: .milliseconds(500))
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    return fail(Self.failure(for: error), stem: stem, error: error)
                 }
-                guard !Task.isCancelled, model.player.song?.id == song.id else { return }
-                ui.transcribeTask = nil
-                ui.transcribe = .idle
-                withAnimation(.snappy(duration: 0.3)) { ui.notes = NotesSheet(stem: stem, notes: notes) }
-                model.dockOpen = false
-                Haptics.flip()
+            }
+        }
+    }
+
+    /// Downloads the Notes model with its progress on the button, then transcribes.
+    private func download(then stem: Stem?) {
+        guard let store = model.models else { return }
+        let ui = ui
+        ui.transcribe = .downloading(store.downloading[.notes] ?? 0)
+        ui.transcribeTask = Task { @MainActor in
+            let watch = Task { @MainActor in
+                while !Task.isCancelled {
+                    if let progress = store.downloading[.notes], ui.transcribe.busy { ui.transcribe = .downloading(progress) }
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+            }
+            defer { watch.cancel() }
+            do {
+                try await store.download(.notes)
             } catch {
                 guard !Task.isCancelled else { return }
-                ui.transcribeTask = nil
-                ui.transcribe = .failed
+                return fail(.downloadFailed, stem: stem, error: error)
             }
+            guard !Task.isCancelled else { return }
+            if let stem { start(stem) } else {
+                ui.transcribeTask = nil
+                ui.transcribe = .idle
+            }
+        }
+    }
+
+    private func fail(_ failure: TranscribeFailure, stem: Stem?, error: Error? = nil) {
+        let what = stem?.name ?? "song"
+        let detail = error.map { String(describing: $0) } ?? "nothing thrown"
+        log.error("transcribe \(what, privacy: .public): \(failure.text, privacy: .public) (\(detail, privacy: .public))")
+        ui.transcribeTask = nil
+        ui.transcribe = .failed(failure)
+        Haptics.tick()
+    }
+
+    /// The reason for the pill: a known one, or the error's text without its full stop.
+    static func failure(for error: Error) -> TranscribeFailure {
+        switch error {
+        case NotesError.modelMissing: return .modelMissing
+        case NotesError.notSeparated: return .notSeparated
+        default:
+            var text = (error as? TranscriptionError)?.message ?? error.localizedDescription
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.hasSuffix(".") { text.removeLast() }
+            return .other(text.isEmpty ? "Transcribe failed" : text)
         }
     }
 }

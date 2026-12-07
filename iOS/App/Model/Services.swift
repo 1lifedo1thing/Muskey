@@ -219,6 +219,14 @@ struct Note: Hashable, Codable, Sendable {
 }
 
 /// Transcribes the notes of one instrument (Dettato in Core ML, as on the Mac).
+/// Why Transcribe can't start yet: something it needs isn't on the iPhone.
+enum NotesError: Error, Equatable {
+    /// The Notes model isn't downloaded.
+    case modelMissing
+    /// The instrument isn't separated for the part of the song that Transcribe hears.
+    case notSeparated
+}
+
 protocol NotesTranscriber: Sendable {
     func transcribe(_ audio: URL, stem: Stem?, range: ClosedRange<TimeInterval>?, progress: @Sendable @escaping (Double) -> Void) async throws -> [Note]
 }

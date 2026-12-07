@@ -132,6 +132,12 @@ final class StemsCacheFile: @unchecked Sendable {
 
     var isPartial: Bool { partial != nil && !FileManager.default.fileExists(atPath: url.path) }
 
+    /// The file as it is on disk now: the `.partial` one while the stems are still written, then the finished one.
+    var onDisk: URL {
+        if let partial, FileManager.default.fileExists(atPath: partial.path) { return partial }
+        return url
+    }
+
     /// Writes `count` samples of one channel of one stem from frame `at` on.
     func write(_ samples: UnsafePointer<Float>, count: Int, stem: Int, channel: Int, at: Int) {
         let n = min(count, frames - at)
@@ -216,6 +222,8 @@ final class StemsController: @unchecked Sendable {
 
     var failure: String? { lock.withLock { _failure } }
     var progress: Double { me_stems_progress(pointer) }
+    /// Every stem is separated from frame `from` up to `to`.
+    func ready(from: Int, to: Int) -> Bool { me_stems_ready(pointer, UInt64(max(0, from)), UInt64(max(0, to))) != 0 }
     var complete: Bool { progress >= 1 }
     /// Seconds that the models took for each window, and the windows separated so far.
     var timing: (secondsPerWindow: Double, windows: Int, seconds: Double) { lock.withLock { (_secondsPerWindow, _windows, _separationSeconds) } }

@@ -33,11 +33,25 @@ enum PageTurnStyle: String, CaseIterable, Identifiable {
     var name: String { rawValue.capitalized }
 }
 
+/// What the two buttons beside Play in the dock skip: 5 seconds back and forward, or to the previous and next song. A
+/// swipe up or down on either of them flips both to the other pair.
+enum SkipButtons: String, CaseIterable, Identifiable {
+    case seconds, songs
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .seconds: "5 seconds"
+        case .songs: "Songs"
+        }
+    }
+}
+
 /// Settings of the gear sheet, stored in UserDefaults.
 @MainActor @Observable
 final class AppSettings {
     var songTitle: SongTitlePlace { didSet { save("songTitle", songTitle.rawValue) } }
     var pageTurn: PageTurnStyle { didSet { save("pageTurn", pageTurn.rawValue) } }
+    var skipButtons: SkipButtons { didSet { save("skipButtons", skipButtons.rawValue) } }
     /// Mac songs at most this size (and fast enough to arrive in about 3 seconds) are copied before they play.
     var sizeLimitMB: Int { didSet { save("sizeLimitMB", sizeLimitMB) } }
     var lyricsScreen: Bool { didSet { save("lyricsScreen", lyricsScreen) } }
@@ -51,6 +65,7 @@ final class AppSettings {
         self.defaults = defaults
         songTitle = SongTitlePlace(rawValue: defaults.string(forKey: "songTitle") ?? "") ?? .below
         pageTurn = PageTurnStyle(rawValue: defaults.string(forKey: "pageTurn") ?? "") ?? .slide
+        skipButtons = SkipButtons(rawValue: defaults.string(forKey: "skipButtons") ?? "") ?? .seconds
         sizeLimitMB = defaults.object(forKey: "sizeLimitMB") as? Int ?? 10
         lyricsScreen = defaults.object(forKey: "lyricsScreen") as? Bool ?? true
         dashboardLiveActivity = defaults.object(forKey: "dashboardLiveActivity") as? Bool ?? true

@@ -142,6 +142,8 @@ private struct Transport: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
     @State private var dismissedFailure = false
+    /// How far the two skip buttons have turned, in degrees: a half turn for each flip between the pairs.
+    @State private var skipTurn: Double?
 
     var body: some View {
         let player = model.player
@@ -153,10 +155,7 @@ private struct Transport: View {
             HStack {
                 LoopButton(wave: wave)
                 Spacer()
-                RoundButton(systemImage: "gobackward.5", label: "Back 5 seconds", identifier: "back5") {
-                    player.skip(-5)
-                    Haptics.tick()
-                }
+                SkipButton(forward: false, turn: $skipTurn)
                 Spacer()
                 Button {
                     player.togglePlay()
@@ -174,10 +173,7 @@ private struct Transport: View {
                 .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
                 .accessibilityIdentifier("playButton")
                 Spacer()
-                RoundButton(systemImage: "goforward.5", label: "Forward 5 seconds", identifier: "forward5") {
-                    player.skip(5)
-                    Haptics.tick()
-                }
+                SkipButton(forward: true, turn: $skipTurn)
                 Spacer()
                 VocalsButton(dismissedFailure: $dismissedFailure)
             }
@@ -185,6 +181,11 @@ private struct Transport: View {
         }
         .task(id: player.song?.id) { await wave.load(player: player) }
         .task(id: laneKey) { await wave.loadLanes(player: player) }
+        .onChange(of: model.settings.skipButtons) { _, pair in
+            // A choice made in Settings turns the buttons too, unless a swipe already did.
+            guard let turn = skipTurn, SkipButton.pair(at: turn) != pair else { return }
+            withAnimation(SkipButton.flip) { skipTurn = turn + 180 }
+        }
     }
 
     /// The lanes change with the stems and with the volumes of the instruments.
@@ -192,6 +193,88 @@ private struct Transport: View {
         let player = model.player
         let volumes = Stem.allCases.map { String(format: "%.2f", player.volumes[$0] ?? 1) }.joined(separator: ",")
         return "\(player.song?.id ?? "") \(player.stemsState == .ready) \(volumes)"
+    }
+}
+
+/// Back 5 seconds or Forward 5 seconds, or Previous song or Next song, as Skip buttons says. A swipe up or down on either
+/// one flips both to the other pair, a half turn around their horizontal middle, and Skip buttons keeps the choice.
+private struct SkipButton: View {
+    @Environment(AppModel.self) private var model
+    let forward: Bool
+    @Binding var turn: Double?
+
+    static let flip = Animation.spring(duration: 0.32, bounce: 0)
+
+    /// The pair that shows at a turn: the 5 seconds at 0, 360…, the songs at 180, 540….
+    static func pair(at turn: Double) -> SkipButtons {
+        let angle = abs(turn.truncatingRemainder(dividingBy: 360))
+        return angle > 90 && angle < 270 ? .songs : .seconds
+    }
+
+    var body: some View {
+        let player = model.player
+        let angle = turn ?? (model.settings.skipButtons == .songs ? 180 : 0)
+        RoundButton(systemImage: forward ? "goforward.5" : "gobackward.5", label: forward ? "Forward 5 seconds" : "Back 5 seconds",
+                    identifier: forward ? "forward5" : "back5") {
+            player.skip(forward ? 5 : -5)
+            Haptics.tick()
+        }
+        .accessibilityAction(named: "Songs") { flip(up: true) }
+        .modifier(FlipFaces(angle: angle, back: RoundButton(systemImage: forward ? "forward.end" : "backward.end",
+                                                             label: forward ? "Next song" : "Previous song",
+                                                             identifier: forward ? "nextSong" : "previousSong") {
+                Task { forward ? await player.next() : await player.previous() }
+                Haptics.tick()
+            }
+            .accessibilityAction(named: "5 seconds") { flip(up: true) }))
+        // Wins over the button's tap once the finger moves, so a swipe flips the pair without skipping.
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 14)
+                .onEnded { value in
+                    let dx = value.translation.width, dy = value.translation.height
+                    let predicted = value.predictedEndTranslation.height
+                    guard abs(dy) > abs(dx) * 1.2, abs(dy) > 22 || abs(predicted) > 60 else { return }
+                    flip(up: dy < 0)
+                }
+        )
+        .onAppear { if turn == nil { turn = angle } }
+    }
+
+    /// A swipe up turns the top of the buttons away, a swipe down turns it towards the eye.
+    private func flip(up: Bool) {
+        let from = turn ?? (model.settings.skipButtons == .songs ? 180 : 0)
+        let to = from + (up ? 180 : -180)
+        Haptics.tap()
+        withAnimation(Self.flip) { turn = to }
+        model.settings.skipButtons = Self.pair(at: to)
+    }
+}
+
+/// A face that turns around its horizontal middle by `angle`, with `back` on its other side: the face shows until a
+/// quarter turn, then the back, upright.
+private struct FlipFaces<Back: View>: ViewModifier, Animatable {
+    var angle: Double
+    let back: Back
+
+    var animatableData: Double {
+        get { angle }
+        set { angle = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let showsBack = SkipButton.pair(at: angle) == .songs
+        ZStack {
+            content
+                .opacity(showsBack ? 0 : 1)
+                .allowsHitTesting(!showsBack)
+                .accessibilityHidden(showsBack)
+            back
+                .rotation3DEffect(.degrees(180), axis: (x: 1, y: 0, z: 0))
+                .opacity(showsBack ? 1 : 0)
+                .allowsHitTesting(showsBack)
+                .accessibilityHidden(!showsBack)
+        }
+        .rotation3DEffect(.degrees(angle), axis: (x: 1, y: 0, z: 0), perspective: 0.5)
     }
 }
 

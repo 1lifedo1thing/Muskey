@@ -12,14 +12,16 @@ struct LiveNotesTranscriber: NotesTranscriber {
     static let context = 2.0
 
     func transcribe(_ audio: URL, stem: Stem?, range: ClosedRange<TimeInterval>?, progress: @Sendable @escaping (Double) -> Void) async throws -> [Note] {
-        guard Dettato.installed else { throw TranscriptionError(message: "The Notes model isn't downloaded") }
+        guard Dettato.installed else { throw NotesError.modelMissing }
         if stem == .drums { return [] }
         let heard = range.map { max(0, $0.lowerBound - Self.context) ... $0.upperBound + Self.context }
         let started = Date()
         let found = try await Task.detached(priority: .userInitiated) { () throws -> [TranscribedNote] in
             let samples: [Float]
             if let stem {
-                guard let stems = StemsLookup.file(for: audio) else { throw TranscriptionError(message: "The instruments of this song aren't separated yet") }
+                // A loop is heard from the stems as soon as its part of the song is separated.
+                let lookup = heard.map { StemsLookup.file(for: audio, covering: $0) } ?? StemsLookup.file(for: audio)
+                guard let stems = lookup else { throw NotesError.notSeparated }
                 samples = try Dettato.resample(StemsFile(url: stems).mono(stem, range: heard), from: StemsFile.rate)
             } else {
                 samples = try SongAudio.mono(audio, rate: Dettato.rate, range: heard)

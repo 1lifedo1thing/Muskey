@@ -48,6 +48,15 @@ struct SettingsSheet: View {
                         .accessibilityIdentifier("page-turn")
                     }
                     .listRowBackground(Theme.card)
+                    LabeledContent("Skip buttons") {
+                        Picker("Skip buttons", selection: $settings.skipButtons) {
+                            ForEach(SkipButtons.allCases) { pair in Text(pair.name).tag(pair) }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        .accessibilityIdentifier("skip-buttons")
+                    }
+                    .listRowBackground(Theme.card)
                 }
                 modelsSection
                 Section {

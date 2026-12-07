@@ -7,7 +7,8 @@ import UIKit
 ///     --title=below|cover|top|grooves   --page-turn=slide|tilt|zoom|flip   --seek=40   --shift=2   --relatives   --suggest=3   --loop=10-20
 ///     --repeat   --speed=0.9   --mute=vocals,drums   --solo=vocals   --volume=bass:0.8   --paused   --hot
 ///     --share=0.6   --share-failed   --tracks   --flip=0.4   --activity=copying|failed   --notes   --transcribing=0.4
-///     --transcribe-failed   --zoom=3   --loop-start=10   --wave-style=matrix   --wave-fps   --lyrics-unavailable   --lyrics-full   --pinch=1.2   --no-cover   --dock
+///     --transcribe-failed=model|separation|copy|download|error   --transcribe-separating=0.4   --skip-buttons=seconds|songs
+///     --zoom=3   --loop-start=10   --wave-style=matrix   --wave-fps   --lyrics-unavailable   --lyrics-full   --pinch=1.2   --no-cover   --dock
 @MainActor
 enum PlayerTestHooks {
     private static let arguments = ProcessInfo.processInfo.arguments
@@ -24,6 +25,7 @@ enum PlayerTestHooks {
         guard active else { return }
         if let place = value("title").flatMap(SongTitlePlace.init(rawValue:)) { model.settings.songTitle = place }
         if let style = value("page-turn").flatMap(PageTurnStyle.init(rawValue:)) { model.settings.pageTurn = style }
+        if let pair = value("skip-buttons").flatMap(SkipButtons.init(rawValue:)) { model.settings.skipButtons = pair }
 
         // The mock song starts in a task of its own, so wait for it before changing it.
         let player = model.player
@@ -67,7 +69,16 @@ enum PlayerTestHooks {
         default: break
         }
         if let progress = value("transcribing").flatMap(Double.init) { ui.transcribe = .working(progress) }
-        if flag("transcribe-failed") { ui.transcribe = .failed }
+        if let progress = value("transcribe-separating").flatMap(Double.init) { ui.transcribe = .separating(progress) }
+        // `--transcribe-failed=model|separation|copy|download|error`; the bare flag shows the model one.
+        switch value("transcribe-failed") ?? (flag("transcribe-failed") ? "model" : nil) {
+        case "model": ui.transcribe = .failed(.modelMissing)
+        case "separation": ui.transcribe = .failed(.notSeparated)
+        case "copy": ui.transcribe = .failed(.notCopied)
+        case "download": ui.transcribe = .failed(.downloadFailed)
+        case "error": ui.transcribe = .failed(TranscribeButton.failure(for: TranscriptionError(message: "The song can't be decoded.")))
+        default: break
+        }
         if flag("notes"), let notes = try? await MockNotes().transcribe(URL(filePath: "/dev/null"), stem: .vocals, range: nil, progress: { _ in }) {
             ui.notes = NotesSheet(stem: .vocals, notes: notes)
         }
