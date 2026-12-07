@@ -75,10 +75,12 @@ final class LiveModelStore: NSObject, ModelStore {
     private var tasks: [ModelKind: URLSessionDownloadTask] = [:]
     private var waiting: [ModelKind: [CheckedContinuation<Void, Error>]] = [:]
 
-    /// `identifier` names the background session; nil runs the downloads in the foreground.
+    /// `identifier` names the background session; nil runs the downloads in the foreground. Only one store may use an
+    /// identifier, since iOS sends the events of a background session to the first session made with it.
     init(identifier: String? = LiveModelStore.sessionIdentifier) {
         self.identifier = identifier
         super.init()
+        if identifier == Self.sessionIdentifier { Self.removeLeftovers() }
         // Picks up downloads that went on while the app wasn't running.
         session.getAllTasks { tasks in
             let running = tasks.compactMap { task -> (ModelKind, URLSessionDownloadTask)? in
@@ -229,6 +231,18 @@ final class LiveModelStore: NSObject, ModelStore {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? url.setResourceValues(values)
+    }
+
+    /// Downloads and unpacked models that an install left in the temporary folder when the app was quit during it. A
+    /// model is hundreds of MB, and iOS empties that folder only when it needs the space. An install takes minutes at
+    /// most, so anything older than an hour belongs to none.
+    nonisolated static func removeLeftovers() {
+        let temporary = FileManager.default.temporaryDirectory
+        let items = (try? FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for item in items where item.lastPathComponent.hasPrefix("muskey-model-") {
+            let modified = (try? item.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            if modified < Date().addingTimeInterval(-3600) { try? FileManager.default.removeItem(at: item) }
+        }
     }
 
     /// The SHA-256 of a file, read 8 MB at a time so a large model isn't read into memory whole.
