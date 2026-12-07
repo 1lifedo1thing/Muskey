@@ -52,6 +52,8 @@ protocol AudioEngine: AnyObject {
     func waveform(of stem: Stem, bins: Int) async -> [Float]
     /// The rewind effect of the Mac's karaoke start-over: a backspin to 0, then play.
     func rewindToStart()
+    /// Volume of the whole output, 0…1, for the fade of From the start.
+    func setOutputVolume(_ volume: Float)
     /// Uses stems that came from the Mac (the stems cache format of the Mac's StemsCache.swift) for the loaded song.
     func useStems(at url: URL)
     /// The lowest and highest sung MIDI notes of the vocals, ignoring the outer 5%, once the stems exist (My voice).

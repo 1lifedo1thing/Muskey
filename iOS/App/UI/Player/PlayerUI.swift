@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// State of the player face that only the screen needs: how the ring names its keys, the countdown, the spin of the
-/// record, Share, the dock, Transcribe and the notes. The song's own state lives in `Player`.
+/// State of the player face that only the screen needs: how the ring names its keys, the spin of the record, Share,
+/// the dock, Transcribe and the notes. The song's own state lives in `Player`.
 @MainActor @Observable
 final class PlayerUI {
     /// The ring shows the relatives of its keys, after a flick.
@@ -10,9 +10,6 @@ final class PlayerUI {
     /// The key that plays is named in the other mode, since it was picked while the ring showed the relatives. The
     /// notes are the same; only the name changes.
     var relative = false
-    /// Seconds left before From the start rewinds the song: 3, 2, 1.
-    var countdown: Int?
-    @ObservationIgnored private var countdownTask: Task<Void, Never>?
     /// The turn of the record, kept across pauses.
     var spin = RecordSpin()
     /// A finger is on the record, which dims and blurs the cover more.
@@ -89,35 +86,13 @@ final class PlayerUI {
         }
     }
 
-    // MARK: From the start
+    // MARK: Tracks
 
-    /// Counts 3, 2, 1 over the record while the song plays on, then rewinds it to its start with the backspin, as
-    /// the Mac's karaoke does before it starts a song over. A second double tap stops the countdown.
-    func fromTheStart(_ player: Player) {
-        if countdownTask != nil {
-            cancelCountdown()
-            return
-        }
-        countdownTask = Task { [weak self] in
-            for second in [3, 2, 1] {
-                guard let self, !Task.isCancelled else { return }
-                withAnimation(.snappy(duration: 0.3)) { self.countdown = second }
-                Haptics.tick()
-                try? await Task.sleep(for: .seconds(1))
-            }
-            guard let self, !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.2)) { self.countdown = nil }
-            self.countdownTask = nil
-            self.spin.backspin()
-            Haptics.flip()
-            player.fromTheStart()
-        }
-    }
-
-    func cancelCountdown() {
-        countdownTask?.cancel()
-        countdownTask = nil
-        withAnimation(.easeOut(duration: 0.2)) { countdown = nil }
+    /// Turns the disc over to the songs of the album, artist or list that the song plays from, or back to the record.
+    func showTracks(_ shown: Bool, of model: AppModel) {
+        guard (model.discFace == .tracks) != shown else { return }
+        Haptics.flip()
+        withAnimation(.spring(duration: 0.3, bounce: 0)) { model.discFace = shown ? .tracks : .record }
     }
 
     /// A new song starts with the ring in the song's own mode, the record and no notes.
@@ -127,7 +102,6 @@ final class PlayerUI {
         notes = nil
         transcribeTask?.cancel()
         transcribe = .idle
-        cancelCountdown()
         if !frozenShare { share = .idle }
     }
 }

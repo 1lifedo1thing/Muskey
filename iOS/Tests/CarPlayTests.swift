@@ -163,8 +163,13 @@ final class CarPlayTests: XCTestCase {
 
         model.player.seek(to: 60)
         controller.perform(.fromTheStart)
+        // The song fades out for 2 seconds and plays from its start at the third.
+        XCTAssertTrue(model.player.startingOver)
+        XCTAssertGreaterThanOrEqual(model.player.time, 59)
+        try await waitFor("the start over", timeout: 5) { !model.player.startingOver }
         XCTAssertLessThan(model.player.time, 1)
         XCTAssertTrue(model.player.isPlaying)
+        XCTAssertEqual((model.player.engine as? MockEngine)?.outputVolume, 1)
 
         controller.perform(.vocals)
         controller.perform(.repeatSong)

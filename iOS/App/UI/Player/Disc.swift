@@ -19,7 +19,8 @@ struct Disc: View {
                     insertion: .move(edge: toRight ? .leading : .trailing).combined(with: .opacity),
                     removal: .move(edge: toRight ? .trailing : .leading).combined(with: .opacity)
                 )
-                if model.discFace == .record {
+                // The record stays on the front while the disc is turned over to the tracks (DiscTracks).
+                if model.discFace != .lyrics {
                     RecordView(ui: ui, size: size * 0.68)
                         .transition(page)
                 } else {
@@ -45,6 +46,7 @@ struct Disc: View {
                 .onEnded { ui.pinchEnded($0.magnification, velocity: $0.velocity) },
             isEnabled: lyrics
         )
+        .modifier(DiscTracks(ui: ui, size: size))
     }
 }
 

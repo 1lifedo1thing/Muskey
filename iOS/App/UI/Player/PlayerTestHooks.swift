@@ -6,7 +6,7 @@ import UIKit
 ///
 ///     --title=below|cover|top|grooves   --page-turn=slide|tilt|zoom|flip   --seek=40   --shift=2   --relatives   --suggest=3   --loop=10-20
 ///     --repeat   --speed=0.9   --mute=vocals,drums   --solo=vocals   --volume=bass:0.8   --paused   --hot
-///     --share=0.6   --share-failed   --countdown=2   --activity=copying|failed   --notes   --transcribing=0.4
+///     --share=0.6   --share-failed   --tracks   --flip=0.4   --activity=copying|failed   --notes   --transcribing=0.4
 ///     --transcribe-failed   --zoom=3   --loop-start=10   --wave-style=matrix   --wave-fps   --lyrics-unavailable   --lyrics-full   --pinch=1.2   --no-cover   --dock
 @MainActor
 enum PlayerTestHooks {
@@ -59,7 +59,8 @@ enum PlayerTestHooks {
             ui.frozenShare = true
             ui.share = .failed
         }
-        if let seconds = value("countdown").flatMap(Int.init) { ui.countdown = seconds }
+        // The disc turned over to the songs of the album; `--flip=0.4` holds the turn there for a screenshot (DiscFlip).
+        if flag("tracks") { model.discFace = .tracks }
         switch value("activity") {
         case "copying": player.setActivity(.init(title: "Copying", progress: 0.4))
         case "failed": player.setActivity(.init(title: player.song?.title ?? "", progress: nil, failed: true))

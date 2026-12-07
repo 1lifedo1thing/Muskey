@@ -1,7 +1,7 @@
 import XCTest
 
 /// Every gesture of the player face, with the mock engine. The state of the player is read back from the
-/// accessibility values: the ring says the key, the waveform the position, the record the countdown and Repeat song.
+/// accessibility values: the ring says the key, the waveform the position, the record From the start and Repeat song.
 final class PlayerFaceTests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -21,25 +21,37 @@ final class PlayerFaceTests: XCTestCase {
         waitFor { record.label == "Pause" }
     }
 
-    func testDoubleTapCountsDownThenStartsOver() {
+    func testDoubleTapOnLabelFadesOutThenStartsOver() {
         launch("--seek=40")
         waitFor { self.elapsed() >= 40 }
         element("record").doubleTap()
-        waitFor(timeout: 2) { self.value("record") == "3" || self.value("record") == "2" }
-        // The song plays on through the countdown, then starts over.
+        waitFor(timeout: 1.5) { self.value("record") == "Starting over" }
+        // The song plays on while it fades out, then starts over at the third second.
         XCTAssertGreaterThanOrEqual(elapsed(), 40)
-        waitFor(timeout: 6) { self.elapsed() < 5 && self.value("record").isEmpty }
+        waitFor(timeout: 6) { self.elapsed() < 3 && self.value("record").isEmpty && self.element("record").label == "Pause" }
     }
 
-    func testSecondDoubleTapStopsTheCountdown() {
+    func testTapDuringStartOverKeepsPlaying() {
         launch("--seek=40")
         let record = element("record")
         record.doubleTap()
-        waitFor(timeout: 2) { !self.value("record").isEmpty }
-        record.doubleTap()
+        waitFor(timeout: 1.5) { self.value("record") == "Starting over" }
+        record.tap()
         waitFor(timeout: 2) { self.value("record").isEmpty }
         sleep(4)
         XCTAssertGreaterThan(elapsed(), 40)
+        XCTAssertEqual(record.label, "Pause")
+    }
+
+    func testDoubleTapOnSidesPlaysNextAndPreviousSong() {
+        launch()
+        let record = element("record")
+        waitFor { self.element("title").label.contains("Paper Lanterns") }
+        record.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)).doubleTap()
+        waitFor { self.element("title").label.contains("Salt and Cedar") }
+        record.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).doubleTap()
+        waitFor { self.element("title").label.contains("Paper Lanterns") }
+        XCTAssertNotEqual(value("record"), "Starting over")
     }
 
     func testLongPressOnRecordRepeatsSong() {
@@ -59,10 +71,31 @@ final class PlayerFaceTests: XCTestCase {
         waitFor { !self.element("record").isHittable }
     }
 
-    func testSlideDownOnRecordTurnsThePage() {
+    func testSlideDownOnRecordShowsTracksAndSwipeBringsRecordBack() {
         launch()
         drag(element("record"), by: CGVector(dx: 0, dy: 200))
-        waitFor { !self.element("record").isHittable }
+        XCTAssertTrue(element("tracks").waitForExistence(timeout: 3))
+        XCTAssertEqual(element("tracksName").label, "Low Tide")
+        XCTAssertTrue(element("track-Paper Lanterns").isSelected)
+        XCTAssertTrue(element("track-Glass Orchard").exists)
+        element("tracks").swipeLeft()
+        waitFor { self.element("record").isHittable }
+        waitFor { !self.element("tracks").exists }
+    }
+
+    func testTapOnTrackPlaysItAndTurnsBack() {
+        launch("--tracks")
+        XCTAssertTrue(element("tracks").waitForExistence(timeout: 3))
+        element("track-Northbound").tap()
+        waitFor { self.element("record").isHittable && self.element("title").label.contains("Northbound") }
+    }
+
+    func testPullDownPastTopOfTracksTurnsBack() {
+        launch("--tracks")
+        let tracks = element("tracks")
+        XCTAssertTrue(tracks.waitForExistence(timeout: 3))
+        drag(tracks, by: CGVector(dx: 0, dy: 260))
+        waitFor { self.element("record").isHittable }
     }
 
     func testSongsButtonTurnsThePage() {

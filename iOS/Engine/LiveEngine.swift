@@ -67,6 +67,7 @@ final class LiveEngine: AudioEngine {
     let playhead = Playhead()
     let output: Output
     private var engine: AVAudioEngine?
+    private var outputVolume: Float = 1
     private(set) var song: SongBuffer?
     private(set) var reader: StreamReader?
     private(set) var stems: StemsController?
@@ -551,8 +552,14 @@ final class LiveEngine: AudioEngine {
         }
     }
 
+    func setOutputVolume(_ volume: Float) {
+        outputVolume = max(0, min(1, volume))
+        engine?.mainMixerNode.outputVolume = outputVolume
+    }
+
     private func makeEngine() -> AVAudioEngine {
         let engine = AVAudioEngine()
+        engine.mainMixerNode.outputVolume = outputVolume
         let format = AVAudioFormat(standardFormatWithSampleRate: engineRate, channels: 2)!
         let node = Self.sourceNode(core, format: format)
         engine.attach(node)

@@ -173,6 +173,10 @@ final class MockEngine: AudioEngine {
         play()
     }
 
+    /// The fade of From the start, read back by tests.
+    private(set) var outputVolume: Float = 1
+    func setOutputVolume(_ volume: Float) { outputVolume = volume }
+
     func useStems(at url: URL) { stemsState = .ready; onChange?() }
     func melodyRange() async -> (low: Double, high: Double)? { stemsState == .ready ? (52, 69) : nil }
     func render(to url: URL, progress: @Sendable @escaping (Double) -> Void) async throws {

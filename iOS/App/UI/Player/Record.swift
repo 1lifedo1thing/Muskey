@@ -5,8 +5,10 @@ import UIKit
 /// its angle through a pause. Paused, the cover is dimmed and a little blurred under a white play glyph, and a finger
 /// on the record dims and blurs it more.
 ///
-/// A tap plays or pauses, a double tap starts the song over after a countdown, a long press turns Repeat song on or
-/// off, a slide up or down turns the page to the songs, and a swipe left or right shows the lyrics.
+/// A tap plays or pauses. A double tap on the left half plays the previous song, on the right half the next one, and
+/// on the label in the middle it starts the song over calmly. A long press turns Repeat song on or off, a slide up
+/// turns the page to the songs, a slide down turns the disc over to the songs of the album, and a swipe left or right
+/// shows the lyrics.
 struct RecordView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
@@ -19,10 +21,11 @@ struct RecordView: View {
         let place = model.settings.songTitle
         let onCover = place == .cover
         let label = size * (place == .grooves ? 0.44 : 0.54)
-        let moving = (player.isPlaying && !reduceMotion) || ui.countdown != nil || ui.spin.backspinning(at: .now)
+        // Turned over to the tracks, the record isn't seen, so it stops redrawing until it shows again.
+        let moving = model.discFace != .tracks && ((player.isPlaying && !reduceMotion) || ui.spin.backspinning(at: .now))
         TimelineView(.animation(paused: !moving)) { context in
             let angle = ui.spin.angle(at: context.date)
-            let rewinding = ui.countdown != nil || ui.spin.backspinning(at: context.date)
+            let rewinding = ui.spin.backspinning(at: context.date)
             ZStack {
                 if onCover, let cover = ui.cover {
                     CoverDisc(image: cover, size: size)
@@ -46,10 +49,6 @@ struct RecordView: View {
                 if place == .grooves {
                     GrooveTitle(size: size)
                 }
-                if let seconds = ui.countdown {
-                    CountdownRing(seconds: seconds, diameter: onCover ? size * 0.6 : label * 1.12)
-                        .transition(.opacity.combined(with: .scale(scale: 0.8)))
-                }
                 glyph(label: label, onCover: onCover, rewinding: rewinding)
                 if player.repeatSong {
                     Image(systemName: "repeat.1")
@@ -68,14 +67,24 @@ struct RecordView: View {
         .frame(width: size, height: size)
         .overlay {
             RecordTouch(
+                middle: onCover ? 0.5 : label / size,
                 tap: {
                     guard player.song != nil else { return }
                     player.togglePlay()
                     Haptics.tap()
                 },
-                doubleTap: {
+                doubleTap: { zone in
                     guard player.song != nil else { return }
-                    ui.fromTheStart(player)
+                    switch zone {
+                    // No haptic and no countdown: the song only fades out and starts again.
+                    case .middle: player.fromTheStart()
+                    case .left:
+                        Haptics.tick()
+                        Task { await player.previous() }
+                    case .right:
+                        Haptics.tick()
+                        Task { await player.next() }
+                    }
                 },
                 longPress: {
                     guard player.song != nil else { return }
@@ -85,7 +94,7 @@ struct RecordView: View {
                 slide: { edge in
                     switch edge {
                     case .top: turnPage(.up)
-                    case .bottom: turnPage(.down)
+                    case .bottom: ui.showTracks(true, of: model)
                     case .leading: ui.showDiscFace(.lyrics, of: model, finger: -1)
                     case .trailing: ui.showDiscFace(.lyrics, of: model, finger: 1)
                     }
@@ -99,24 +108,28 @@ struct RecordView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
-        .accessibilityValue(ui.countdown.map { "\($0)" } ?? (player.repeatSong ? "Repeat song" : ""))
+        .accessibilityValue(player.startingOver ? "Starting over" : (player.repeatSong ? "Repeat song" : ""))
         .accessibilityIdentifier("record")
         .accessibilityAction { player.togglePlay() }
-        .accessibilityAction(named: "From the start") { ui.fromTheStart(player) }
+        .accessibilityAction(named: "From the start") { player.fromTheStart() }
         .accessibilityAction(named: "Repeat song") { player.repeatSong.toggle() }
         .accessibilityAction(named: "Lyrics") { ui.showDiscFace(.lyrics, of: model) }
+        .accessibilityAction(named: "Tracks") { ui.showTracks(true, of: model) }
+        .accessibilityAction(named: "Next song") { Task { await player.next() } }
+        .accessibilityAction(named: "Previous song") { Task { await player.previous() } }
     }
 
     private func labelState(rewinding: Bool) -> RecordLabel.State {
         if rewinding || ui.hot { return .hot }
-        return model.player.isPlaying ? .playing : .paused
+        // From the start holds the song paused at its start for a second; the record keeps its playing look.
+        return model.player.isPlaying || model.player.startingOver ? .playing : .paused
     }
 
     /// The white play or pause glyph: it shows while paused and under a finger. On cover, the title sits where the
     /// glyph would, so the glyph shows only under a finger.
     @ViewBuilder
     private func glyph(label: CGFloat, onCover: Bool, rewinding: Bool) -> some View {
-        let playing = model.player.isPlaying
+        let playing = model.player.isPlaying || model.player.startingOver
         let shown = !rewinding && (ui.hot || (!playing && !onCover)) && model.player.song != nil
         Image(systemName: playing ? "pause.fill" : "play.fill")
             .font(.system(size: size * 0.54 * 0.36, weight: .bold))
@@ -341,62 +354,14 @@ struct ArcText: View {
     }
 }
 
-/// The countdown before From the start, as the Mac's karaoke draws it: a ring that empties second by second, warms
-/// from amber to red, and pulses once, twice, then three times a second as it nears the end. With Reduce Motion it
-/// keeps only the colour.
-struct CountdownRing: View {
-    let seconds: Int
-    var total = 3
-    let diameter: CGFloat
-    @State private var tickAt = Date()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private func urgency(_ left: Double) -> Double {
-        let span = Double(max(2, min(total, 6)))
-        return max(0, min(1, (span - left) / (span - 1)))
-    }
-
-    var body: some View {
-        TimelineView(.animation) { context in
-            let since = max(0, context.date.timeIntervalSince(tickAt))
-            let left = Double(seconds) - min(1, since)
-            let heat = urgency(left)
-            let accent = Color(red: 0.97 + 0.03 * heat, green: 0.71 - 0.39 * heat, blue: 0.36)
-            let beats = 1 + Int(urgency(Double(seconds)) * 2.99)
-            let phase = (since * Double(beats)).truncatingRemainder(dividingBy: 1)
-            let pulse = reduceMotion ? 0 : exp(-phase * 5)
-            let fraction = min(1, CGFloat(seconds) / CGFloat(max(1, total)))
-            ZStack {
-                Circle().stroke(.white.opacity(0.16), lineWidth: diameter * 0.05)
-                Circle()
-                    .trim(from: 0, to: fraction)
-                    .stroke(AngularGradient(colors: [accent.opacity(0.55), accent], center: .center,
-                                            startAngle: .degrees(0), endAngle: .degrees(360 * fraction)),
-                            style: StrokeStyle(lineWidth: diameter * (0.05 + 0.015 * heat * pulse), lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .shadow(color: accent.opacity(0.6 + 0.3 * heat), radius: diameter * (0.04 + 0.12 * heat * pulse))
-                    .animation(.linear(duration: 1), value: fraction)
-                Text("\(seconds)")
-                    .font(.system(size: diameter * 0.42, weight: .heavy, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.white.mix(with: accent, by: 0.55 * heat))
-                    .shadow(color: .black.opacity(0.5), radius: 4, y: 1)
-                    .contentTransition(.numericText(countsDown: true))
-                    .animation(.snappy(duration: 0.3), value: seconds)
-            }
-            .frame(width: diameter, height: diameter)
-            .scaleEffect(1 + (0.02 + 0.08 * heat) * pulse)
-        }
-        .onChange(of: seconds) { tickAt = Date() }
-        .allowsHitTesting(false)
-    }
-}
-
 /// The record's touches, in UIKit so that a tap waits for a double tap to fail and a slide and a long press stay apart
 /// the way the system's own controls keep them.
 private struct RecordTouch: UIViewRepresentable {
+    enum Zone { case left, middle, right }
+    /// The radius of the middle zone (the label), as a part of the record's radius.
+    var middle: CGFloat
     var tap: () -> Void
-    var doubleTap: () -> Void
+    var doubleTap: (Zone) -> Void
     var longPress: () -> Void
     var slide: (Edge) -> Void
     var hot: (Bool) -> Void
@@ -408,7 +373,7 @@ private struct RecordTouch: UIViewRepresentable {
         view.backgroundColor = .clear
         let coordinator = context.coordinator
         view.onHot = { coordinator.parent.hot($0) }
-        let double = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.doubleTapped))
+        let double = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.doubleTapped(_:)))
         double.numberOfTapsRequired = 2
         let single = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.tapped))
         single.require(toFail: double)
@@ -429,7 +394,17 @@ private struct RecordTouch: UIViewRepresentable {
         init(_ parent: RecordTouch) { self.parent = parent }
 
         @objc func tapped() { parent.tap() }
-        @objc func doubleTapped() { parent.doubleTap() }
+        @objc func doubleTapped(_ recognizer: UITapGestureRecognizer) {
+            guard let view = recognizer.view else { return }
+            let point = recognizer.location(in: view)
+            let dx = point.x - view.bounds.midX, dy = point.y - view.bounds.midY
+            let radius = min(view.bounds.width, view.bounds.height) / 2
+            if hypot(dx, dy) <= radius * parent.middle {
+                parent.doubleTap(.middle)
+            } else {
+                parent.doubleTap(dx < 0 ? .left : .right)
+            }
+        }
         @objc func pressed(_ recognizer: UILongPressGestureRecognizer) {
             if recognizer.state == .began { parent.longPress() }
         }

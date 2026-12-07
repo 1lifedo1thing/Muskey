@@ -6,7 +6,7 @@ import Observation
 enum Face: Equatable { case player, songs }
 
 /// What the disc shows on the player face.
-enum DiscFace: Equatable { case record, lyrics }
+enum DiscFace: Equatable { case record, lyrics, tracks }
 
 /// The Song title setting, with the same four places as the web remote.
 enum SongTitlePlace: String, CaseIterable, Codable, Identifiable {
@@ -207,6 +207,9 @@ final class Player {
     private(set) var stemsState: StemsState = .none
     private(set) var loop: ClosedRange<TimeInterval>?
     var repeatSong = false
+    /// From the start is fading the song out or holding it silent at its start, before it plays again.
+    private(set) var startingOver = false
+    @ObservationIgnored private var startOverTask: Task<Void, Never>?
     /// The song is streaming from the Mac (not yet switched to a downloaded copy).
     private(set) var streaming = false
     /// Where the song that plays on the Mac is heard while it streams; with `.mac` the iPhone only sends changes.
@@ -243,6 +246,7 @@ final class Player {
     // MARK: Playing
 
     func play(_ song: Song, context: PlaybackContext) async {
+        endStartingOver()
         self.song = song
         self.context = context
         model?.voice.songChanged(song)
@@ -289,6 +293,11 @@ final class Player {
 
     func togglePlay() {
         guard song != nil else { return }
+        // A tap while From the start fades the song out keeps it playing where it is.
+        if startingOver {
+            stopStartingOver()
+            return
+        }
         if streaming {
             model?.sendToMac(isPlaying ? .pause : .play)
             return
@@ -308,14 +317,81 @@ final class Player {
 
     func skip(_ seconds: TimeInterval) { seek(to: (streaming ? time : engine.currentTime) + seconds) }
 
-    /// Starts the song again with the rewind effect and countdown (double tap on the record, CarPlay's From the start).
+    /// Starts the song over calmly (double tap on the middle of the record, VoiceOver's and CarPlay's From the start):
+    /// the song fades out over 2 seconds, moves to its start while silent, and plays from there at the third second.
+    /// A second call, or a tap on the record, stops it.
     func fromTheStart() {
-        if streaming {
-            model?.sendToMac(.fromTheStart)
+        guard song != nil else { return }
+        if startingOver {
+            stopStartingOver()
             return
         }
-        engine.rewindToStart()
+        startingOver = true
+        startOverTask = Task { [weak self] in
+            await self?.startOver()
+        }
+    }
+
+    private func startOver() async {
+        let fade = 2.0
+        if streaming {
+            // The Mac's player fades its own pause, so the iPhone only waits through the fade and the silent second.
+            if isPlaying {
+                model?.sendToMac(.pause)
+                try? await Task.sleep(for: .seconds(fade))
+                guard !Task.isCancelled else { return }
+                model?.sendToMac(.seek(0))
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+            } else {
+                model?.sendToMac(.seek(0))
+            }
+            model?.sendToMac(.play)
+        } else if engine.isPlaying {
+            let steps = 40
+            for step in 1 ... steps {
+                try? await Task.sleep(for: .seconds(fade / Double(steps)))
+                guard !Task.isCancelled else { return }
+                // Squared, so the fade sounds even to the ear instead of hanging loud and dropping at the end.
+                let left = 1 - Float(step) / Float(steps)
+                engine.setOutputVolume(left * left)
+            }
+            engine.pause()
+            engine.seek(to: 0)
+            engine.setOutputVolume(1)
+            refresh()
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            engine.play()
+        } else {
+            // Paused, there is nothing to fade: the song starts from its beginning at once.
+            engine.seek(to: 0)
+            engine.play()
+        }
+        startingOver = false
+        startOverTask = nil
         refresh()
+    }
+
+    /// Stops From the start halfway: the volume comes back, and a song that already waits silent at its start plays.
+    func stopStartingOver() {
+        guard startingOver else { return }
+        endStartingOver()
+        if streaming {
+            model?.sendToMac(.play)
+            return
+        }
+        if !engine.isPlaying { engine.play() }
+        refresh()
+    }
+
+    /// Ends From the start without playing, as a new song starts.
+    private func endStartingOver() {
+        guard startingOver else { return }
+        startOverTask?.cancel()
+        startOverTask = nil
+        startingOver = false
+        if !streaming { engine.setOutputVolume(1) }
     }
 
     // MARK: Changes
