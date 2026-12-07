@@ -910,30 +910,19 @@ final class StemsCacheBuilder {
         path = nil
     }
 
-    /// Reads the song a part at a time, at the model's rate, separates it, and writes its stems to the cache.
+    /// Reads the song a part at a time, as stereo at the model's rate, separates it, and writes its stems to the cache.
     static func build(_ path: String, to url: URL, live: () -> Bool, progress: (Double) -> Void = { _ in }, going: () -> Bool) throws {
-        let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
-        let format = file.processingFormat
-        let frames = Int((Double(file.length) * StemsCache.rate / format.sampleRate).rounded())
-        let part: AVAudioFrameCount = 65536
-        guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: part) else {
-            throw SaveError(message: "The song is empty")
-        }
-        let resampler = format.sampleRate == StemsCache.rate ? nil : Resampler(from: format.sampleRate, to: StemsCache.rate)
+        let reader = try SongFileReader(URL(fileURLWithPath: path), rate: StemsCache.rate)
+        let frames = reader.frames
+        guard frames > 0 else { throw SaveError(message: "The song is empty") }
         let out = try StemsCacheFile(url: url, frames: frames)
         var pending: [[Float]] = [[], []]
         var at = 0
         do {
             try SongRender.separate(frames: frames, read: { count in
-                while pending[0].count < count, file.framePosition < file.length {
-                    try file.read(into: buffer, frameCount: part)
-                    let n = Int(buffer.frameLength)
-                    guard n > 0, let data = buffer.floatChannelData else { break }
-                    let left = Array(UnsafeBufferPointer(start: data[0], count: n))
-                    let right = format.channelCount > 1 ? Array(UnsafeBufferPointer(start: data[1], count: n)) : left
-                    let converted = resampler?.convert(left[...], right[...]) ?? [left, right]
-                    pending[0] += converted[0]
-                    pending[1] += converted[1]
+                while pending[0].count < count, let block = try reader.read() {
+                    pending[0] += block[0]
+                    pending[1] += block[1]
                 }
                 guard !pending[0].isEmpty else { return nil }
                 let n = min(count, pending[0].count)

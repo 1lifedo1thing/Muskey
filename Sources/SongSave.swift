@@ -197,21 +197,14 @@ struct SaveError: LocalizedError {
 /// Renders a song with its changes offline, from the original audio: the stems separated and mixed by their levels,
 /// then the tempo and the key changed by Rubber Band and the peaks limited, as the live output does it.
 enum SongRender {
-    /// Reads an audio file as stereo at its own sample rate. A mono file plays on both sides.
+    /// Reads an audio file as stereo at its own sample rate. A mono file plays on both sides, and more channels are
+    /// mixed down to two.
     static func read(_ url: URL) throws -> StereoAudio {
-        let file = try AVAudioFile(forReading: url)
-        let format = file.processingFormat
+        let reader = try SongFileReader(url)
         // The whole song is held in memory more than once while it is changed, about 2 GB for an hour.
-        guard Double(file.length) / format.sampleRate <= 3600 else { throw SaveError(message: "Songs longer than an hour can't be saved") }
-        guard file.length > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)) else {
-            throw SaveError(message: "The song is empty")
-        }
-        try file.read(into: buffer)
-        guard let data = buffer.floatChannelData else { throw SaveError(message: "The song can't be read as samples") }
-        let frames = Int(buffer.frameLength), channels = Int(format.channelCount)
-        let left = Array(UnsafeBufferPointer(start: data[0], count: frames))
-        let right = channels > 1 ? Array(UnsafeBufferPointer(start: data[1], count: frames)) : left
-        return StereoAudio(left: left, right: right, rate: format.sampleRate)
+        guard reader.seconds <= 3600 else { throw SaveError(message: "Songs longer than an hour can't be saved") }
+        guard reader.frames > 0 else { throw SaveError(message: "The song is empty") }
+        return try reader.readAll()
     }
 
     /// The song with its changes. `progress` gets the part done, from 0 to 1, and stops the render when it returns

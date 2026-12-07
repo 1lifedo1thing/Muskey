@@ -589,16 +589,8 @@ enum StemFileTest {
     static func run(_ path: String, to folder: String) {
         DispatchQueue.global().async {
             do {
-                let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
-                let format = file.processingFormat
-                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)) else { exit(1) }
-                try file.read(into: buffer)
-                let count = Int(buffer.frameLength)
-                let channels = (0 ..< 2).map { c in
-                    Array(UnsafeBufferPointer(start: buffer.floatChannelData![min(c, Int(format.channelCount) - 1)], count: count))
-                }
-                let audio = format.sampleRate == StemModel.sampleRate ? channels
-                    : Resampler(from: format.sampleRate, to: StemModel.sampleRate).convert(channels[0][...], channels[1][...])
+                let song = try SongFileReader(URL(fileURLWithPath: path), rate: StemModel.sampleRate).readAll()
+                let audio = [song.left, song.right]
                 var started = Date()
                 let model = try StemModel()
                 let winds = StemModel.isInstalled(.winds) ? try StemModel(.winds) : nil
