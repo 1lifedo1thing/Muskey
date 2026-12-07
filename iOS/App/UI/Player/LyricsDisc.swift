@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The lyrics in the record's place inside the ring: the current line in honey and larger, the lines before and after
-/// it dimmed, scrolling smoothly as the song plays. A tap on a line moves the song there, a swipe left or right
+/// The lyrics over the whole circle of the disc, with the ring hidden: the current line in honey and larger, the lines
+/// before and after it a little dimmed, scrolling smoothly as the song plays. A tap on a line moves the song there, a swipe left or right
 /// brings the record back, and a pinch out (on the disc, which holds the pinch) fills the screen with them.
 struct LyricsDisc: View {
     @Environment(AppModel.self) private var model
@@ -12,6 +12,7 @@ struct LyricsDisc: View {
     var body: some View {
         LyricsContent(width: size, height: size)
             .frame(width: size, height: size)
+            .background { Panel(glow: ui.glow).clipShape(.circle) }
             .contentShape(.circle)
             // A pinch out grows the lyrics a little while the fingers move, towards the full screen.
             .scaleEffect(min(1.4, max(0.92, ui.pinch)))
@@ -120,19 +121,29 @@ private struct LyricsLines: View {
     /// The credit pill sits at the bottom, so the lines fade out above it instead of running under it.
     var credited = false
 
+    /// How much larger the current line is drawn. Every line is laid out at the same size and weight and the current
+    /// one is only scaled up, so its words keep their places and line breaks as it becomes current.
+    private var lift: CGFloat { full ? 1.22 : 1.18 }
+
     var body: some View {
         let current = model.currentLyric.index
+        // In the circle, the lines keep away from its curved edges; each is laid out narrow enough to stay inside
+        // once it is scaled up.
+        let margin = full ? 22 : width * 0.13
+        let lineWidth = (width - 2 * margin) / lift
         ScrollViewReader { reader in
             ScrollView(.vertical) {
-                VStack(spacing: full ? 16 : 10) {
+                VStack(spacing: full ? 16 : 11) {
                     ForEach(lines.indices, id: \.self) { i in
                         let isCurrent = i == current
                         Text(lines[i].text)
-                            .font(Theme.font(isCurrent ? (full ? 27 : 19) : (full ? 20 : 15), isCurrent ? .heavy : .semibold))
-                            .foregroundStyle(isCurrent ? Theme.honeyText : Theme.ink.opacity(0.38))
+                            .font(Theme.font(full ? 21 : 16, .bold))
+                            .foregroundStyle(isCurrent ? Theme.honeyText : Theme.ink.opacity(neighbourOpacity(i, current)))
                             .multilineTextAlignment(.center)
+                            .frame(width: lineWidth)
+                            .scaleEffect(isCurrent ? lift : 1)
+                            .padding(.vertical, isCurrent ? (full ? 7 : 5) : 0)
                             .frame(maxWidth: .infinity)
-                            .padding(.horizontal, full ? 22 : width * 0.1)
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 model.player.seek(to: lines[i].time)
@@ -148,7 +159,8 @@ private struct LyricsLines: View {
             }
             .scrollIndicators(.hidden)
             .onChange(of: current, initial: true) {
-                withAnimation(.smooth(duration: 0.5)) { reader.scrollTo(current ?? 0, anchor: .center) }
+                // The current line sits a little above the middle, so more of the lines that come next show.
+                withAnimation(.smooth(duration: 0.5)) { reader.scrollTo(current ?? 0, anchor: UnitPoint(x: 0.5, y: 0.42)) }
             }
         }
         .mask {
@@ -159,13 +171,24 @@ private struct LyricsLines: View {
                 .init(color: .black, location: credited ? 0.78 : 0.86),
                 .init(color: .clear, location: credited ? 0.9 : 0.99),
             ] : [
-                .init(color: .clear, location: 0.12),
-                .init(color: .black, location: 0.36),
-                .init(color: .black, location: credited ? 0.62 : 0.7),
-                .init(color: .clear, location: credited ? 0.82 : 0.96),
+                .init(color: .clear, location: 0.05),
+                .init(color: .black, location: 0.2),
+                .init(color: .black, location: credited ? 0.72 : 0.8),
+                .init(color: .clear, location: credited ? 0.86 : 0.95),
             ], startPoint: .top, endPoint: .bottom)
         }
         .clipShape(full ? AnyShape(.rect) : AnyShape(.circle))
+    }
+
+    /// The line just before and the two after the current one are easy to read, so the next words can be seen coming;
+    /// the rest are dimmer.
+    private func neighbourOpacity(_ i: Int, _ current: Int?) -> Double {
+        guard let current else { return 0.6 }
+        return switch i - current {
+        case -1, 1, 2: 0.66
+        case -2, 3: 0.48
+        default: 0.34
+        }
     }
 }
 

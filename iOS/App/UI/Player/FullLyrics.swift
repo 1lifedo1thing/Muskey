@@ -30,7 +30,7 @@ struct FullLyrics: View {
 }
 
 /// The background of the full screen lyrics: the card colour with the cover's glow blurred inside it.
-private struct Panel: View {
+struct Panel: View {
     let glow: (vivid: Color, average: Color)?
     @Environment(\.colorScheme) private var scheme
 
@@ -55,8 +55,9 @@ private struct Panel: View {
     }
 }
 
-/// The key under the full screen lyrics, with Key down and Key up on its sides.
-private struct KeyStepRow: View {
+/// The key under the lyrics (on the disc or over the full screen), with Key down and Key up on its sides, since the
+/// ring is hidden there: the shift in semitones matters more than the key while singing.
+struct KeyStepRow: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
 
@@ -77,7 +78,7 @@ private struct KeyStepRow: View {
                         .accessibilityLabel("\(FifthsRing.label(ofShift: player.semitones)) semitones")
                         .accessibilityIdentifier("keyPill")
                 } else {
-                    KeyChangeRow(ui: ui)
+                    KeyChangeRow(ui: ui, showsShift: true)
                 }
             }
             .frame(maxWidth: .infinity)

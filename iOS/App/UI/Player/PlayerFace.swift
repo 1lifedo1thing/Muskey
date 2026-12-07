@@ -106,8 +106,16 @@ private struct Stage: View {
                         SongTitle(place: .below)
                             .padding(.top, 8)
                     }
-                    KeyChangeRow(ui: ui)
+                    if model.discFace == .lyrics {
+                        KeyStepRow(ui: ui)
+                            .frame(width: max(disc, 300))
+                            .transition(.opacity)
+                    } else {
+                        KeyChangeRow(ui: ui)
+                            .transition(.opacity)
+                    }
                 }
+                .animation(.spring(duration: 0.26, bounce: 0), value: model.discFace)
             }
         }
     }
@@ -132,6 +140,8 @@ private struct RaisedCenter: Layout {
 struct KeyChangeRow: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
+    /// The shift shows as 0 before the key changed too, beside the Key down and Key up buttons under the lyrics.
+    var showsShift = false
 
     var body: some View {
         let player = model.player
@@ -154,18 +164,16 @@ struct KeyChangeRow: View {
                         Text("→")
                         KeyNameText(key: KeySpelling.heard(key, shift: player.semitones, relative: ui.relative), size: 13, weight: .bold)
                         if player.semitones != 0 {
-                            Text(FifthsRing.label(ofShift: player.semitones))
-                                .font(Theme.font(11, .bold))
-                                .foregroundStyle(Color(Theme.honeyInk))
-                                .padding(.horizontal, 5)
-                                .frame(height: 17)
-                                .background(Color(Theme.honey), in: .rect(cornerRadius: 8))
-                                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
+                            ShiftChip(semitones: player.semitones)
                         }
+                    } else if showsShift {
+                        ShiftChip(semitones: 0)
                     }
                 }
                 .font(Theme.font(13, .bold))
                 .foregroundStyle(changed ? Theme.honeyText : Theme.ink)
+                // Between Key down and Key up the row is narrow; the pill keeps its width and never truncates.
+                .fixedSize()
                 .padding(.horizontal, 9)
                 .frame(height: 24)
                 .background(changed ? Theme.honeyTint : Theme.fill, in: .capsule)
@@ -175,6 +183,22 @@ struct KeyChangeRow: View {
         }
         .frame(minHeight: 28)
         .animation(.snappy(duration: 0.2), value: changed)
+    }
+}
+
+/// The shift in semitones beside a key, in honey once it isn't 0.
+private struct ShiftChip: View {
+    let semitones: Int
+
+    var body: some View {
+        Text(FifthsRing.label(ofShift: semitones))
+            .font(Theme.font(11, .bold))
+            .foregroundStyle(semitones == 0 ? Theme.muted : Color(Theme.honeyInk))
+            .padding(.horizontal, 5)
+            .frame(minWidth: 17)
+            .frame(height: 17)
+            .background(semitones == 0 ? Theme.ink.opacity(0.08) : Color(Theme.honey), in: .rect(cornerRadius: 8))
+            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
     }
 }
 

@@ -1,16 +1,14 @@
 import SwiftUI
 
-/// The disc: the circle of fifths with the record inside it, or the lyrics in the record's place, over the glow of
-/// the cover's colours. One unit is a unit of the web remote's 306-wide drawing of the ring.
+/// The disc: the circle of fifths with the record inside it, or the lyrics over the whole circle with the ring hidden,
+/// over the glow of the cover's colours. One unit is a unit of the web remote's 306-wide drawing of the ring.
 struct Disc: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
     let size: CGFloat
 
     var body: some View {
-        let unit = size / 306
-        // How far a pinch out on the lyrics went: the ring grows and fades away as the lyrics grow.
-        let grow = model.discFace == .lyrics ? max(0, ui.pinch - 1) : 0
+        let lyrics = model.discFace == .lyrics
         ZStack {
             Glow(colors: ui.glow, size: size)
             ZStack {
@@ -25,23 +23,27 @@ struct Disc: View {
                     RecordView(ui: ui, size: size * 0.68)
                         .transition(page)
                 } else {
-                    LyricsDisc(ui: ui, size: 2 * 110 * unit)
+                    // While singing, the shift matters more than the key, so the ring steps aside and the lyrics
+                    // take its whole circle; Key down and Key up sit under the disc instead.
+                    LyricsDisc(ui: ui, size: size)
                         .transition(page)
                 }
             }
             .frame(width: size, height: size)
             KeyRing(ui: ui, size: size)
-                .scaleEffect(1 + grow * 0.5)
-                .opacity(1 - min(1, grow * 3))
+                .scaleEffect(lyrics ? 1.08 : 1)
+                .opacity(lyrics ? 0 : 1)
+                .allowsHitTesting(!lyrics)
+                .accessibilityHidden(lyrics)
         }
         .frame(width: size, height: size)
         .animation(.spring(duration: 0.26, bounce: 0), value: model.discFace)
-        // The pinch is caught on the whole disc, so fingers that land on the ring count too; the ring ignores them.
+        // The pinch is caught on the whole disc, so fingers anywhere on it count.
         .simultaneousGesture(
             MagnifyGesture(minimumScaleDelta: 0.04)
                 .onChanged { ui.pinchChanged($0.magnification) }
                 .onEnded { ui.pinchEnded($0.magnification, velocity: $0.velocity) },
-            isEnabled: model.discFace == .lyrics
+            isEnabled: lyrics
         )
     }
 }
