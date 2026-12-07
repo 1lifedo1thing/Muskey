@@ -45,9 +45,6 @@ struct PlayerFace: View {
                     }
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .ignoresSafeArea(edges: .bottom)
-
-                ActivityPill()
-                    .padding(.top, 58)
             }
             .coordinateSpace(name: "face")
         }

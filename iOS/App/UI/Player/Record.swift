@@ -34,7 +34,7 @@ struct RecordView: View {
                     RecordLabel(image: ui.cover, size: label, state: labelState(rewinding: rewinding))
                         .rotationEffect(.degrees(angle))
                     Circle()
-                        .fill(Theme.background.shadow(.inner(color: .black.opacity(0.5), radius: 1, y: 1)))
+                        .fill(Color(white: 0.95).shadow(.inner(color: .black.opacity(0.5), radius: 1, y: 1)))
                         .frame(width: 9, height: 9)
                         .opacity(rewinding ? 0 : 1)
                 }

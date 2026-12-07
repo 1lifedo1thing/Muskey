@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// The top row, always reserved: Songs on the left, which turns the page over (or closes the notes), the title when
-/// the Song title setting puts it here, and Share on the right.
+/// the Song title setting puts it here or the activity pill, and Share on the right.
 struct TopRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
@@ -19,10 +19,16 @@ struct TopRow: View {
                 GlassRoundButton(systemImage: "music.note.list", label: "Songs") { turnPage(.up) }
                     .accessibilityIdentifier("songsButton")
             }
-            SongTitle(place: .top)
-                .frame(maxWidth: .infinity)
-                .opacity(model.settings.songTitle == .top ? 1 : 0)
-                .accessibilityHidden(model.settings.songTitle != .top)
+            // What the app is doing before the song plays takes the middle of the row, over the title when the
+            // title sits there, so it never covers the ring.
+            ZStack {
+                let busy = model.player.activity != nil
+                SongTitle(place: .top)
+                    .opacity(model.settings.songTitle == .top && !busy ? 1 : 0)
+                    .accessibilityHidden(model.settings.songTitle != .top || busy)
+                ActivityPill()
+            }
+            .frame(maxWidth: .infinity)
             ShareButton(ui: ui)
                 .opacity(model.player.song == nil ? 0 : 1)
                 .allowsHitTesting(model.player.song != nil)
