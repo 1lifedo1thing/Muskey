@@ -83,9 +83,11 @@ final class StemsCache: @unchecked Sendable {
         }
     }
 
-    /// The name of the file of the song at `path`: its path, size and date, and the models installed now, since stems
-    /// separated by other models don't match the stems of the live separation.
+    /// The name of the file of the song at `path`: its real path, size and date, and the models installed now, since
+    /// stems separated by other models don't match the stems of the live separation. The real path gives the song one
+    /// name whether the tool, the web remote or a player names it through /tmp or /private/tmp.
     static func url(for path: String) -> URL? {
+        let path = realPath(path)
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
               let size = attributes[.size] as? Int, let date = attributes[.modificationDate] as? Date
         else { return nil }

@@ -267,12 +267,14 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "logs", CommandL
 var options = parse(Array(CommandLine.arguments.dropFirst()))
 var request = options.request
 
-// Paths are made absolute here, since the app runs in another folder.
+// Paths are made absolute here, since the app runs in another folder, and real, as the app keys its caches by them:
+// `standardizingPath` would turn /private/tmp/song.mp3 into /tmp/song.mp3, which the web remote's folders name the
+// other way.
 let currentFolder = FileManager.default.currentDirectoryPath
 request.inputs = options.inputs.map { input in
     let expanded = (input as NSString).expandingTildeInPath
     let path = expanded.hasPrefix("/") ? expanded : (currentFolder as NSString).appendingPathComponent(expanded)
-    if FileManager.default.fileExists(atPath: path) { return (path as NSString).standardizingPath }
+    if FileManager.default.fileExists(atPath: path) { return realPath(path) }
     if input.contains("://") || input.lowercased().hasPrefix("spotify:") || input.range(of: #"^[\w-]+(\.[\w-]+)+(/\S*)?$"#, options: .regularExpression) != nil { return input }
     fail("no file or folder at \(input)", code: 2)
 }

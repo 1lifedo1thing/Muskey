@@ -485,7 +485,9 @@ enum WaveformStore {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Muskey/Waveforms")
     }
 
+    /// Under the file's real path, so a song named through /tmp or /private/tmp keeps one waveform.
     static func key(file path: String) -> String? {
+        let path = realPath(path)
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
               let size = attributes[.size] as? Int, let date = attributes[.modificationDate] as? Date
         else { return nil }
