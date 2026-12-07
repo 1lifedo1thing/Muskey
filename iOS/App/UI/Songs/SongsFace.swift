@@ -16,13 +16,18 @@ struct SongsFace: View {
         .onAppear {
             guard state == nil else { return }
             let state = SongsState(model: model)
-            // With mocks, `--sheet=settings|pairing` and `--query=text` open a screen for a screenshot without a UI test.
+            // With mocks, `--sheet=settings|pairing`, `--query=text` and `--queue-select=0,2` (Select on, with those rows
+            // picked) open a screen for a screenshot without a UI test.
             if SongsTestProbe.enabled {
                 let args = ProcessInfo.processInfo.arguments
                 let sheet = args.first { $0.hasPrefix("--sheet=") }?.dropFirst(8)
                 state.showSettings = sheet == "settings"
                 state.showPairing = sheet == "pairing"
                 if let query = args.first(where: { $0.hasPrefix("--query=") })?.dropFirst(8) { state.query = String(query) }
+                if let picked = args.first(where: { $0.hasPrefix("--queue-select=") })?.dropFirst(15) {
+                    state.queueSelecting = true
+                    state.queueSelection = Set(picked.split(separator: ",").compactMap { Int($0) })
+                }
             }
             self.state = state
         }
@@ -51,6 +56,7 @@ private struct SongsFaceContent: View {
                 SongsFolderView(folder: folder, state: state)
             }
         }
+        .songsEdgeSwipes(left: state.path.isEmpty)
         .overlay(alignment: .topLeading) { SongsTestProbe(state: state) }
         .overlay(alignment: .bottom) { SongsToastView(state: state) }
         .overlay(alignment: .bottomTrailing) {
@@ -140,6 +146,7 @@ private struct SongsList: View {
         .songsMiniPlayerRoom(model.player.song)
         .songsPullToFlip(song: model.player.song)
         .animation(.snappy(duration: 0.3), value: library.queueIDs)
+        .animation(.snappy(duration: 0.25), value: state.queueSelecting)
         .animation(.snappy(duration: 0.3), value: state.expandedAlbumID)
     }
 
@@ -160,7 +167,9 @@ private struct SongsList: View {
         if !queue.isEmpty {
             Section {
                 ForEach(Array(queue.enumerated()), id: \.offset) { index, song in
-                    SongsRow(song: song, context: .queue, subtitle: song.artist, state: state, testID: "queue")
+                    SongsRow(song: song, context: .queue, subtitle: song.artist, state: state, testID: "queue",
+                             selected: state.queueSelecting ? state.queueSelection.contains(index) : nil,
+                             select: state.queueSelecting ? { state.toggleQueueSelection(index) } : nil)
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             Button(role: .destructive) { state.removeFromQueue(at: index) } label: {
                                 Label("Remove", systemImage: "minus.circle")
@@ -171,9 +180,7 @@ private struct SongsList: View {
                 }
                 .onMove { state.moveQueue(from: $0, to: $1) }
             } header: {
-                SongsHeader("Queue") {
-                    Pill(text: spacedCount(queue.count)).accessibilityIdentifier("queue-count")
-                }
+                SongsQueueHeader(count: queue.count, state: state)
             }
         }
     }
@@ -413,5 +420,46 @@ struct SongsTestProbe: View {
                 .accessibilityLabel(Text(verbatim: text))
                 .accessibilityIdentifier("probe")
         }
+    }
+}
+
+/// The Queue's heading with its count, Select and Clear. While Select is on, Remove takes away the picked rows and
+/// Done ends it.
+private struct SongsQueueHeader: View {
+    let count: Int
+    let state: SongsState
+
+    var body: some View {
+        // The count stays beside the title, and the buttons go to the right.
+        HStack(spacing: 8) {
+            Text("Queue")
+                .font(Theme.font(13, .semibold))
+                .foregroundStyle(Theme.muted.opacity(0.8))
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("queue-heading")
+            Pill(text: spacedCount(count)).accessibilityIdentifier("queue-count")
+            Spacer(minLength: 0)
+            HStack(spacing: 6) {
+                if state.queueSelecting {
+                    let picked = state.queueSelection.count
+                    SongsCapsuleButton(title: picked == 0 ? "Remove" : "Remove \(spacedCount(picked))", tint: picked == 0 ? Theme.fill : Theme.redTint,
+                                       textColor: picked == 0 ? Theme.muted.opacity(0.5) : Theme.redText, height: 26) {
+                        state.removeSelectedFromQueue()
+                    }
+                    .disabled(picked == 0)
+                    .accessibilityIdentifier("queue-remove")
+                    SongsCapsuleButton(title: "Done", height: 26) { state.toggleQueueSelecting() }
+                        .accessibilityIdentifier("queue-done")
+                } else {
+                    SongsCapsuleButton(title: "Select", height: 26) { state.toggleQueueSelecting() }
+                        .accessibilityIdentifier("queue-select")
+                    SongsCapsuleButton(title: "Clear", height: 26) { state.clearQueue() }
+                        .accessibilityIdentifier("queue-clear")
+                }
+            }
+        }
+        .textCase(nil)
+        .frame(minHeight: 28)
     }
 }

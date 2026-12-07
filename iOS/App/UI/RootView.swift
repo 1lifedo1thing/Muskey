@@ -1,7 +1,14 @@
 import SwiftUI
 
-/// Which way a slide turns the page: up lifts the bottom edge over the top, down the top edge over the bottom.
-enum PageTurn { case up, down }
+/// Which way a slide turns the page, as the way the faces move: up lifts the bottom edge over the top, down the top
+/// edge over the bottom, and left or right turn it sideways, after a swipe from an edge of the screen.
+enum PageTurn {
+    case up, down, left, right
+
+    var sideways: Bool { self == .left || self == .right }
+    /// +1 for a turn down or right, −1 for a turn up or left.
+    var way: Double { self == .down || self == .right ? 1 : -1 }
+}
 
 /// Turns the page over in the direction of the slide that asked for it. Faces that don't know the direction set
 /// `model.face` and the page turns the way it turned last.
@@ -18,8 +25,8 @@ extension EnvironmentValues {
 /// setting picks.
 struct RootView: View {
     @Environment(AppModel.self) private var model
-    @State private var downward = false
-    @State private var height: CGFloat = 874
+    @State private var direction = RootView.frozenDirection ?? .up
+    @State private var size = CGSize(width: 402, height: 874)
 
     var body: some View {
         let style = model.settings.pageTurn
@@ -28,13 +35,13 @@ struct RootView: View {
         ZStack {
             Theme.background.ignoresSafeArea()
             PlayerFace()
-                .modifier(PageSide(progress: progress, back: false, target: model.face == .player, downward: downward, style: style, height: height))
+                .modifier(PageSide(progress: progress, back: false, target: model.face == .player, direction: direction, style: style, size: size))
             SongsFace()
-                .modifier(PageSide(progress: progress, back: true, target: model.face == .songs, downward: downward, style: style, height: height))
+                .modifier(PageSide(progress: progress, back: true, target: model.face == .songs, direction: direction, style: style, size: size))
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-        .environment(\.turnPage, TurnPageAction { direction in
-            downward = direction == .down
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+        .environment(\.turnPage, TurnPageAction { turn in
+            direction = turn
             model.face = model.face == .player ? .songs : .player
         })
         .animation(style.animation, value: model.face)
@@ -48,6 +55,18 @@ extension RootView {
         let arguments = ProcessInfo.processInfo.arguments
         guard arguments.contains("--mock") else { return nil }
         return arguments.first { $0.hasPrefix("--turn-progress=") }.flatMap { Double($0.dropFirst(16)) }
+    }()
+
+    /// The way that held turn goes: `--turn=left|right|down` (mock launches only).
+    static let frozenDirection: PageTurn? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard arguments.contains("--mock") else { return nil }
+        return switch arguments.first(where: { $0.hasPrefix("--turn=") })?.dropFirst(7) {
+        case "left": .left
+        case "right": .right
+        case "down": .down
+        default: nil
+        }
     }()
 }
 
@@ -76,9 +95,9 @@ private struct PageSide: ViewModifier, Animatable {
     let back: Bool
     /// This side is the one that the turn brings up.
     let target: Bool
-    let downward: Bool
+    let direction: PageTurn
     let style: PageTurnStyle
-    let height: CGFloat
+    let size: CGSize
 
     var animatableData: Double {
         get { progress }
@@ -91,10 +110,11 @@ private struct PageSide: ViewModifier, Animatable {
     func body(content: Content) -> some View {
         let look = self.look
         let shown = style == .flip ? look.flipShown : hidden < 0.5
+        let sideways = direction.sideways
         content
-            .rotation3DEffect(.degrees(look.rotation), axis: (x: 1, y: 0, z: 0), perspective: look.perspective)
+            .rotation3DEffect(.degrees(look.rotation), axis: sideways ? (x: 0, y: 1, z: 0) : (x: 1, y: 0, z: 0), perspective: look.perspective)
             .scaleEffect(look.scale)
-            .offset(y: look.offset * height)
+            .offset(x: sideways ? look.offset * size.width : 0, y: sideways ? 0 : look.offset * size.height)
             .opacity(look.opacity)
             // The turn is drawn frame by frame from `progress`. Without this, the UIKit views inside a face (the song
             // list, the navigation stack) get the turn's animation as well and jump to where the turn ends, so the
@@ -109,7 +129,7 @@ private struct PageSide: ViewModifier, Animatable {
         var rotation = 0.0
         var perspective = 0.3
         var scale = 1.0
-        /// In heights of the screen.
+        /// In heights of the screen, or widths for a turn sideways.
         var offset = 0.0
         var opacity = 1.0
         var flipShown = true
@@ -117,8 +137,11 @@ private struct PageSide: ViewModifier, Animatable {
 
     private var look: Look {
         let h = hidden
-        // The way the content moves: up for a turn up, down for a turn down.
-        let way = downward ? 1.0 : -1.0
+        // The way the content moves: up for a turn up, down for a turn down, and the same sideways.
+        let way = direction.way
+        // Around the vertical axis, a positive angle turns the right edge towards the eye, the opposite of the way that
+        // a positive angle around the horizontal axis turns the bottom edge, so a turn sideways tips the other way.
+        let tip = direction.sideways ? -1.0 : 1.0
         var look = Look()
         switch style {
         case .slide:
@@ -133,7 +156,7 @@ private struct PageSide: ViewModifier, Animatable {
         case .tilt:
             // Both sides tip a little around the middle of the screen and cross over.
             look.perspective = 0.5
-            look.rotation = (target ? -way : way) * 16 * h
+            look.rotation = tip * (target ? -way : way) * 16 * h
             look.offset = (target ? -way : way) * 0.08 * h
             look.scale = 1 - 0.04 * h
             look.opacity = target ? 1 - h : max(0, 1 - 1.6 * h)
@@ -143,7 +166,7 @@ private struct PageSide: ViewModifier, Animatable {
             look.opacity = target ? 1 - h : max(0, 1 - 1.4 * h)
         case .flip:
             // The whole page turns half a turn around its horizontal middle, as before but faster and flatter.
-            let angle = progress * (downward ? 180 : -180)
+            let angle = tip * progress * (way > 0 ? 180 : -180)
             look.flipShown = back ? abs(angle) > 90 : abs(angle) <= 90
             look.rotation = back ? angle - (angle >= 0 ? 180 : -180) : angle
             look.perspective = 0.25

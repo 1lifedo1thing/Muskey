@@ -291,6 +291,7 @@ private struct SongsOpenAlbumHeader: View {
                     .contentShape(.capsule)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Queue album")
             .accessibilityIdentifier("album-queue")
         }
         .textCase(nil)

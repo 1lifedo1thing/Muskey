@@ -103,6 +103,72 @@ extension View {
     func songsPullToFlip(song: Song?) -> some View {
         modifier(SongsPullToFlip(song: song))
     }
+
+    /// A swipe in from the left or right edge of the screen turns the page to the record, which comes in from that
+    /// edge. The left edge is left to the system's back swipe while a folder is open.
+    func songsEdgeSwipes(left: Bool) -> some View {
+        modifier(SongsEdgeSwipes(left: left))
+    }
+}
+
+private struct SongsEdgeSwipes: ViewModifier {
+    let left: Bool
+    @Environment(\.turnPage) private var turnPage
+
+    func body(content: Content) -> some View {
+        content
+            .gesture(SongsEdgePan(edge: .right) { turnPage(.left) })
+            .gesture(SongsEdgePan(edge: .left, enabled: left) { turnPage(.right) })
+    }
+}
+
+/// UIKit's swipe from an edge of the screen, which starts only at the edge and lets the list scroll under it. The
+/// page turns as soon as the finger has moved a little, or on a quick flick.
+private struct SongsEdgePan: UIGestureRecognizerRepresentable {
+    let edge: UIRectEdge
+    var enabled = true
+    let turn: () -> Void
+
+    static let distance: CGFloat = 36
+    static let speed: CGFloat = 450
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIScreenEdgePanGestureRecognizer {
+        let recognizer = UIScreenEdgePanGestureRecognizer()
+        recognizer.edges = edge
+        recognizer.delegate = context.coordinator
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIScreenEdgePanGestureRecognizer, context: Context) {
+        recognizer.isEnabled = enabled
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIScreenEdgePanGestureRecognizer, context: Context) {
+        switch recognizer.state {
+        case .began:
+            context.coordinator.turned = false
+        case .changed, .ended:
+            guard !context.coordinator.turned else { return }
+            // Positive for a finger that moves away from its edge.
+            let away: CGFloat = edge == .left ? 1 : -1
+            let moved = recognizer.translation(in: recognizer.view).x * away
+            let speed = recognizer.velocity(in: recognizer.view).x * away
+            if moved > Self.distance || (moved > 8 && speed > Self.speed) {
+                context.coordinator.turned = true
+                turn()
+            }
+        default:
+            break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var turned = false
+
+        func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
+    }
 }
 
 /// The pill at the bottom of the songs face: Removed with Undo, Album queued, Saved in Recordings with Play.

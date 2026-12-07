@@ -37,6 +37,9 @@ final class SongsState {
     var expandedAlbumID: String?
     /// The row that the list scrolls to the top next, set when an album opens.
     var scrollTarget: String?
+    /// Select is on for the Queue, and the rows picked by their place in it.
+    var queueSelecting = false
+    var queueSelection: Set<Int> = []
     var toast: SongsToast?
     var link: LinkJob?
     var nowPlaying: Song?
@@ -162,6 +165,49 @@ final class SongsState {
         var ids = library.queue.map(\.id)
         ids.move(fromOffsets: source, toOffset: destination)
         library.queueIDs = ids
+        queueSelection = []
+    }
+
+    /// Select on the Queue's heading: a tap on a row of the Queue picks it instead of playing it.
+    func toggleQueueSelecting() {
+        Haptics.tick()
+        queueSelecting.toggle()
+        queueSelection = []
+    }
+
+    /// Picks or unpicks a row of the Queue by its place, since the same song can be queued twice.
+    func toggleQueueSelection(_ index: Int) {
+        Haptics.tick()
+        if queueSelection.contains(index) { queueSelection.remove(index) } else { queueSelection.insert(index) }
+    }
+
+    func removeSelectedFromQueue() {
+        let before = library.queueIDs
+        let ids = library.queue.map(\.id)
+        let kept = ids.indices.filter { !queueSelection.contains($0) }.map { ids[$0] }
+        let removed = ids.count - kept.count
+        guard removed > 0 else { return }
+        Haptics.tap()
+        library.queueIDs = kept
+        queueSelection = []
+        queueSelecting = false
+        show(SongsToast(text: removed == 1 ? "1 song removed" : "\(spacedCount(removed)) songs removed", actionLabel: "Undo", action: { [weak self] in
+            self?.library.queueIDs = before
+            Haptics.tap()
+        }))
+    }
+
+    func clearQueue() {
+        let before = library.queueIDs
+        guard !before.isEmpty else { return }
+        Haptics.flip()
+        library.queueIDs = []
+        queueSelection = []
+        queueSelecting = false
+        show(SongsToast(text: "Queue cleared", actionLabel: "Undo", action: { [weak self] in
+            self?.library.queueIDs = before
+            Haptics.tap()
+        }))
     }
 
     // MARK: Keep and remove

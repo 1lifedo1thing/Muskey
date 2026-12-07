@@ -33,6 +33,9 @@ struct SongsRow: View {
     let state: SongsState
     /// Where the row is, for UI tests: "album", "queue", "search", "folder", "nowplaying".
     var testID = "song"
+    /// While Select is on for the row's list: whether the row is picked, and what a tap does instead of playing.
+    var selected: Bool?
+    var select: (() -> Void)?
     @Environment(AppModel.self) private var model
 
     private var isCurrent: Bool { model.player.song?.id == song.id }
@@ -46,8 +49,11 @@ struct SongsRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Button { state.play(song, context) } label: { content }
+            Button {
+                if let select { select() } else { state.play(song, context) }
+            } label: { content }
                 .buttonStyle(SongsPressStyle())
+                .accessibilityAddTraits(selected == true ? .isSelected : [])
                 .accessibilityIdentifier("\(testID).\(song.title)")
             if let failure = state.rowFailures[song.id] {
                 if let retry = failure.retry {
@@ -62,6 +68,13 @@ struct SongsRow: View {
 
     private var content: some View {
         HStack(spacing: 12) {
+            if let selected {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(selected ? Theme.honeyText : Theme.muted.opacity(0.45))
+                    .contentTransition(.symbolEffect(.replace))
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
             switch leading {
             case .cover:
                 SongsCover(song: song, size: 44, radius: 10)

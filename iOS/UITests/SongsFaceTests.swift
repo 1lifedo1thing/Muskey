@@ -265,12 +265,12 @@ final class SongsFaceTests: XCTestCase {
 
     func testSwipeRightQueues() {
         launch("songs")
-        XCTAssertFalse(app.staticTexts["Queue"].exists)
+        XCTAssertFalse(app.staticTexts["queue-heading"].exists)
         openAlbum("Low Tide")
         swipeAndTap(reveal(app.buttons["album.Salt and Cedar"]), right: true, action: "Queue")
         waitForProbe("queue=Salt and Cedar")
         app.collectionViews.firstMatch.swipeDown(velocity: .fast)
-        XCTAssertTrue(reveal(app.staticTexts["Queue"], up: false).exists)
+        XCTAssertTrue(reveal(app.staticTexts["queue-heading"], up: false).exists)
         shot("queue")
     }
 
@@ -278,6 +278,52 @@ final class SongsFaceTests: XCTestCase {
         launch("library")
         swipeAndTap(reveal(app.buttons["queue.Wireless"]), right: false, action: "Remove")
         waitForProbe("queue=Northbound,Glass Orchard|")
+    }
+
+    func testQueueSelectRemovesThePickedSongs() {
+        launch("library")
+        reveal(app.buttons["queue-select"]).tap()
+        app.buttons["queue.Northbound"].tap()
+        app.buttons["queue.Glass Orchard"].tap()
+        // A tap on a row while Select is on picks it instead of playing it.
+        waitForProbe("queue=Northbound,Wireless,Glass Orchard|")
+        XCTAssertFalse(probe.contains("song=Northbound"))
+        app.buttons["queue-remove"].tap()
+        waitForProbe("queue=Wireless|")
+        XCTAssertTrue(app.buttons["queue-select"].waitForExistence(timeout: 3))
+        app.buttons["Undo"].tap()
+        waitForProbe("queue=Northbound,Wireless,Glass Orchard|")
+    }
+
+    func testQueueSelectDoneLeavesTheQueue() {
+        launch("library")
+        reveal(app.buttons["queue-select"]).tap()
+        XCTAssertFalse(app.buttons["queue-remove"].isEnabled)
+        app.buttons["queue-done"].tap()
+        XCTAssertTrue(app.buttons["queue-clear"].waitForExistence(timeout: 3))
+        app.buttons["queue.Wireless"].tap()
+        XCTAssertTrue(onPlayerFace())
+        waitForProbe("song=Wireless")
+    }
+
+    func testQueueClearWithUndo() {
+        launch("library")
+        reveal(app.buttons["queue-clear"]).tap()
+        waitForProbe("queue=|")
+        XCTAssertFalse(app.staticTexts["queue-heading"].exists)
+        app.buttons["Undo"].tap()
+        waitForProbe("queue=Northbound,Wireless,Glass Orchard|")
+    }
+
+    func testSwipeFromTheEdgesTurnsToTheRecord() {
+        launch("songs")
+        for start in [0.003, 0.997] {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: start, dy: 0.5))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: start < 0.5 ? 0.6 : 0.4, dy: 0.5))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+            XCTAssertTrue(onPlayerFace())
+            backToSongs()
+        }
     }
 
     func testQueueReorderByDrag() {
