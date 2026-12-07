@@ -57,7 +57,34 @@ final class SongsFaceTests: XCTestCase {
             n += 1
         }
         XCTAssertTrue(element.exists, "\(element) never showed")
+        if n > 0 { settle(element) }
         return element
+    }
+
+    /// Waits until an element stays in one place. A tap that lands while the list still coasts from a swipe only
+    /// stops the scroll.
+    private func settle(_ element: XCUIElement) {
+        var last = element.frame
+        for _ in 0 ..< 12 {
+            Thread.sleep(forTimeInterval: 0.15)
+            let now = element.frame
+            if now == last { return }
+            last = now
+        }
+    }
+
+    /// Taps a switch until its value changes, at most three times.
+    private func flip(_ toggle: XCUIElement) {
+        let before = toggle.value as? String ?? ""
+        for _ in 0 ..< 3 {
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", before), object: toggle)
+            if XCTWaiter.wait(for: [changed], timeout: 1.5) == .completed { return }
+            // On a small iPhone the last row can sit over the home indicator, where the system takes the tap.
+            app.collectionViews.firstMatch.swipeUp(velocity: .slow)
+            settle(toggle)
+        }
+        XCTFail("\(toggle) never changed from \(before)")
     }
 
     private func backToSongs() {
@@ -425,11 +452,8 @@ final class SongsFaceTests: XCTestCase {
     func testSettingsToggles() {
         launch("songs")
         openSettings()
-        let lyrics = app.switches["toggle.lyrics"]
-        reveal(lyrics)
-        lyrics.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        let live = reveal(app.switches["toggle.live"])
-        live.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        flip(reveal(app.switches["toggle.lyrics"]))
+        flip(reveal(app.switches["toggle.live"]))
         app.buttons["Close"].tap()
         waitForProbe("lyrics=false|live=false")
     }
