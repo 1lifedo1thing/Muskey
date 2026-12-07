@@ -17,20 +17,14 @@ struct SettingsSheet: View {
                 macsSection
                 syncedSection
                 Section {
-                    // The subtitle sits under the whole row: as part of the label it's wider than the room left by the
-                    // picker, and the row would stack the picker under it.
-                    VStack(alignment: .leading, spacing: 2) {
-                        LabeledContent("Size limit") {
-                            Picker("Size limit", selection: $settings.sizeLimitMB) {
-                                ForEach(sizeChoices, id: \.self) { mb in Text("\(mb) MB").tag(mb) }
-                            }
-                            .labelsHidden()
-                            .fixedSize()
-                            .accessibilityIdentifier("size-limit")
+                    // Mac songs up to this size are copied before they play, bigger ones stream while they copy.
+                    LabeledContent("Copy size limit") {
+                        Picker("Copy size limit", selection: $settings.sizeLimitMB) {
+                            ForEach(sizeChoices, id: \.self) { mb in Text("\(mb) MB").tag(mb) }
                         }
-                        Text("Songs up to this size are copied before they play")
-                            .font(Theme.font(13))
-                            .foregroundStyle(Theme.muted.opacity(0.8))
+                        .labelsHidden()
+                        .fixedSize()
+                        .accessibilityIdentifier("size-limit")
                     }
                     .listRowBackground(Theme.card)
                 } header: {
