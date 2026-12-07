@@ -70,16 +70,12 @@ struct SongsMacPill: View {
                     }
                 }
                 Button { state.showPairing = true } label: { Label("Pair a Mac…", systemImage: "plus") }
-                // An inline Picker in a Menu becomes a titled section of the menu, which a Section around it doesn't.
-                Picker("Output", selection: Binding(get: { mac.output }, set: { value in
-                    Haptics.tick()
-                    mac.output = value
-                    state.version += 1
-                })) {
-                    Label("Mac", systemImage: "macbook").tag(MacOutput.mac)
-                    Label("iPhone", systemImage: "iphone").tag(MacOutput.iPhone)
+                // Toggles rather than an inline Picker: the Picker makes a section of its own and the menu drops the
+                // Output title.
+                Section("Output") {
+                    outputToggle("Mac", systemImage: "macbook", output: .mac, mac: mac)
+                    outputToggle("iPhone", systemImage: "iphone", output: .iPhone, mac: mac)
                 }
-                .pickerStyle(.inline)
             } label: {
                 label(name: current.name, status: mac.status(of: current))
             }
@@ -100,6 +96,17 @@ struct SongsMacPill: View {
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .capsule)
             .accessibilityIdentifier("mac-pill")
+        }
+    }
+
+    private func outputToggle(_ title: String, systemImage: String, output: MacOutput, mac: any MacService) -> some View {
+        Toggle(isOn: Binding(get: { mac.output == output }, set: { on in
+            guard on else { return }
+            Haptics.tick()
+            mac.output = output
+            state.version += 1
+        })) {
+            Label(title, systemImage: systemImage)
         }
     }
 
