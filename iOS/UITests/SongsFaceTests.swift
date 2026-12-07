@@ -428,7 +428,7 @@ final class SongsFaceTests: XCTestCase {
         let lyrics = app.switches["toggle.lyrics"]
         reveal(lyrics)
         lyrics.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        let live = app.switches["toggle.live"]
+        let live = reveal(app.switches["toggle.live"])
         live.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         app.buttons["Close"].tap()
         waitForProbe("lyrics=false|live=false")
