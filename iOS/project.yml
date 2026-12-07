@@ -70,7 +70,7 @@ targets:
         PRODUCT_NAME: Muskey
         CODE_SIGN_ENTITLEMENTS: App/Muskey.entitlements
         SWIFT_OBJC_BRIDGING_HEADER: App/Muskey-Bridging-Header.h
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_APPICON_NAME: Muskey
         INFOPLIST_FILE: App/Info.plist
         HEADER_SEARCH_PATHS:
           - $(SRCROOT)/../vendor/rubberband
