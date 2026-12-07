@@ -226,7 +226,7 @@ private struct SettingsModelRow: View {
                 .lineLimit(1)
             // The failed Download, Retry and ✕ need the row's width on a small iPhone, so the size steps aside.
             if !state.failedModels.contains(kind) {
-                Pill(text: "\(kind.size / 1_000_000) MB").fixedSize()
+                Pill(text: "\(Int((Double(kind.size) / 1_000_000).rounded())) MB").fixedSize()
             }
             Spacer(minLength: 6)
             control
