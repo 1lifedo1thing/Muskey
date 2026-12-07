@@ -99,7 +99,15 @@ final class NowPlaying {
         Bundle.main.bundleURL.appending(path: "Contents/Helpers/com.apple.controlcenter.Muskey.NowPlaying")
     }
 
+    /// The next start of a helper that couldn't start or that quit, while `watching` stays true, and how many starts
+    /// in a row failed. Each wait is twice as long as the one before, up to a minute.
+    private var retry: DispatchWorkItem?
+    private var failures = 0
+    private var startedAt = Date.distantPast
+
     private func start() {
+        retry?.cancel()
+        retry = nil
         let process = Process()
         process.executableURL = Self.helperURL
         process.arguments = ["watch"]
@@ -129,24 +137,53 @@ final class NowPlaying {
             DispatchQueue.main.async {
                 guard let self, self.process === ended else { return }
                 log.notice("now playing helper exited (\(ended.terminationStatus))")
-                self.process = nil
-                self.watching = false
+                self.helperEnded()
             }
         }
+        // `watching` stays true when the helper can't start, and a start that waits tries again. Turning it off here
+        // makes the app turn it back on from inside this call, through `onTrack`, and each turn starts the helper
+        // again until the stack overflows. The helper is missing while the app's bundle is being rebuilt.
         do {
             try process.run()
         } catch {
             log.error("starting the now playing helper failed: \(String(describing: error), privacy: .public)")
-            watching = false
-            return
+            return startLater()
         }
         self.process = process
+        startedAt = Date()
         stdinPipe = input
         reported = nil
         track = nil
         player = nil
         artwork = nil
         playerArtwork = nil
+    }
+
+    /// The helper quit while it was wanted: its song is forgotten, and it starts again after a wait.
+    private func helperEnded() {
+        // A helper that ran for a while starts again soon. One that quits right after it starts waits longer each time.
+        if Date().timeIntervalSince(startedAt) > 30 { failures = 0 }
+        process = nil
+        try? stdinPipe?.fileHandleForWriting.close()
+        stdinPipe = nil
+        // Before `forget`, whose `onTrack` can stop watching and with it the start that waits.
+        startLater()
+        forget()
+    }
+
+    /// Starts the helper again after a wait, for as long as `watching` stays true, so a bundle that is being rebuilt
+    /// gets its helper back once the build puts it in place.
+    private func startLater() {
+        guard watching else { return }
+        failures += 1
+        let delay = min(60, 0.5 * pow(2, Double(min(failures, 8) - 1)))
+        log.notice("starting the now playing helper again in \(String(format: "%.1f", delay), privacy: .public) s")
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, watching, process == nil else { return }
+            start()
+        }
+        retry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     /// Plays or pauses the song, the way the play key does, through the helper while it runs.
@@ -232,13 +269,21 @@ final class NowPlaying {
     }
 
     private func stop() {
-        pending?.cancel()
-        pending = nil
+        retry?.cancel()
+        retry = nil
+        failures = 0
         let process = process
         self.process = nil
         try? stdinPipe?.fileHandleForWriting.close()
         stdinPipe = nil
         process?.terminate()
+        forget()
+    }
+
+    /// Forgets the song, which no helper reports now.
+    private func forget() {
+        pending?.cancel()
+        pending = nil
         reported = nil
         track = nil
         player = nil
