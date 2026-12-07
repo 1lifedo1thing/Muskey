@@ -174,7 +174,8 @@ final class Library {
         return Song(id: id, source: source, title: title,
                     artist: artist.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : artist,
                     album: album.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : album,
-                    trackNumber: track, discNumber: 1, duration: duration.isFinite ? duration : 0, size: size)
+                    trackNumber: track, discNumber: 1, duration: duration.isFinite ? duration : 0, size: size,
+                    contentHash: ContentHash.of(file))
     }
 }
 
@@ -194,6 +195,8 @@ final class Player {
     var repeatSong = false
     /// The song is streaming from the Mac (not yet switched to a downloaded copy).
     private(set) var streaming = false
+    /// Where the song that plays on the Mac is heard while it streams; with `.mac` the iPhone only sends changes.
+    var streamOutput: MacOutput?
     /// What the app is doing before the song plays: "Copying", "Downloading" with progress, or a failure.
     private(set) var activity: Activity?
 
@@ -214,7 +217,8 @@ final class Player {
         self.engine = engine
         self.library = library
         self.memory = memory
-        self.engine.onEnd = { [weak self] in self?.songEnded() }
+        // A stream from the Mac ends with the Mac's song, which `refresh` sees.
+        self.engine.onEnd = { [weak self] in if self?.streaming == false { self?.songEnded() } }
         self.engine.onChange = { [weak self] in self?.refresh() }
     }
 
@@ -241,15 +245,25 @@ final class Player {
             activity = Activity(title: song.title, progress: nil, failed: true)
             return
         }
-        engine.setSemitones(Double(semitones))
-        engine.setSpeed(speed)
-        if volumes.values.contains(where: { abs($0 - 1) > 0.001 }) {
-            engine.separateStems()
-            engine.setStemVolumes(volumes)
+        if streaming {
+            await model?.startedOnMac(song, remembered: memory[song], on: self)
+        } else {
+            engine.setSemitones(Double(semitones))
+            engine.setSpeed(speed)
+            if volumes.values.contains(where: { abs($0 - 1) > 0.001 }) {
+                engine.separateStems()
+                engine.setStemVolumes(volumes)
+            }
+            engine.play()
         }
-        engine.play()
         startTicker()
         refresh()
+    }
+
+    /// The Mac's key and tempo for a song that the iPhone has no changes for.
+    func adoptRemote(semitones: Int, speed: Double) {
+        self.semitones = max(-12, min(12, semitones))
+        self.speed = (max(0.5, min(1.5, speed)) * 100).rounded() / 100
     }
 
     /// Called by `AppModel.open` while it prepares the song.
@@ -259,19 +273,31 @@ final class Player {
 
     func togglePlay() {
         guard song != nil else { return }
+        if streaming {
+            model?.sendToMac(isPlaying ? .pause : .play)
+            return
+        }
         engine.isPlaying ? engine.pause() : engine.play()
         refresh()
     }
 
     func seek(to time: TimeInterval) {
+        if streaming {
+            model?.sendToMac(.seek(max(0, duration > 0 ? min(time, duration) : time)))
+            return
+        }
         engine.seek(to: max(0, min(time, duration)))
         refresh()
     }
 
-    func skip(_ seconds: TimeInterval) { seek(to: engine.currentTime + seconds) }
+    func skip(_ seconds: TimeInterval) { seek(to: (streaming ? time : engine.currentTime) + seconds) }
 
     /// Starts the song again with the rewind effect and countdown (double tap on the record, CarPlay's From the start).
     func fromTheStart() {
+        if streaming {
+            model?.sendToMac(.fromTheStart)
+            return
+        }
         engine.rewindToStart()
         refresh()
     }
@@ -280,20 +306,20 @@ final class Player {
 
     func setSemitones(_ value: Int) {
         semitones = max(-12, min(12, value))
-        engine.setSemitones(Double(semitones))
+        if streaming { model?.sendToMac(.semitones(semitones)) } else { engine.setSemitones(Double(semitones)) }
         remember()
     }
 
     func setSpeed(_ value: Double) {
         speed = (max(0.5, min(1.5, value)) * 100).rounded() / 100
-        engine.setSpeed(speed)
+        if streaming { model?.sendToMac(.speed(speed)) } else { engine.setSpeed(speed) }
         remember()
     }
 
     func setVolume(_ volume: Float, of stem: Stem) {
-        if stemsState == .none { engine.separateStems() }
+        if stemsState == .none, !streaming { engine.separateStems() }
         volumes[stem] = max(0, min(1.5, volume))
-        engine.setStemVolumes(volumes)
+        if streaming { model?.sendToMac(.volumes(volumes)) } else { engine.setStemVolumes(volumes) }
         remember()
     }
 
@@ -305,9 +331,9 @@ final class Player {
     /// Solo one instrument, or bring them all back if it already plays alone.
     func solo(_ stem: Stem) {
         let alone = Stem.allCases.allSatisfy { $0 == stem ? (volumes[$0] ?? 1) > 0.01 : (volumes[$0] ?? 1) < 0.01 }
-        if stemsState == .none { engine.separateStems() }
+        if stemsState == .none, !streaming { engine.separateStems() }
         for s in Stem.allCases { volumes[s] = alone ? 1 : (s == stem ? max(volumes[s] ?? 1, 1) : 0) }
-        engine.setStemVolumes(volumes)
+        if streaming { model?.sendToMac(.volumes(volumes)) } else { engine.setStemVolumes(volumes) }
         remember()
     }
 
@@ -316,7 +342,7 @@ final class Player {
 
     func setLoop(_ range: ClosedRange<TimeInterval>?) {
         loop = range
-        engine.setLoop(range)
+        if streaming { model?.sendToMac(.loop(range)) } else { engine.setLoop(range) }
     }
 
     private func remember() {
@@ -370,19 +396,29 @@ final class Player {
     }
 
     func previous() async {
-        if engine.currentTime > 3 { seek(to: 0); return }
+        if (streaming ? time : engine.currentTime) > 3 { seek(to: 0); return }
         let list = contextSongs
         guard let song, let i = list.firstIndex(where: { $0.id == song.id }), i > 0 else { seek(to: 0); return }
         await play(list[i - 1], context: context)
     }
 
     func stop() {
+        if streaming {
+            model?.sendToMac(.pause)
+            model?.sendToMac(.seek(0))
+            return
+        }
         engine.pause()
         engine.seek(to: 0)
         refresh()
     }
 
     private func songEnded() {
+        if repeatSong, streaming {
+            model?.sendToMac(.seek(0))
+            model?.sendToMac(.play)
+            return
+        }
         if repeatSong { engine.seek(to: 0); engine.play(); return }
         if !library.queueIDs.isEmpty, context != .queue, let first = library.queue.first {
             Task { await play(first, context: .queue) }
@@ -394,10 +430,24 @@ final class Player {
     // MARK: State
 
     func refresh() {
-        isPlaying = engine.isPlaying
-        time = engine.currentTime
-        duration = engine.duration
         let separated = stemsState != .ready && engine.stemsState == .ready
+        if streaming {
+            // The Mac plays the song: its last answer, moved on by the time since.
+            if let playback = model?.macPlayback {
+                isPlaying = playback.playing
+                time = playback.heard(output: streamOutput)
+                if let total = playback.duration, total > 0 { duration = total }
+            }
+            if model?.macSongEnded() == true {
+                model?.playerChanged()
+                songEnded()
+                return
+            }
+        } else {
+            isPlaying = engine.isPlaying
+            time = engine.currentTime
+            duration = engine.duration
+        }
         stemsState = engine.stemsState
         if separated, let song { model?.voice.stemsReady(for: song) }
         model?.playerChanged()
@@ -410,7 +460,7 @@ final class Player {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard let self else { return }
                 let t = self.engine.currentTime
-                if abs(t - self.time) > 0.05 || self.isPlaying != self.engine.isPlaying { self.refresh() }
+                if self.streaming || abs(t - self.time) > 0.05 || self.isPlaying != self.engine.isPlaying { self.refresh() }
             }
         }
     }
@@ -466,42 +516,18 @@ final class AppModel {
         lyrics = .loading
         switch song.source {
         case let .local(path):
+            await endMacStream()
             let url = Library.folder.appendingPathComponent(path)
             player.setDuration(try await player.engine.load(url))
             player.setStreaming(false)
             fetchLyrics(song, audio: url)
-        case .mac:
-            guard let mac else { throw CocoaError(.featureUnsupported) }
-            let limit = Int64(settings.sizeLimitMB) * 1_000_000
-            if song.size > 0, song.size <= limit, mac.estimatedSeconds(forBytes: song.size) <= 3 {
-                player.setActivity(.init(title: "Copying", progress: 0))
-                let url = try await mac.copy(song) { p in Task { @MainActor in player.setActivity(.init(title: "Copying", progress: p)) } }
-                player.setActivity(nil)
-                player.setDuration(try await player.engine.load(url))
-                player.setStreaming(false)
-                fetchLyrics(song, audio: url)
-            } else {
-                let stream = try await mac.stream(song)
-                try await player.engine.loadStream(stream.url, headers: stream.headers)
-                player.setStreaming(true)
-                fetchLyrics(song, audio: nil)
-                Task {
-                    guard let url = try? await mac.copy(song, progress: { _ in }) else { return }
-                    guard player.song?.id == song.id else { return }
-                    try? await player.engine.switchToFile(url, at: player.engine.currentTime)
-                    player.setStreaming(false)
-                }
-            }
-        case .macStream:
-            guard let mac else { throw CocoaError(.featureUnsupported) }
-            let stream = try await mac.stream(song)
-            try await player.engine.loadStream(stream.url, headers: stream.headers)
-            player.setStreaming(true)
-            fetchLyrics(song, audio: nil)
+        case .mac, .macStream:
+            // A copy when there is one or it arrives fast, else the Mac plays it (AppModel+Mac.swift).
+            try await openMac(song, on: player)
         }
     }
 
-    private func fetchLyrics(_ song: Song, audio: URL?) {
+    func fetchLyrics(_ song: Song, audio: URL?) {
         guard let lyricsService else { lyrics = .unavailable; return }
         Task {
             let result = await lyricsService.lyrics(for: song, audio: audio)

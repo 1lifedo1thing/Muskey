@@ -1,0 +1,954 @@
+import BackgroundTasks
+import Foundation
+import UIKit
+
+/// The paired Macs and everything the iPhone asks of them, over the HTTP server of the Mac's remote (the server that
+/// the web remote uses), with the pairing key in a header.
+@MainActor
+final class MacLink: MacService {
+    static let shared = MacLink()
+    nonisolated static let keyHeader = "X-Muskey-Key"
+    static let syncTaskID = "com.lowtechguys.Muskey.sync"
+
+    enum Failure: LocalizedError, Equatable {
+        case noMac
+        case unreachable(String)
+        case refused
+        case noSyncedFolder
+        case notAMacSong
+        case mac(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .noMac: "No Mac is paired"
+            case let .unreachable(name): "\(name) can't be reached"
+            case .refused: "The pairing code changed on the Mac. Scan it again"
+            case .noSyncedFolder: "The Mac has no synced folder"
+            case .notAMacSong: "That song isn't on a Mac"
+            case let .mac(text): text
+            }
+        }
+    }
+
+    /// Where a Mac answered last: an address on the same network, or its Tailscale name or address from afar.
+    struct Route: Equatable, Sendable {
+        var base: URL
+        var local: Bool
+    }
+
+    private(set) var macs: [MacInfo] = []
+    var current: MacInfo? {
+        didSet {
+            guard oldValue?.id != current?.id else { return }
+            defaults.set(current?.id, forKey: "macCurrent")
+            onChange?()
+            Task { await refreshSongs() }
+        }
+    }
+
+    var output: MacOutput {
+        didSet {
+            guard oldValue != output else { return }
+            defaults.set(output.rawValue, forKey: "macOutput")
+            onChange?()
+            AppModel.shared?.macOutputChanged()
+        }
+    }
+
+    var onChange: (() -> Void)?
+    /// The song that plays on the Mac for the iPhone, from the Mac's last answer.
+    private(set) var playback: MacPlayback?
+    let cache = MacCache()
+    /// Names the iPhone's stream to the Mac, so leaving closes only this phone's stream.
+    let clientID: String
+    /// `--mac-copy-delay=N` holds every copy back for N seconds, for testing the stream before the copy arrives.
+    var copyDelay: TimeInterval = 0
+
+    private let defaults = UserDefaults.standard
+    let discovery = MacDiscovery()
+    /// `--mac-only-names` reaches Macs only by name, which tests the way over Tailscale from the same network.
+    private let onlyNames = ProcessInfo.processInfo.arguments.contains("--mac-only-names")
+    private let session: URLSession
+    private var routes: [String: Route] = [:]
+    private var statuses: [String: MacStatus] = [:]
+    private var probing: [String: Task<Probe, Never>] = [:]
+    private var speeds: TransferSpeeds
+    private var listings: [String: MacWire.Library] = [:]
+    private var copies: [String: Task<URL, Error>] = [:]
+    private var copyProgress: [String: [@Sendable (Double) -> Void]] = [:]
+    private var stemCopies: [String: Task<URL?, Never>] = [:]
+    private var streaming: (mac: MacInfo, song: String?, seen: Bool, ended: Bool)?
+    private var poller: Task<Void, Never>?
+    private var pendingLive: (key: Int?, speed: Double?) = (nil, nil)
+    private var liveTask: Task<Void, Never>?
+    private var sentVolumes: [Stem: Float] = [:]
+    private var syncTask: Task<Void, Error>?
+    private var lastSync: Date?
+    private var hasSyncedFolder = false
+    private var ticker: Timer?
+    private var refreshing: Task<Void, Never>?
+
+    private init() {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 20
+        configuration.waitsForConnectivity = false
+        session = URLSession(configuration: configuration)
+        if let id = UserDefaults.standard.string(forKey: "macClientID") {
+            clientID = id
+        } else {
+            clientID = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(16).description
+            UserDefaults.standard.set(clientID, forKey: "macClientID")
+        }
+        output = MacOutput(rawValue: UserDefaults.standard.string(forKey: "macOutput") ?? "") ?? .iPhone
+        speeds = (UserDefaults.standard.data(forKey: "macSpeeds")).flatMap { try? JSONDecoder().decode(TransferSpeeds.self, from: $0) } ?? TransferSpeeds()
+        hasSyncedFolder = UserDefaults.standard.bool(forKey: "macHasSyncedFolder")
+        if let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--mac-copy-delay=") }) {
+            copyDelay = Double(arg.dropFirst("--mac-copy-delay=".count)) ?? 0
+        }
+        loadMacs()
+        let currentID = defaults.string(forKey: "macCurrent")
+        current = macs.first { $0.id == currentID } ?? macs.first
+        for mac in macs { listings[mac.id] = Self.loadListing(mac.id) }
+        discovery.onChange = { [weak self] in self?.probeAll() }
+        discovery.start()
+        startSchedules()
+        cache.sweep()
+    }
+
+    // MARK: Paired Macs
+
+    private struct StoredMac: Codable {
+        var id: String
+        var name: String
+        var addresses: [String]
+        var port: Int
+        var https: Bool
+    }
+
+    private func loadMacs() {
+        guard let data = defaults.data(forKey: "macs"), let stored = try? JSONDecoder().decode([StoredMac].self, from: data) else { return }
+        macs = stored.compactMap { mac in
+            guard let key = MacKeychain.get(mac.id) else { return nil }
+            return MacInfo(id: mac.id, name: mac.name, addresses: mac.addresses, port: mac.port, key: key, https: mac.https)
+        }
+    }
+
+    private func saveMacs() {
+        let stored = macs.map { StoredMac(id: $0.id, name: $0.name, addresses: $0.addresses, port: $0.port, https: $0.https) }
+        defaults.set(try? JSONEncoder().encode(stored), forKey: "macs")
+    }
+
+    func status(of mac: MacInfo) -> MacStatus { statuses[mac.id] ?? .connecting }
+
+    func pair(with url: URL) async throws -> MacInfo {
+        var mac = try MacPairing.parse(url)
+        switch await Self.probe(candidates(for: mac), key: mac.key, session: session) {
+        case let .found(route, hello):
+            mac = Self.adopting(hello, into: mac)
+            routes[mac.id] = route
+            statuses[mac.id] = .connected
+        case .refused:
+            throw Failure.refused
+        case .unreachable:
+            // A link from a Mac app that names itself pairs now and connects later; an older link has nothing to
+            // know the Mac by until it answers.
+            guard !mac.id.hasPrefix("link:") else { throw Failure.unreachable(mac.name) }
+            statuses[mac.id] = .unreachable
+        }
+        MacKeychain.set(mac.key, for: mac.id)
+        // Pairing again replaces the Mac's old key, and an entry of the same Mac from a link that didn't name it.
+        let old = macs.filter { $0.id == mac.id || $0.id.hasPrefix("link:") && !Set($0.addresses).isDisjoint(with: mac.addresses) }
+        for stale in old where stale.id != mac.id { MacKeychain.remove(stale.id) }
+        let index = macs.firstIndex { old.contains($0) } ?? macs.endIndex
+        macs.removeAll { old.contains($0) }
+        macs.insert(mac, at: min(index, macs.endIndex))
+        saveMacs()
+        current = mac
+        onChange?()
+        Task { try? await sync() }
+        return mac
+    }
+
+    func forget(_ mac: MacInfo) {
+        MacKeychain.remove(mac.id)
+        macs.removeAll { $0.id == mac.id }
+        routes[mac.id] = nil
+        statuses[mac.id] = nil
+        listings[mac.id] = nil
+        try? FileManager.default.removeItem(at: Self.listingURL(mac.id))
+        saveMacs()
+        if current?.id == mac.id { current = macs.first }
+        onChange?()
+    }
+
+    // MARK: Reaching a Mac
+
+    private enum Probe: Sendable {
+        case found(Route, MacWire.Hello)
+        case refused
+        case unreachable
+    }
+
+    /// The addresses to try, the one that Bonjour found on this network first.
+    private func candidates(for mac: MacInfo) -> [Route] {
+        var routes: [Route] = []
+        if !onlyNames, let found = discovery.found[mac.id], let url = URL(string: "http://\(found.host):\(found.port)") {
+            routes.append(Route(base: url, local: true))
+        }
+        for address in mac.addresses where !onlyNames || MacPairing.isName(address) {
+            guard let url = MacPairing.base(address, mac: mac), !routes.contains(where: { $0.base == url }) else { continue }
+            routes.append(Route(base: url, local: Self.isLocal(address)))
+        }
+        return routes
+    }
+
+    /// An address of a private network, as opposed to a Tailscale name or address, which can be far away.
+    nonisolated static func isLocal(_ address: String) -> Bool {
+        let host = address.lowercased()
+        if host.hasSuffix(".local") || host == "localhost" { return true }
+        let parts = host.split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 4 else { return host.hasPrefix("fe80:") || host.hasPrefix("fd") }
+        switch (parts[0], parts[1]) {
+        case (10, _), (127, _), (192, 168), (169, 254): return true
+        case (172, 16 ... 31): return true
+        default: return false
+        }
+    }
+
+    /// Asks every address at once and keeps the first one that answers with this key.
+    private nonisolated static func probe(_ candidates: [Route], key: String, session: URLSession) async -> Probe {
+        guard !candidates.isEmpty else { return .unreachable }
+        return await withTaskGroup(of: Probe.self) { group in
+            for route in candidates {
+                group.addTask {
+                    var request = URLRequest(url: route.base.appendingPathComponent("api/hello"))
+                    request.setValue(key, forHTTPHeaderField: keyHeader)
+                    request.timeoutInterval = route.local ? 3 : 8
+                    guard let (data, response) = try? await session.data(for: request), let http = response as? HTTPURLResponse else { return .unreachable }
+                    if http.statusCode == 403 { return .refused }
+                    guard http.statusCode == 200, let hello = try? JSONDecoder().decode(MacWire.Hello.self, from: data) else { return .unreachable }
+                    return .found(route, hello)
+                }
+            }
+            var refused = false
+            for await result in group {
+                switch result {
+                case .found:
+                    group.cancelAll()
+                    return result
+                case .refused: refused = true
+                case .unreachable: break
+                }
+            }
+            return refused ? .refused : .unreachable
+        }
+    }
+
+    /// The Mac as it describes itself now: its name, its addresses and whether it serves HTTPS on its Tailscale name.
+    private nonisolated static func adopting(_ hello: MacWire.Hello, into mac: MacInfo) -> MacInfo {
+        var mac = mac
+        mac.id = hello.id
+        mac.name = hello.name
+        var addresses = hello.addresses
+        if let tailscale = hello.tailscale { addresses.append(tailscale) }
+        // Addresses from the pairing link that the Mac doesn't list now still go last, for a Mac that has more than one
+        // network.
+        for address in mac.addresses where !addresses.contains(address) { addresses.append(address) }
+        mac.addresses = Array(addresses.prefix(8))
+        mac.https = hello.https
+        return mac
+    }
+
+    @discardableResult
+    func probe(_ mac: MacInfo) async -> Route? {
+        if let task = probing[mac.id] {
+            if case let .found(route, _) = await task.value { return route }
+            return nil
+        }
+        if routes[mac.id] == nil, statuses[mac.id] != .unreachable { setStatus(.connecting, of: mac.id) }
+        let candidates = candidates(for: mac)
+        let session = session
+        let task = Task { await Self.probe(candidates, key: mac.key, session: session) }
+        probing[mac.id] = task
+        let result = await task.value
+        probing[mac.id] = nil
+        guard case let .found(route, hello) = result else {
+            routes[mac.id] = nil
+            setStatus(.unreachable, of: mac.id)
+            return nil
+        }
+        routes[mac.id] = route
+        update(mac, with: hello)
+        setStatus(.connected, of: hello.id)
+        return route
+    }
+
+    private func update(_ mac: MacInfo, with hello: MacWire.Hello) {
+        guard let index = macs.firstIndex(where: { $0.id == mac.id }) else { return }
+        let updated = Self.adopting(hello, into: macs[index])
+        guard updated != macs[index] else { return }
+        if updated.id != mac.id {
+            MacKeychain.set(updated.key, for: updated.id)
+            MacKeychain.remove(mac.id)
+            routes[updated.id] = routes[mac.id]
+            routes[mac.id] = nil
+        }
+        macs[index] = updated
+        saveMacs()
+        if current?.id == mac.id { current = updated }
+        onChange?()
+    }
+
+    private func setStatus(_ status: MacStatus, of id: String) {
+        guard statuses[id] != status else { return }
+        statuses[id] = status
+        onChange?()
+    }
+
+    func probeAll() {
+        for mac in macs { Task { await probe(mac) } }
+    }
+
+    func route(for mac: MacInfo) async throws -> Route {
+        if let route = routes[mac.id] { return route }
+        if let route = await probe(mac) { return route }
+        throw Failure.unreachable(mac.name)
+    }
+
+    func makeRequest(_ path: String, query: [URLQueryItem] = [], method: String = "GET", json: [String: Any]? = nil, mac: MacInfo,
+                 route: Route) -> URLRequest {
+        var components = URLComponents(url: route.base, resolvingAgainstBaseURL: false)!
+        components.path = path
+        if !query.isEmpty { components.queryItems = query }
+        // URLComponents leaves + as it is, and the Mac reads it as a space.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = method
+        request.setValue(mac.key, forHTTPHeaderField: Self.keyHeader)
+        if let json {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: json)
+        }
+        return request
+    }
+
+    /// One request to the Mac. A request that can't reach the address that worked last looks for the Mac again and
+    /// tries once more.
+    func call(_ path: String, query: [URLQueryItem] = [], method: String = "GET", json: [String: Any]? = nil, mac: MacInfo? = nil,
+              timeout: TimeInterval = 20) async throws -> (Data, HTTPURLResponse) {
+        guard let mac = mac ?? current else { throw Failure.noMac }
+        var attempt = 0
+        while true {
+            let route = try await route(for: mac)
+            var request = makeRequest(path, query: query, method: method, json: json, mac: mac, route: route)
+            request.timeoutInterval = timeout
+            do {
+                let (data, response) = try await session.data(for: request)
+                guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                if http.statusCode == 403 { throw Failure.refused }
+                guard (200 ..< 300).contains(http.statusCode) else {
+                    throw Failure.mac(String(data: data, encoding: .utf8).flatMap { $0.isEmpty ? nil : $0 } ?? "The Mac answered \(http.statusCode)")
+                }
+                setStatus(.connected, of: mac.id)
+                return (data, http)
+            } catch let error as URLError where attempt == 0 && error.code != .cancelled {
+                attempt += 1
+                routes[mac.id] = nil
+            }
+        }
+    }
+
+    func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], mac: MacInfo? = nil) async throws -> T {
+        let (data, _) = try await call(path, query: query, mac: mac)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    func post<T: Decodable>(_ path: String, _ json: [String: Any], mac: MacInfo? = nil) async throws -> T {
+        let (data, _) = try await call(path, method: "POST", json: json, mac: mac)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    @discardableResult
+    func post(_ path: String, _ json: [String: Any], mac: MacInfo? = nil) async throws -> Data {
+        try await call(path, method: "POST", json: json, mac: mac).0
+    }
+
+    private func mac(_ id: String?) -> MacInfo? { macs.first { $0.id == id } }
+
+    // MARK: Songs
+
+    func songs() async throws -> [Song] {
+        guard let mac = current else { throw Failure.noMac }
+        do {
+            let library: MacWire.Library = try await get("/api/library", mac: mac)
+            keep(library, of: mac.id)
+            if library.pending > 0 { refreshSoon() }
+            return library.songs.map { $0.song(macID: mac.id) }
+        } catch {
+            // The songs from the last answer, while the Mac can't be reached.
+            if let listing = listings[mac.id] { return listing.songs.map { $0.song(macID: mac.id) } }
+            throw error
+        }
+    }
+
+    /// Lists the current Mac's songs in the library, for the songs face and CarPlay.
+    func refreshSongs() async {
+        guard let model = AppModel.shared else { return }
+        guard current != nil else {
+            model.library.macSongs = []
+            return
+        }
+        guard let songs = try? await songs() else { return }
+        if model.library.macSongs != songs { model.library.macSongs = songs }
+    }
+
+    /// The Mac reads the tags of new files in the background, and its answer says how many it hasn't read yet.
+    private func refreshSoon() {
+        guard refreshing == nil else { return }
+        refreshing = Task {
+            try? await Task.sleep(for: .seconds(3))
+            refreshing = nil
+            await refreshSongs()
+        }
+    }
+
+    private func keep(_ library: MacWire.Library, of id: String) {
+        listings[id] = library
+        try? FileManager.default.createDirectory(at: Self.listingURL(id).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(library).write(to: Self.listingURL(id), options: .atomic)
+    }
+
+    private static func listingURL(_ id: String) -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("MacSongs/listing-\(MacCache.slug(id)).json")
+    }
+
+    private static func loadListing(_ id: String) -> MacWire.Library? {
+        (try? Data(contentsOf: listingURL(id))).flatMap { try? JSONDecoder().decode(MacWire.Library.self, from: $0) }
+    }
+
+    /// The Mac's own entry of a song, which has the id that its requests take.
+    func entry(of song: Song) async -> MacWire.LibrarySong? {
+        guard case let .mac(macID, path) = song.source else { return nil }
+        if let found = listings[macID]?.songs.first(where: { $0.path == path }) { return found }
+        guard current?.id == macID else { return nil }
+        _ = try? await songs()
+        return listings[macID]?.songs.first { $0.path == path }
+    }
+
+    func cover(for song: Song) async -> Data? {
+        switch song.source {
+        case .local:
+            return nil
+        case let .mac(macID, _):
+            guard let mac = mac(macID) else { return nil }
+            // Albums without a cover in any of their songs aren't asked for.
+            let songs = listings[macID]?.songs ?? []
+            guard songs.isEmpty || songs.contains(where: { $0.cover && $0.song(macID: macID).albumID == song.albumID }) else { return nil }
+            return try? await call("/api/albumcover", query: [URLQueryItem(name: "artist", value: song.artist), URLQueryItem(name: "album", value: song.album)],
+                                   mac: mac).0
+        case let .macStream(macID):
+            guard let mac = mac(macID) else { return nil }
+            return try? await call("/api/nowcover", mac: mac).0
+        }
+    }
+
+    // MARK: Copies
+
+    func estimatedSeconds(forBytes bytes: Int64) -> Double {
+        let local = current.flatMap { routes[$0.id] }?.local ?? true
+        return speeds.seconds(forBytes: bytes, local: local)
+    }
+
+    func cachedFile(for song: Song) -> URL? { cache.file(for: song, touch: false) }
+
+    func isKept(_ song: Song) -> Bool { cache.isKept(song) }
+
+    func copy(_ song: Song, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        if let file = cache.file(for: song, touch: false) {
+            progress(1)
+            return file
+        }
+        copyProgress[song.id, default: []].append(progress)
+        if let task = copies[song.id] { return try await task.value }
+        let task = Task { () throws -> URL in
+            defer {
+                copies[song.id] = nil
+                copyProgress[song.id] = nil
+            }
+            return try await download(song)
+        }
+        copies[song.id] = task
+        return try await task.value
+    }
+
+    private func reportCopy(_ id: String, _ value: Double) {
+        copyProgress[id]?.forEach { $0(value) }
+    }
+
+    private func download(_ song: Song) async throws -> URL {
+        guard case let .mac(macID, path) = song.source, let mac = mac(macID) else { throw Failure.notAMacSong }
+        guard let entry = await entry(of: song) else { throw Failure.mac("The Mac doesn't list this song anymore") }
+        if copyDelay > 0 { try await Task.sleep(for: .seconds(copyDelay)) }
+        var name = (path as NSString).lastPathComponent.replacingOccurrences(of: ":", with: "-")
+        if name.isEmpty || name.hasPrefix(".") { name = "Song" + name }
+        let target = cache.folder(for: song).appendingPathComponent(name)
+        let id = song.id
+        let (result, route) = try await transfer(mac) { [self] route in
+            try await MacTransfer.download(makeRequest("/api/file", query: [URLQueryItem(name: "song", value: entry.id)], mac: mac, route: route), to: target) { p in
+                Task { @MainActor in MacLink.shared.reportCopy(id, p) }
+            }
+        }
+        speeds.add(bytes: result.bytes, seconds: result.seconds, local: route.local)
+        defaults.set(try? JSONEncoder().encode(speeds), forKey: "macSpeeds")
+        cache.add(song, at: target, hash: result.response.value(forHTTPHeaderField: "X-Content-Hash"))
+        onChange?()
+        // Stems are about 1.2 MB a second of song: they come along only on the same network.
+        if route.local, entry.stems { Task { _ = await stems(for: song) } }
+        return cache.file(for: song, touch: false) ?? target
+    }
+
+    /// A transfer that looks for the Mac again and tries once more when the address that worked last fails.
+    private func transfer(_ mac: MacInfo, _ run: (Route) async throws -> MacTransfer.Result) async throws -> (MacTransfer.Result, Route) {
+        var attempt = 0
+        while true {
+            let route = try await route(for: mac)
+            do {
+                return (try await run(route), route)
+            } catch let error as URLError where attempt == 0 && error.code != .cancelled {
+                attempt += 1
+                routes[mac.id] = nil
+            } catch MacTransfer.Failure.status(403, _) {
+                throw Failure.refused
+            }
+        }
+    }
+
+    func stems(for song: Song) async -> URL? {
+        if let url = cache.stems(for: song) { return url }
+        if let task = stemCopies[song.id] { return await task.value }
+        let task = Task { () -> URL? in
+            defer { stemCopies[song.id] = nil }
+            guard case let .mac(macID, _) = song.source, let mac = mac(macID), let entry = await entry(of: song), entry.stems else { return nil }
+            let target = cache.folder(for: song).appendingPathComponent("song.stems")
+            guard (try? await transfer(mac, { [self] route in
+                try await MacTransfer.download(makeRequest("/api/stems", query: [URLQueryItem(name: "song", value: entry.id)], mac: mac, route: route), to: target)
+            })) != nil else { return nil }
+            cache.addStems(song, at: target)
+            return cache.stems(for: song) ?? target
+        }
+        stemCopies[song.id] = task
+        return await task.value
+    }
+
+    func keep(_ song: Song) async throws {
+        if cache.file(for: song, touch: false) == nil { _ = try await copy(song) { _ in } }
+        try cache.keep(song)
+        onChange?()
+    }
+
+    // MARK: Playing on the Mac
+
+    /// Plays a song of the Mac's folders on the Mac (or follows what the Mac plays now, for a song of another app), and
+    /// gives the stream of the Mac's sound.
+    func stream(_ song: Song) async throws -> (url: URL, headers: [String: String]) {
+        guard let mac = mac(song.macID) else { throw Failure.notAMacSong }
+        var expected: String?
+        if case .mac = song.source {
+            guard let entry = await entry(of: song) else { throw Failure.mac("The Mac doesn't list this song anymore") }
+            expected = entry.id
+            let job: MacWire.Job = try await post("/api/play", ["song": entry.id], mac: mac)
+            if let error = job.error { throw Failure.mac(error) }
+            try await waitForSong(entry.id, job: job.job, mac: mac)
+        } else {
+            let state: MacWire.State = try await get("/api/state", mac: mac)
+            take(state)
+        }
+        streaming = (mac, expected, expected == nil, false)
+        startPolling()
+        return try await listen(mac)
+    }
+
+    /// The stream of what the Mac plays: AAC in ADTS frames, endless. Opening it mutes the Mac's speakers.
+    func listen(_ mac: MacInfo? = nil) async throws -> (url: URL, headers: [String: String]) {
+        guard let mac = mac ?? streaming?.mac ?? current else { throw Failure.noMac }
+        let route = try await route(for: mac)
+        let url = makeRequest("/api/stream", query: [URLQueryItem(name: "format", value: "aac"), URLQueryItem(name: "client", value: clientID)],
+                          mac: mac, route: route).url!
+        return (url, [Self.keyHeader: mac.key])
+    }
+
+    /// The play job ends only once the Mac knows the key, which can take a listen, so the stream starts as soon as the
+    /// Mac plays the song.
+    private func waitForSong(_ id: String, job: String?, mac: MacInfo) async throws {
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
+            let state: MacWire.State = try await get("/api/state", mac: mac)
+            if state.song == id {
+                take(state)
+                return
+            }
+            if let job {
+                let status: MacWire.Job = try await get("/api/job/\(job)", mac: mac)
+                if let error = status.error { throw Failure.mac(error) }
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        throw Failure.mac("The Mac didn't start the song")
+    }
+
+    private func take(_ state: MacWire.State) {
+        playback = MacPlayback(song: state.song, title: state.title, playing: state.playing, position: state.position, duration: state.duration,
+                               speed: state.speed, shift: state.shift, at: Date())
+        if let volumes = state.stemVolumes {
+            sentVolumes = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, Float(volumes[$0.name.lowercased()] ?? 1)) })
+        }
+        if var current = streaming, let expected = current.song {
+            if state.song == expected { current.seen = true }
+            streaming = current
+        }
+    }
+
+    private func startPolling() {
+        poller?.cancel()
+        poller = Task {
+            while !Task.isCancelled, let mac = streaming?.mac {
+                if let state: MacWire.State = try? await get("/api/state", mac: mac), !Task.isCancelled { take(state) }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    /// True once, when the song that streams ended on the Mac or the Mac moved on to another song.
+    func streamEnded() -> Bool {
+        guard var current = streaming, !current.ended, let playback else { return false }
+        let moved = current.seen && current.song != nil && playback.song != current.song
+        let finished = !playback.playing && (playback.duration ?? 0) > 1 && (playback.position ?? 0) >= (playback.duration ?? 0) - 0.5
+        guard moved || finished && current.seen else { return false }
+        current.ended = true
+        streaming = current
+        return true
+    }
+
+    /// Stops following the Mac: pauses the song there when asked, and closes this phone's stream, which unmutes the
+    /// Mac's speakers.
+    func endStream(pause: Bool) async {
+        guard let mac = streaming?.mac else { return }
+        streaming = nil
+        poller?.cancel()
+        poller = nil
+        liveTask?.cancel()
+        liveTask = nil
+        pendingLive = (nil, nil)
+        if pause { _ = try? await post("/api/transport", ["action": "pause"], mac: mac) }
+        await leave(mac)
+        playback = nil
+    }
+
+    /// Closes this phone's stream, so the Mac plays aloud again.
+    func leave(_ mac: MacInfo? = nil) async {
+        guard let mac = mac ?? streaming?.mac ?? current else { return }
+        _ = try? await post("/api/leave", ["client": clientID], mac: mac)
+    }
+
+    func send(_ command: RemoteCommand) async {
+        guard let mac = streaming?.mac ?? current else { return }
+        switch command {
+        case .play:
+            moved(playing: true)
+            _ = try? await post("/api/transport", ["action": "play"], mac: mac)
+        case .pause:
+            moved(playing: false)
+            _ = try? await post("/api/transport", ["action": "pause"], mac: mac)
+        case .fromTheStart:
+            moved(to: 0)
+            _ = try? await post("/api/transport", ["action": "start"], mac: mac)
+        case let .seek(seconds):
+            moved(to: seconds)
+            _ = try? await post("/api/transport", ["action": "seek", "seconds": max(0, seconds)], mac: mac)
+        case let .semitones(value):
+            pendingLive.key = value
+            sendLiveSoon(mac)
+        case let .speed(value):
+            pendingLive.speed = value
+            sendLiveSoon(mac)
+        case let .volumes(volumes):
+            for stem in Stem.allCases {
+                let volume = volumes[stem] ?? 1
+                guard abs(volume - (sentVolumes[stem] ?? 1)) > 0.001 else { continue }
+                sentVolumes[stem] = volume
+                _ = try? await post("/api/volume", ["stem": stem.name.lowercased(), "volume": Double((volume * 100).rounded() / 100)], mac: mac)
+            }
+        case let .loop(range):
+            let body: [String: Any] = range.map { ["action": "set", "start": $0.lowerBound, "end": $0.upperBound] } ?? ["action": "clear"]
+            _ = try? await post("/api/loop", body, mac: mac)
+        }
+    }
+
+    /// A drag of the key or tempo control sends many values: only the last one in a quarter second goes to the Mac.
+    private func sendLiveSoon(_ mac: MacInfo) {
+        guard liveTask == nil else { return }
+        liveTask = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            let live = pendingLive
+            pendingLive = (nil, nil)
+            liveTask = nil
+            guard !Task.isCancelled else { return }
+            var body: [String: Any] = [:]
+            if let key = live.key { body["key"] = key > 0 ? "+\(key)" : "\(key)" }
+            if let speed = live.speed { body["speed"] = (speed * 100).rounded() / 100 }
+            guard !body.isEmpty else { return }
+            _ = try? await post("/api/live", body, mac: mac)
+        }
+    }
+
+    /// Moves the playback ahead of the Mac's next answer, so the time on screen doesn't jump back.
+    private func moved(to seconds: TimeInterval? = nil, playing: Bool? = nil) {
+        guard var current = playback else { return }
+        if let seconds {
+            current.position = seconds
+        } else {
+            current.position = current.heard(output: nil)
+        }
+        if let playing { current.playing = playing }
+        current.at = Date()
+        playback = current
+    }
+
+    /// The song that the Mac plays from another app, which can only stream.
+    func nowPlaying() async -> Song? {
+        guard let mac = current, let state: MacWire.State = try? await get("/api/state", mac: mac) else { return nil }
+        // A song of the Mac's folders is in the library already.
+        guard state.song == nil, let title = state.title, !title.isEmpty else { return nil }
+        let app = state.app ?? state.sourceApp ?? mac.name
+        return Song(id: "stream:\(mac.id):\(app):\(title)", source: .macStream(macID: mac.id), title: title, artist: state.artist ?? app, album: app,
+                    trackNumber: 0, discNumber: 1, duration: state.duration ?? 0, size: 0, key: state.key, bpm: state.bpm)
+    }
+
+    // MARK: Links
+
+    func download(link: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        guard let mac = current else { throw Failure.noMac }
+        var job: MacWire.Job = try await post("/api/open", ["link": link.absoluteString, "mode": "file"], mac: mac)
+        guard let id = job.job else { throw Failure.mac(job.error ?? "The Mac couldn't download the link") }
+        progress(0)
+        let deadline = Date().addingTimeInterval(15 * 60)
+        while !job.done {
+            guard Date() < deadline else { throw Failure.mac("The download took too long") }
+            try await Task.sleep(for: .milliseconds(500))
+            job = try await get("/api/job/\(id)", mac: mac)
+            if let value = job.progress { progress(min(1, value) * 0.8) }
+        }
+        if let error = job.error { throw Failure.mac(error) }
+        guard let file = job.file else { throw Failure.mac("The Mac couldn't download the link") }
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("link-\(UUID().uuidString)")
+        let (result, _) = try await transfer(mac) { [self] route in
+            try await MacTransfer.download(makeRequest(file, mac: mac, route: route), to: temporary) { p in progress(0.8 + p * 0.2) }
+        }
+        var name = Self.fileName(result.response) ?? (link.lastPathComponent.isEmpty ? "Song.m4a" : link.lastPathComponent)
+        name = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        if name.hasPrefix(".") { name = "Song" + name }
+        let target = Self.unique(Library.folder.appendingPathComponent(name))
+        try FileManager.default.moveItem(at: temporary, to: target)
+        await AppModel.shared?.library.scanLocal()
+        progress(1)
+        return target
+    }
+
+    /// The name in `Content-Disposition: inline; filename*=UTF-8''Song%20Name.m4a`.
+    nonisolated static func fileName(_ response: HTTPURLResponse) -> String? {
+        guard let header = response.value(forHTTPHeaderField: "Content-Disposition") else { return nil }
+        for part in header.split(separator: ";").map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            if part.lowercased().hasPrefix("filename*=") {
+                let value = part.dropFirst("filename*=".count)
+                let encoded = value.range(of: "''").map { String(value[$0.upperBound...]) } ?? String(value)
+                if let name = encoded.removingPercentEncoding, !name.isEmpty { return name }
+            } else if part.lowercased().hasPrefix("filename=") {
+                let name = part.dropFirst("filename=".count).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                if !name.isEmpty { return name }
+            }
+        }
+        return nil
+    }
+
+    /// `Song.m4a`, or `Song 2.m4a` when that is taken.
+    nonisolated static func unique(_ url: URL) -> URL {
+        guard FileManager.default.fileExists(atPath: url.path) else { return url }
+        let folder = url.deletingLastPathComponent()
+        let stem = url.deletingPathExtension().lastPathComponent
+        let ext = url.pathExtension
+        var number = 2
+        while true {
+            let candidate = folder.appendingPathComponent(ext.isEmpty ? "\(stem) \(number)" : "\(stem) \(number).\(ext)")
+            if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+            number += 1
+        }
+    }
+
+    // MARK: Folder sync
+
+    func sync() async throws {
+        if let syncTask { return try await syncTask.value }
+        let task = Task { try await runSync() }
+        syncTask = task
+        defer { syncTask = nil }
+        try await task.value
+    }
+
+    private func runSync() async throws {
+        guard let mac = current else { throw Failure.noMac }
+        let remote: MacWire.SyncListing
+        do {
+            remote = try await get("/api/sync", mac: mac)
+        } catch Failure.mac(let text) where text.hasPrefix("No synced folder") {
+            setHasSyncedFolder(false)
+            AppModel.shared?.settings.syncedFolder = nil
+            throw Failure.noSyncedFolder
+        }
+        setHasSyncedFolder(true)
+        if AppModel.shared?.settings.syncedFolder != remote.name { AppModel.shared?.settings.syncedFolder = remote.name }
+        let root = Library.folder
+        var state = SyncState.load()
+        let now = Date()
+        let local = LocalFolder.list(root, known: state.lastLocal)
+        state.tombstones = SyncPlanner.tombstones(previous: state.lastLocal, current: local, tombstones: state.tombstones, now: now)
+        let baseKey = "\(mac.id)/\(remote.name)"
+        let actions = SyncPlanner.plan(local: local, remote: remote.files, localTombstones: Array(state.tombstones.values),
+                                       remoteTombstones: remote.tombstones, base: state.bases[baseKey] ?? [:], macName: mac.name)
+        let remoteFiles = Dictionary(remote.files.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        var failure: Error?
+        for action in actions {
+            guard !Task.isCancelled else { break }
+            do {
+                switch action {
+                case let .upload(path):
+                    try await upload(path, root: root, mac: mac)
+                case let .download(path):
+                    try await fetch(path, modified: remoteFiles[path]?.modified, root: root, mac: mac)
+                case let .deleteLocal(path):
+                    if let url = LocalFolder.resolve(path, in: root) { try? FileManager.default.removeItem(at: url) }
+                case let .deleteRemote(path):
+                    try await post("/api/sync/delete", ["path": path], mac: mac)
+                    // Done its job: a file that comes back to the Mac later comes down again.
+                    state.tombstones[path] = nil
+                case let .conflict(path, keptAs):
+                    try await post("/api/sync/move", ["from": path, "to": keptAs], mac: mac)
+                    try await fetch(keptAs, modified: remoteFiles[path]?.modified, root: root, mac: mac)
+                    try await upload(path, root: root, mac: mac)
+                }
+            } catch {
+                failure = failure ?? error
+            }
+        }
+        // What both sides hold now is the base of the next sync.
+        let after = LocalFolder.list(root, known: Dictionary(local.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a }))
+        let remoteAfter: MacWire.SyncListing = actions.isEmpty ? remote : try await get("/api/sync", mac: mac)
+        let theirs = Dictionary(remoteAfter.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
+        var base: [String: String] = [:]
+        for entry in after where theirs[entry.path] == entry.hash { base[entry.path] = entry.hash }
+        state.bases[baseKey] = base
+        state.lastLocal = Dictionary(after.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        state.tombstones = SyncPlanner.tombstones(previous: [:], current: after, tombstones: state.tombstones, now: now)
+        state.lastSync[baseKey] = now
+        state.save()
+        lastSync = now
+        if !actions.isEmpty { await AppModel.shared?.library.scanLocal() }
+        if let failure { throw failure }
+    }
+
+    private func upload(_ path: String, root: URL, mac: MacInfo) async throws {
+        guard let file = LocalFolder.resolve(path, in: root) else { return }
+        let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0
+        _ = try await transfer(mac) { [self] route in
+            var request = makeRequest("/api/sync/file", method: "PUT", mac: mac, route: route)
+            request.setValue(path.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? path, forHTTPHeaderField: "x-sync-path")
+            request.setValue(String(modified), forHTTPHeaderField: "x-modified")
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            return try await MacTransfer.upload(request, from: file)
+        }
+    }
+
+    private func fetch(_ path: String, modified: Double?, root: URL, mac: MacInfo) async throws {
+        guard let target = LocalFolder.resolve(path, in: root) else { return }
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("sync-\(UUID().uuidString)")
+        _ = try await transfer(mac) { [self] route in
+            try await MacTransfer.download(makeRequest("/api/sync/file", query: [URLQueryItem(name: "path", value: path)], mac: mac, route: route), to: temporary)
+        }
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: target)
+        try FileManager.default.moveItem(at: temporary, to: target)
+        if let modified, modified > 0 {
+            try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: modified)], ofItemAtPath: target.path)
+        }
+    }
+
+    private func setHasSyncedFolder(_ value: Bool) {
+        guard hasSyncedFolder != value else { return }
+        hasSyncedFolder = value
+        defaults.set(value, forKey: "macHasSyncedFolder")
+    }
+
+    // MARK: Schedules
+
+    private func startSchedules() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { MacLink.shared.becameActive() }
+        }
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { MacLink.shared.scheduleBackgroundSync() }
+        }
+        ticker = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { _ in
+            MainActor.assumeIsolated { MacLink.shared.tick() }
+        }
+    }
+
+    private func becameActive() {
+        probeAll()
+        cache.sweep()
+        Task { await refreshSongs() }
+        syncIfDue(after: 60)
+    }
+
+    /// Every 20 seconds while the app is open: how the Macs answer, and a sync every five minutes, also while a song
+    /// plays in the background.
+    private func tick() {
+        let active = UIApplication.shared.applicationState == .active
+        if active { probeAll() }
+        if active || AppModel.shared?.player.isPlaying == true { syncIfDue(after: 300) }
+    }
+
+    private func syncIfDue(after seconds: TimeInterval) {
+        guard current != nil, syncTask == nil, Date().timeIntervalSince(lastSync ?? .distantPast) > seconds else { return }
+        lastSync = Date()
+        Task { try? await sync() }
+    }
+
+    func scheduleBackgroundSync() {
+        guard current != nil, hasSyncedFolder else { return }
+        let request = BGAppRefreshTaskRequest(identifier: Self.syncTaskID)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        Task { try? await BGTaskScheduler.shared.submitTaskRequest(request) }
+    }
+
+    private static var registered = false
+
+    /// iOS takes the task's handler only before the app finishes launching.
+    static func registerBackgroundSync() {
+        guard !registered else { return }
+        registered = true
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: syncTaskID, using: nil) { task in
+            let work = Task { @MainActor in
+                let link = MacLink.shared
+                do {
+                    try await link.sync()
+                    task.setTaskCompleted(success: true)
+                } catch {
+                    task.setTaskCompleted(success: false)
+                }
+                link.scheduleBackgroundSync()
+            }
+            task.expirationHandler = { work.cancel() }
+        }
+    }
+}

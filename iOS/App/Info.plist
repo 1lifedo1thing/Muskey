@@ -56,6 +56,11 @@
 	<array>
 		<string>_muskey._tcp</string>
 	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Muskey finds your Macs that run Muskey on this network.</string>
 	<key>NSCameraUsageDescription</key>

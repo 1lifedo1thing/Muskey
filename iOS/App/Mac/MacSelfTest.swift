@@ -1,0 +1,237 @@
+import Foundation
+
+/// Steps of an end-to-end test against a real Mac, one per launch: `--mac-selftest=<step>` with `--mac-pair=<link>`
+/// for `pair` and `--mac-link=<url>` for `download`. Each step writes what it saw to Library/Caches/mac-selftest.log
+/// and ends with a `DONE <step>` line. The Mac's side is checked from outside, between the steps.
+@MainActor
+enum MacSelfTest {
+    static func startIfAsked() {
+        guard let step = value("--mac-selftest=") else { return }
+        Task { @MainActor in
+            var tries = 0
+            while AppModel.shared == nil, tries < 100 {
+                tries += 1
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard let model = AppModel.shared else { return log("FAIL no model") }
+            log("STEP \(step)")
+            do {
+                try await run(step, model: model, link: MacLink.shared)
+            } catch {
+                log("FAIL \(error.localizedDescription)")
+            }
+            log("DONE \(step)")
+        }
+    }
+
+    private static func value(_ prefix: String) -> String? {
+        ProcessInfo.processInfo.arguments.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+    }
+
+    static var logURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("mac-selftest.log")
+    }
+
+    static func log(_ line: String) {
+        let text = String(format: "%.3f ", Date().timeIntervalSince1970) + line + "\n"
+        print(text, terminator: "")
+        if let handle = try? FileHandle(forWritingTo: logURL) {
+            handle.seekToEndOfFile()
+            handle.write(Data(text.utf8))
+            try? handle.close()
+        } else {
+            try? Data(text.utf8).write(to: logURL)
+        }
+    }
+
+    private static func waitUntil(_ seconds: Double, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return condition()
+    }
+
+    private static func describe(_ song: Song) -> String {
+        let melody = song.melodyLow.map { low in "\(low)-\(song.melodyHigh ?? 0)" } ?? "-"
+        return "\(song.title) | \(song.artist) | \(song.album) | track \(song.trackNumber) disc \(song.discNumber) | "
+            + String(format: "%.1f s", song.duration) + " | \(song.size) bytes | key \(song.key ?? "-") | bpm "
+            + (song.bpm.map { String(format: "%.1f", $0) } ?? "-") + " | melody \(melody) | hash \(song.contentHash ?? "-")"
+    }
+
+    private static func macState(_ link: MacLink) async -> String {
+        guard let state: MacWire.State = try? await link.get("/api/state") else { return "no state" }
+        return "song \(state.song ?? "-") playing \(state.playing) shift \(state.shift) speed \(state.speed) position "
+            + String(format: "%.1f", state.position ?? -1) + " listeners \(state.listeners ?? -1)"
+    }
+
+    private static func song(_ title: String, _ model: AppModel, _ link: MacLink) async throws -> Song {
+        let songs = try await link.songs()
+        model.library.macSongs = songs
+        guard let song = songs.first(where: { $0.title == title }) else { throw MacLink.Failure.mac("no song named \(title)") }
+        return song
+    }
+
+    private static func run(_ step: String, model: AppModel, link: MacLink) async throws {
+        switch step {
+        case "pair":
+            guard let text = value("--mac-pair="), let url = URL(string: text) else { throw MacLink.Failure.mac("no --mac-pair") }
+            let mac = try await link.pair(with: url)
+            log("paired \(mac.name) id \(mac.id) addresses \(mac.addresses.count) https \(mac.https) port \(mac.port)")
+            log("status \(link.status(of: mac)) macs \(link.macs.count) current \(link.current?.name ?? "-")")
+
+        case "status":
+            _ = await waitUntil(5) { link.current.map { link.discovery.found[$0.id] != nil } ?? false }
+            for mac in link.macs {
+                let route = await link.probe(mac)
+                let bonjour = link.discovery.found[mac.id].map { "\($0.name) at \($0.host):\($0.port)" } ?? "not found"
+                log("mac \(mac.name) status \(link.status(of: mac)) bonjour \(bonjour) route \(route?.base.absoluteString ?? "-") local \(route?.local ?? false)")
+            }
+
+        case "library":
+            let songs = try await link.songs()
+            log("songs \(songs.count)")
+            for song in songs.sorted(by: { $0.title < $1.title }) { log("song " + describe(song)) }
+            await link.refreshSongs()
+            log("library macSongs \(model.library.macSongs.count) albums \(model.library.artists.flatMap(\.albums).count)")
+            var seen: Set<String> = []
+            for song in songs where seen.insert(song.albumID).inserted {
+                let cover = await link.cover(for: song)
+                log("cover \(song.artist) / \(song.album): \(cover.map { "\($0.count) bytes" } ?? "none")")
+            }
+
+        case "copy":
+            let small = try await song("Small Tone", model, link)
+            let seconds = link.estimatedSeconds(forBytes: small.size)
+            log("small \(small.size) bytes estimate " + String(format: "%.2f s", seconds) + " copies first \(MacCopyRule.copiesFirst(size: small.size, limit: Int64(model.settings.sizeLimitMB) * 1_000_000, seconds: seconds, output: link.output, source: small.source))")
+            let start = Date()
+            await model.player.play(small, context: .single)
+            log("played after " + String(format: "%.2f s", Date().timeIntervalSince(start)) + " streaming \(model.player.streaming) playing \(model.player.isPlaying) activity \(model.player.activity.map { "\($0.title) failed \($0.failed)" } ?? "none")")
+            guard let file = link.cachedFile(for: small) else { throw MacLink.Failure.mac("no copy") }
+            log("copy \(file.lastPathComponent) hash matches \(ContentHash.of(file) == small.contentHash) kept \(link.isKept(small))")
+            log("estimate after the copy " + String(format: "%.2f s", link.estimatedSeconds(forBytes: 10_000_000)) + " for 10 MB")
+            try await link.keep(small)
+            log("kept \(link.isKept(small)) file \(link.cachedFile(for: small).map { FileManager.default.fileExists(atPath: $0.path) } ?? false)")
+
+        case "stream":
+            let big = try await song("Big Tone", model, link)
+            log("big \(big.size) bytes, copy delay \(link.copyDelay) s, output \(link.output)")
+            let start = Date()
+            Task { await model.player.play(big, context: .single) }
+            guard await waitUntil(20, { model.player.song?.id == big.id && model.player.streaming && model.player.isPlaying }) else {
+                throw MacLink.Failure.mac("didn't stream: streaming \(model.player.streaming) activity \(String(describing: model.player.activity))")
+            }
+            log("streaming after " + String(format: "%.2f s", Date().timeIntervalSince(start)) + " mac: " + (await macState(link)))
+            // The stream as the engine opens it, read for two seconds.
+            let stream = try await link.listen()
+            var request = URLRequest(url: stream.url)
+            stream.headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
+            let reader = Task { () -> (Int, Bool) in
+                guard let (bytes, _) = try? await URLSession.shared.bytes(for: request) else { return (0, false) }
+                var count = 0
+                var first: [UInt8] = []
+                do {
+                    for try await byte in bytes {
+                        if first.count < 2 { first.append(byte) }
+                        count += 1
+                        if Task.isCancelled { break }
+                    }
+                } catch {}
+                return (count, first.count == 2 && first[0] == 0xFF && first[1] & 0xF0 == 0xF0)
+            }
+            try await Task.sleep(for: .seconds(2))
+            log("mac while the stream is open: " + (await macState(link)))
+            reader.cancel()
+            let (count, adts) = await reader.value
+            log("stream read \(count) bytes in 2 s, ADTS \(adts)")
+            model.player.setSemitones(2)
+            model.player.setSpeed(0.9)
+            // The Mac changes the key once it knows the song's key, which can take a listen.
+            let sent = Date()
+            var applied = false
+            while Date().timeIntervalSince(sent) < 30, model.player.streaming {
+                if let state: MacWire.State = try? await link.get("/api/state"), state.shift == 2, abs(state.speed - 0.9) < 0.001 {
+                    applied = true
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(500))
+            }
+            log("after +2 and 90%: applied \(applied) after " + String(format: "%.1f s", Date().timeIntervalSince(sent)) + ", mac: " + (await macState(link))
+                + " player time " + String(format: "%.1f", model.player.time))
+            guard await waitUntil(90, { !model.player.streaming }) else { throw MacLink.Failure.mac("the copy never took over") }
+            log("switched to the copy after " + String(format: "%.1f s", Date().timeIntervalSince(start)) + " at " + String(format: "%.1f", model.player.time)
+                + " semitones \(model.player.semitones) speed \(model.player.speed) playing \(model.player.isPlaying)")
+            try await Task.sleep(for: .seconds(1.5))
+            log("mac after the switch: " + (await macState(link)))
+
+        case "output":
+            let big = try await song("Big Tone", model, link)
+            link.output = .mac
+            await model.player.play(big, context: .single)
+            _ = await waitUntil(10) { model.player.streaming && model.player.isPlaying }
+            log("output mac: streaming \(model.player.streaming) stream output \(String(describing: model.player.streamOutput)) mac: " + (await macState(link)))
+            model.player.togglePlay()
+            try await Task.sleep(for: .seconds(1.5))
+            log("after pause from the iPhone: playing \(model.player.isPlaying) mac: " + (await macState(link)))
+            model.player.seek(to: 100)
+            try await Task.sleep(for: .seconds(1.5))
+            log("after seek to 100: time " + String(format: "%.1f", model.player.time) + " mac: " + (await macState(link)))
+            model.player.togglePlay()
+            try await Task.sleep(for: .seconds(1.5))
+            link.output = .iPhone
+            _ = await waitUntil(5) { model.player.streamOutput == .iPhone }
+            log("output iPhone: stream output \(String(describing: model.player.streamOutput)) streaming \(model.player.streaming)")
+            await model.endMacStream()
+            model.player.stop()
+
+        case "download":
+            guard let text = value("--mac-link="), let url = URL(string: text) else { throw MacLink.Failure.mac("no --mac-link") }
+            var last = -1.0
+            let file = try await link.download(link: url) { value in
+                Task { @MainActor in
+                    if value - last >= 0.2 || value >= 1 {
+                        last = value
+                        log("download " + String(format: "%.0f%%", value * 100))
+                    }
+                }
+            }
+            let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            log("downloaded \(file.lastPathComponent) \(size) bytes, in the library \(model.library.localSongs.contains { $0.source.path == file.lastPathComponent })")
+
+        case "sync":
+            try await link.sync()
+            log("synced folder \(model.settings.syncedFolder ?? "-")")
+            for entry in LocalFolder.list(Library.folder, known: [:]) { log("iphone \(entry.path) \(entry.hash)") }
+            let remote: MacWire.SyncListing = try await link.get("/api/sync")
+            for entry in remote.files { log("mac \(entry.path) \(entry.hash)") }
+            for tomb in remote.tombstones { log("mac tombstone \(tomb.path)") }
+
+        case "songs":
+            await link.refreshSongs()
+            model.face = .songs
+            log("songs face with \(model.library.allSongs.count) songs, \(model.library.macSongs.count) from the Mac")
+
+        case "remote":
+            guard let mac = link.current else { throw MacLink.Failure.noMac }
+            for address in mac.addresses where MacPairing.isName(address) {
+                guard let base = MacPairing.base(address, mac: mac) else { continue }
+                var request = URLRequest(url: base.appendingPathComponent("api/hello"))
+                request.setValue(mac.key, forHTTPHeaderField: MacLink.keyHeader)
+                request.timeoutInterval = 8
+                do {
+                    let (_, response) = try await URLSession.shared.data(for: request)
+                    log("name \(base.scheme ?? "-") answered \((response as? HTTPURLResponse)?.statusCode ?? 0)")
+                } catch {
+                    log("name \(base.scheme ?? "-") failed: \(error.localizedDescription)")
+                }
+            }
+            let route = await link.probe(mac)
+            log("route \(route?.base.absoluteString ?? "-") local \(route?.local ?? false)")
+            log("songs \(try await link.songs().count)")
+
+        default:
+            throw MacLink.Failure.mac("no step named \(step)")
+        }
+    }
+}
