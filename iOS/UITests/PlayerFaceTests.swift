@@ -151,6 +151,25 @@ final class PlayerFaceTests: XCTestCase {
         XCTAssertFalse(element("lyricsFull").exists)
     }
 
+    // MARK: Waveform
+
+    func testLoopMarksThePartPlayedInHoney() {
+        // The mock song is 197 seconds long, so 12 seconds of it are about 22 points of the waveform.
+        launch("--loop=10-30", "--seek=22", "--paused")
+        let looped = honeyColumns(in: element("waveform"))
+        launch("--seek=22", "--paused")
+        let plain = honeyColumns(in: element("waveform"))
+        XCTAssertGreaterThan(looped, 40, "honey columns with a loop")
+        XCTAssertLessThan(plain, 8, "honey columns without a loop")
+    }
+
+    func testLoopWithoutAnEndMarksWhatThePlayheadPassed() {
+        launch("--loop-start=10", "--seek=22", "--paused")
+        // The hook starts the loop 400 ms after the waveform loads its bars.
+        waitFor { self.value("waveform").contains("loop from") }
+        XCTAssertGreaterThan(honeyColumns(in: element("waveform")), 40)
+    }
+
     // MARK: Song title
 
     func testSwipeOnTitleChangesSong() {
@@ -379,6 +398,38 @@ final class PlayerFaceTests: XCTestCase {
 
     private func value(_ identifier: String) -> String {
         element(identifier).value as? String ?? ""
+    }
+
+    /// How many columns of pixels in the element's screenshot hold honey: at least twelve bright, saturated pixels
+    /// with an amber hue. The honey tips of the columns near the playhead hold fewer than that, and a loop's A tab is
+    /// a line only a few pixels wide, so the count stays low without marked bars.
+    private func honeyColumns(in element: XCUIElement) -> Int {
+        guard let image = element.screenshot().image.cgImage else { return 0 }
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn: Bool = pixels.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return 0 }
+        var columns = 0
+        for x in 0 ..< width {
+            var found = 0
+            for y in 0 ..< height {
+                let i = (y * width + x) * 4
+                let r = Double(pixels[i]) / 255, g = Double(pixels[i + 1]) / 255, b = Double(pixels[i + 2]) / 255
+                let top = max(r, g, b), bottom = min(r, g, b)
+                guard top > 0.55, top - bottom > 0.4 * top, r == top, r > b else { continue }
+                let hue = (g - b) / (r - b)
+                if hue > 0.35, hue < 0.9 { found += 1 }
+                if found >= 12 { break }
+            }
+            if found >= 12 { columns += 1 }
+        }
+        return columns
     }
 
     private func waitFor(timeout: TimeInterval = 4, file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) {

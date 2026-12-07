@@ -1,5 +1,63 @@
+import os
 import SwiftUI
 import UIKit
+
+/// How the waveform draws its columns, in the Metal shader `waveBars`. Only the default (segments, like the lights
+/// of a level meter) shows in a release build; mock launches and debug builds can pick another with
+/// `--wave-style=phosphor|matrix|segments`.
+enum WaveStyle: Float {
+    case phosphor = 0, matrix = 1, segments = 2
+
+    static let current: WaveStyle = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard testable, let name = arguments.first(where: { $0.hasPrefix("--wave-style=") })?.dropFirst(13)
+        else { return .segments }
+        return switch name {
+        case "phosphor": .phosphor
+        case "matrix": .matrix
+        default: .segments
+        }
+    }()
+
+    /// Test flags work in mock launches, and in debug builds so the styles can be compared on real songs.
+    nonisolated static var testable: Bool {
+        #if DEBUG
+            true
+        #else
+            ProcessInfo.processInfo.arguments.contains("--mock")
+        #endif
+    }
+
+    /// The distance between two columns, a whole number of pixels: hairlines for the phosphor, dots for the matrix.
+    func pitch(scale: CGFloat) -> CGFloat {
+        let points: CGFloat = switch self {
+        case .phosphor: 1.34
+        case .matrix: 2.34
+        case .segments: 1.67
+        }
+        return max(2, (points * scale).rounded()) / scale
+    }
+}
+
+/// Counts the frames that the waveform draws and logs them once a second, for `--wave-fps` in mock launches and
+/// debug builds.
+@MainActor
+enum WaveFrames {
+    private static let enabled = WaveStyle.testable && ProcessInfo.processInfo.arguments.contains("--wave-fps")
+    private static let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "Waveform")
+    private static var frames = 0
+    private static var since = Date()
+
+    static func count(_ date: Date) {
+        guard enabled else { return }
+        frames += 1
+        let elapsed = date.timeIntervalSince(since)
+        guard elapsed >= 1 else { return }
+        log.info("waveform \(frames) frames in \(String(format: "%.2f", elapsed)) s")
+        frames = 0
+        since = date
+    }
+}
 
 /// The waveform's bars, its close-up and the fingers on it. The waveform takes the place of a seek bar: a tap or a
 /// slide moves the song there when the finger lifts, a hold of 400 ms and then a slide makes a loop, the A and B tabs
@@ -334,10 +392,15 @@ final class WaveModel {
     }
 }
 
-/// The waveform as bars, the part played in ink and the rest faded, the loop in honey, with the playhead, the loop's
-/// A and B tabs and, while zoomed, the strip of the whole song under it.
+/// The waveform as columns drawn by a Metal shader: the part played in ink and the rest faded, the loop in honey,
+/// a loop without an end yet marked from its start to the playhead, and the glow that the playhead leaves behind it.
+/// Over it sit the playhead, the loop's A and B tabs and, while zoomed, the strip of the whole song under it.
 struct WaveformView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.displayScale) private var scale
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.self) private var environment
     let wave: WaveModel
 
     var body: some View {
@@ -346,20 +409,24 @@ struct WaveformView: View {
         let height: CGFloat = rows >= 3 ? 124 : rows == 2 ? 96 : 64
         let touched = wave.scrub != nil || wave.selection != nil || wave.movingEnd != nil || wave.animating
         let moving = player.isPlaying || touched
-        // The whole song moves the playhead about two points a second, so a few frames a second are enough and the
-        // bars aren't drawn 60 times a second for nothing. Zoomed in, or under a finger, every frame counts.
+        // The glow behind the playhead moves with the song's loudness, which needs about 30 frames a second while the
+        // song plays. With Reduce Motion the whole song moves the playhead about two points a second, so a few frames
+        // a second are enough. Zoomed in, or under a finger, every frame counts.
         let smooth = touched || wave.zoom > 1.001
-        TimelineView(.animation(minimumInterval: smooth ? nil : 1 / 12, paused: !moving)) { context in
+        let interval: Double? = smooth ? nil : reduceMotion ? 1 / 12 : 1 / 30
+        TimelineView(.animation(minimumInterval: interval, paused: !moving)) { context in
             let position = wave.scrub ?? player.engine.currentTime
             let range = wave.viewRange(at: context.date, position: position)
             let zoomed = range.span < player.duration - 0.01
+            let _ = WaveFrames.count(context.date)
             VStack(spacing: 7) {
                 GeometryReader { box in
                     let width = box.size.width
                     let xOf = { (t: TimeInterval) in CGFloat((t - range.from) / range.span) * width }
                     ZStack(alignment: .topLeading) {
-                        Canvas { context, size in
-                            drawBars(context, size: size, range: range, position: position, player: player)
+                        columns(size: box.size, range: range, position: position, player: player, date: context.date)
+                        if let start = wave.loopStart, player.loop == nil {
+                            LoopTab(end: .start, x: xOf(start), width: width, height: box.size.height, selected: false)
                         }
                         if let selection = wave.selection {
                             let a = min(selection.from, selection.to), b = max(selection.from, selection.to)
@@ -388,7 +455,7 @@ struct WaveformView: View {
                     .onChange(of: width) { wave.width = width }
                 }
                 .frame(height: height)
-                ZoomStrip(range: range, position: position, levels: wave.levels, player: player)
+                ZoomStrip(range: range, position: position, levels: wave.levels, pending: wave.loopStart, player: player)
                     .frame(height: 10)
                     .opacity(zoomed ? 1 : 0)
             }
@@ -414,7 +481,11 @@ struct WaveformView: View {
     private var accessibilityValue: String {
         let player = model.player
         var value = "\(timeText(player.time)) of \(timeText(player.duration))"
-        if let loop = player.loop { value += ", loop \(timeText(loop.lowerBound)) to \(timeText(loop.upperBound))" }
+        if let loop = player.loop {
+            value += ", loop \(timeText(loop.lowerBound)) to \(timeText(loop.upperBound))"
+        } else if let start = wave.loopStart {
+            value += ", loop from \(timeText(start))"
+        }
         if wave.zoom > 1.05 { value += ", \(String(format: "%.0f", wave.zoom))x" }
         return value
     }
@@ -431,40 +502,66 @@ struct WaveformView: View {
         }
     }
 
-    private func drawBars(_ context: GraphicsContext, size: CGSize, range: (from: TimeInterval, span: TimeInterval),
-                          position: TimeInterval, player: Player) {
+    /// The columns, through the shader in Waveform.metal.
+    private func columns(size: CGSize, range: (from: TimeInterval, span: TimeInterval), position: TimeInterval,
+                         player: Player, date: Date) -> some View {
+        let style = WaveStyle.current
+        let pitch = style.pitch(scale: scale)
         let duration = player.duration
-        guard duration > 0, size.width > 0 else { return }
-        let count = max(1, Int(size.width / 3))
-        let slot = range.span / Double(count)
-        let played = Int((position / slot).rounded(.down))
-        let first = Int((range.from / slot).rounded(.down)), last = Int(((range.from + range.span) / slot).rounded(.up))
-        let loop = player.loop
-        let xOf = { (t: TimeInterval) in CGFloat((t - range.from) / range.span) * size.width }
-        if let loop {
-            let a = max(0, xOf(loop.lowerBound)), b = min(size.width, xOf(loop.upperBound))
-            if b > a { context.fill(Path(CGRect(x: a, y: 0, width: b - a, height: size.height)), with: .color(Color(Theme.honey).opacity(0.16))) }
-        }
         let rows: [[Float]] = wave.lanes.isEmpty ? [wave.levels] : wave.lanes.map(\.levels)
-        let gap: CGFloat = rows.count > 1 ? 4 : 0
-        let rowHeight = (size.height - gap * CGFloat(rows.count - 1)) / CGFloat(rows.count)
-        let ink = Theme.ink, muted = Theme.muted, honey = Color(Theme.honey)
-        for (index, levels) in rows.enumerated() {
-            let top = CGFloat(index) * (rowHeight + gap)
-            for k in first ..< max(first, last) {
-                let start = Double(k) * slot
-                if start >= duration { break }
-                let level = Self.level(levels, from: start / duration, to: (start + slot) / duration)
-                let bar = level > 0.001 ? max(2, CGFloat(level) * rowHeight) : 0
-                let middle = start + slot / 2
-                let inLoop = loop.map { middle >= $0.lowerBound && middle <= $0.upperBound } ?? false
-                let shown = bar > 0 ? bar : 1.5
-                let color: Color = inLoop ? honey : k < played ? ink : muted
-                let alpha: Double = bar == 0 ? 0.18 : inLoop ? (k < played ? 1 : 0.6) : k < played ? 0.85 : loop != nil ? 0.18 : 0.3
-                let rect = CGRect(x: ((start - range.from) / range.span) * size.width, y: top + (rowHeight - shown) / 2, width: 2, height: shown)
-                context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(color.opacity(alpha)))
+        let grid = Self.columnLevels(rows, width: size.width, range: range, duration: duration, pitch: pitch)
+        let xOf = { (t: TimeInterval) in Float((t - range.from) / max(0.001, range.span) * size.width) }
+        let head: Float = duration > 0 ? xOf(min(position, duration)) : -1000
+        var marks = SIMD4<Float>(head, 0, 0, 0)
+        if let loop = player.loop {
+            marks = SIMD4(head, xOf(loop.lowerBound), xOf(loop.upperBound), 1)
+        } else if let start = wave.loopStart {
+            // The loop has a start and no end yet: it covers what the playhead went through since.
+            marks = SIMD4(head, xOf(min(start, position)), xOf(max(start, position)), 2)
+        }
+        let share = duration > 0 ? position / duration : 0
+        let energy = Self.level(wave.levels, from: share - 0.002, to: share + 0.002)
+        let seconds = Float(date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600))
+        let motion = SIMD4<Float>(seconds, energy, player.isPlaying && !reduceMotion ? 1 : 0, scheme == .dark ? 1 : 0)
+        let shader = ShaderLibrary.waveBars(
+            .float2(size.width, size.height),
+            .floatArray(grid.levels),
+            .float4(Float(grid.columns), Float(rows.count), Float(pitch), Float(grid.offset)),
+            .float4(marks.x, marks.y, marks.z, marks.w),
+            .float4(motion.x, motion.y, motion.z, motion.w),
+            .float(style.rawValue),
+            .float(scale),
+            .color(Color(Theme.ink.resolve(in: environment))),
+            .color(Color(Theme.muted.resolve(in: environment))),
+            .color(Color(Theme.honey))
+        )
+        // The stack around it is taller than the waveform, by the loop's tabs, so the frame is set here.
+        return Rectangle()
+            .fill(.white)
+            .colorEffect(shader)
+            .frame(width: size.width, height: size.height)
+            .allowsHitTesting(false)
+    }
+
+    /// The level of each column, row after row, for columns `pitch` points apart that each stand for the same moment
+    /// of the song while a close-up slides: the first column starts at a multiple of a column's length of time, at
+    /// `offset` points from the left edge. Columns past the end of the song are −1.
+    static func columnLevels(_ rows: [[Float]], width: CGFloat, range: (from: TimeInterval, span: TimeInterval),
+                             duration: TimeInterval, pitch: CGFloat) -> (levels: [Float], columns: Int, offset: CGFloat) {
+        guard width > 0, duration > 0, range.span > 0 else { return ([-1], 1, 0) }
+        let columns = Int(width / pitch) + 2
+        let slot = range.span * Double(pitch / width)
+        let first = (range.from / slot).rounded(.down)
+        let offset = CGFloat((first * slot - range.from) / range.span) * width
+        var levels: [Float] = []
+        levels.reserveCapacity(columns * rows.count)
+        for row in rows {
+            for k in 0 ..< columns {
+                let start = (first + Double(k)) * slot
+                levels.append(start >= duration || start < 0 ? -1 : level(row, from: start / duration, to: (start + slot) / duration))
             }
         }
+        return (levels, columns, offset)
     }
 
     /// The loudest bin between two shares of the song.
@@ -538,6 +635,8 @@ private struct ZoomStrip: View {
     let range: (from: TimeInterval, span: TimeInterval)
     let position: TimeInterval
     let levels: [Float]
+    /// The start of a loop that has no end yet.
+    let pending: TimeInterval?
     let player: Player
 
     var body: some View {
@@ -545,12 +644,13 @@ private struct ZoomStrip: View {
             let duration = player.duration
             guard duration > 0 else { return }
             let count = max(1, Int(size.width / 2))
+            let loop = player.loop ?? pending.map { min($0, position) ... max($0, position) }
             for k in 0 ..< count {
                 let a = Double(k) / Double(count), b = Double(k + 1) / Double(count)
                 let level = WaveformView.level(levels, from: a, to: b)
                 let bar = max(1, CGFloat(level) * size.height)
                 let played = a * duration < position
-                let inLoop = player.loop.map { a * duration >= $0.lowerBound && a * duration <= $0.upperBound } ?? false
+                let inLoop = loop.map { a * duration >= $0.lowerBound && a * duration <= $0.upperBound } ?? false
                 let color: Color = played || inLoop ? Color(Theme.honey) : Theme.muted.opacity(0.3)
                 context.fill(Path(CGRect(x: CGFloat(k) * 2, y: (size.height - bar) / 2, width: 1.2, height: bar)), with: .color(color))
             }

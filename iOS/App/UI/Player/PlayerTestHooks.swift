@@ -7,7 +7,7 @@ import UIKit
 ///     --title=below|cover|top|grooves   --page-turn=slide|tilt|zoom|flip   --seek=40   --shift=2   --relatives   --suggest=3   --loop=10-20
 ///     --repeat   --speed=0.9   --mute=vocals,drums   --solo=vocals   --volume=bass:0.8   --paused   --hot
 ///     --share=0.6   --share-failed   --countdown=2   --activity=copying|failed   --notes   --transcribing=0.4
-///     --transcribe-failed   --zoom=3   --lyrics-unavailable   --lyrics-full   --pinch=1.2   --no-cover   --dock
+///     --transcribe-failed   --zoom=3   --loop-start=10   --wave-style=matrix   --wave-fps   --lyrics-unavailable   --lyrics-full   --pinch=1.2   --no-cover   --dock
 @MainActor
 enum PlayerTestHooks {
     private static let arguments = ProcessInfo.processInfo.arguments
@@ -74,6 +74,11 @@ enum PlayerTestHooks {
             // The waveform loads its bars when it appears, which resets the zoom.
             try? await Task.sleep(for: .milliseconds(400))
             ui.wave.setZoom(zoom, animated: false)
+        }
+        if let start = value("loop-start").flatMap(Double.init) {
+            // A loop started with the Loop button and not ended yet. Loading the bars clears it, as it does the zoom.
+            try? await Task.sleep(for: .milliseconds(400))
+            ui.wave.loopStart = start
         }
         if flag("dock") { model.dockOpen = true }
         if let scale = value("pinch").flatMap(Double.init) { ui.pinch = scale }
