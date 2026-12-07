@@ -116,6 +116,8 @@ enum MacSelfTest {
 
         case "stream":
             let big = try await song("Big Tone", model, link)
+            // A copy from an earlier run would play without a stream.
+            link.cache.remove(big)
             log("big \(big.size) bytes, copy delay \(link.copyDelay) s, output \(link.output)")
             let start = Date()
             Task { await model.player.play(big, context: .single) }

@@ -127,6 +127,14 @@ final class MacCache {
         save()
     }
 
+    /// Removes the copy of `song`, kept or not, with its stems.
+    func remove(_ song: Song) {
+        guard let entry = entries[song.id] else { return }
+        try? FileManager.default.removeItem(at: url(of: entry).deletingLastPathComponent())
+        entries[song.id] = nil
+        save()
+    }
+
     /// Removes the copies that expired, and returns how many.
     @discardableResult
     func sweep(now: Date = Date()) -> Int {
