@@ -78,10 +78,12 @@ final class LiveEngine: AudioEngine {
     private(set) var speed = 1.0
     private(set) var volumes = [Float](repeating: 1, count: Stem.allCases.count)
     private var loop: ClosedRange<TimeInterval>?
-    private var wantsPlay = false
+    private var wantsPlay = false { didSet { if wantsPlay, !oldValue { wakePoller() } } }
     private var resumeAfterInterruption = false
     private var lastEnds: UInt32 = 0
-    private var pending: (seeks: UInt32, renders: UInt64, time: TimeInterval)?
+    private var pending: (seeks: UInt32, renders: UInt64, time: TimeInterval)? { didSet { if pending != nil { wakePoller() } } }
+    /// The poller is in its one-second sleep of a stopped output; a play or a seek wakes it at once.
+    private var pollerSleepsLong = false
     private var generation = 0
     /// The player's song that the engine's song was loaded for.
     private var songID: String?
@@ -587,10 +589,21 @@ final class LiveEngine: AudioEngine {
         poller = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 let busy = self?.tick() ?? false
-                try? await Task.sleep(for: .milliseconds(busy ? 50 : 250))
+                // Once the output has stopped after a pause, nothing changes until the next play or seek, which wake
+                // the poller: a check every second is enough, and the iPhone wakes four times less.
+                let stopped = !busy && (self.map { !$0.wantsPlay && $0.engine?.isRunning != true } ?? true)
+                self?.pollerSleepsLong = stopped
+                try? await Task.sleep(for: .milliseconds(busy ? 50 : stopped ? 1000 : 250), tolerance: .milliseconds(busy ? 10 : 100))
                 if self == nil { return }
             }
         }
+    }
+
+    private func wakePoller() {
+        guard pollerSleepsLong else { return }
+        pollerSleepsLong = false
+        poller?.cancel()
+        startPolling()
     }
 
     /// Takes the core's news: an end, the stems that came, and the moment heard for the stems' threads. Returns

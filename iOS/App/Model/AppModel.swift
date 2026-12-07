@@ -1,6 +1,10 @@
 import AVFoundation
 import Foundation
 import Observation
+import os
+import UIKit
+
+let libraryLog = Logger(subsystem: "com.lowtechguys.Muskey", category: "Library")
 
 /// Which side of the page is up.
 enum Face: Equatable { case player, songs }
@@ -89,8 +93,16 @@ final class SongMemoryStore {
 /// The songs on the iPhone and on the current Mac, grouped the way the songs face and CarPlay show them.
 @MainActor @Observable
 final class Library {
-    var localSongs: [Song] = []
-    var macSongs: [Song] = []
+    var localSongs: [Song] = [] { didSet { songsChanged() } }
+    var macSongs: [Song] = [] { didSet { songsChanged() } }
+    /// Albums grouped under artist names, artists sorted by name, albums by title. Folders of files without tags, often
+    /// named by a date, come after the artists from tags. Built once when the songs change, not on every read: the
+    /// songs face, CarPlay and the player read it many times a second while they draw.
+    private(set) var artists: [(name: String, albums: [Album])] = []
+    /// Every song by id, local songs first, rebuilt with `artists`.
+    private var byID: [String: Song] = [:]
+    /// What the last scan read from each file of the Muskey folder, by path.
+    @ObservationIgnored private var index: [String: ScannedFile]?
     /// Ids of recently played songs, newest first.
     var recentIDs: [String] = [] { didSet { UserDefaults.standard.set(recentIDs, forKey: "recents") } }
     /// Ids in the Queue, in play order.
@@ -104,15 +116,19 @@ final class Library {
 
     var allSongs: [Song] { localSongs + macSongs }
 
-    func song(id: String) -> Song? { allSongs.first { $0.id == id } }
+    func song(id: String) -> Song? { byID[id] }
 
     var recents: [Song] { recentIDs.compactMap { song(id: $0) } }
     var queue: [Song] { queueIDs.compactMap { song(id: $0) } }
 
-    /// Albums grouped under artist names, artists sorted by name, albums by title. Folders of files without tags, often
-    /// named by a date, come after the artists from tags.
-    var artists: [(name: String, albums: [Album])] {
-        let byAlbum = Dictionary(grouping: allSongs, by: \.albumID)
+    private func songsChanged() {
+        let all = allSongs
+        byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        artists = Self.artists(of: all)
+    }
+
+    private static func artists(of songs: [Song]) -> [(name: String, albums: [Album])] {
+        let byAlbum = Dictionary(grouping: songs, by: \.albumID)
         let albums = byAlbum.map { id, songs in
             Album(id: id, title: songs[0].album, artist: songs[0].artist,
                   songs: songs.sorted { ($0.discNumber, $0.trackNumber, $0.title) < ($1.discNumber, $1.trackNumber, $1.title) })
@@ -144,22 +160,94 @@ final class Library {
 
     static let audioExtensions: Set<String> = ["mp3", "m4a", "aac", "wav", "aif", "aiff", "flac", "caf", "alac", "mp4", "m4v", "mov", "ogg", "opus"]
 
-    /// Reads every audio file of the Muskey folder and its tags.
+    /// Lists the audio files of the Muskey folder with their tags. The songs of the last scan show at once from an index
+    /// in Caches, and only the files that are new or changed since are read again, away from the main thread.
     func scanLocal() async {
         scanning = true
+        let started = Date()
         defer { scanning = false }
         let root = Self.folder
-        let files = (FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.fileSizeKey])?.allObjects as? [URL] ?? [])
-            .filter { Self.audioExtensions.contains($0.pathExtension.lowercased()) }
-        var songs: [Song] = []
-        for file in files {
-            let rel = String(file.standardizedFileURL.path.dropFirst(root.standardizedFileURL.path.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            songs.append(await Self.readTags(file, id: "local:" + rel, source: .local(path: rel)))
+        let previous: [String: ScannedFile]
+        if let index {
+            previous = index
+        } else {
+            previous = await Task.detached(priority: .userInitiated) { Self.loadIndex() }.value
+            if localSongs.isEmpty, !previous.isEmpty {
+                localSongs = SongAnalysisStore.shared.apply(to: Self.songs(in: previous))
+                libraryLog.info("Library: \(self.localSongs.count) songs from the index in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+            }
         }
-        localSongs = SongAnalysisStore.shared.apply(to: songs)
+        let (scanned, read) = await Task.detached(priority: .userInitiated) { await Self.scan(root, previous: previous) }.value
+        index = scanned
+        let songs = SongAnalysisStore.shared.apply(to: Self.songs(in: scanned))
+        if songs != localSongs { localSongs = songs }
+        if scanned != previous { Task.detached(priority: .utility) { Self.saveIndex(scanned) } }
+        libraryLog.info("Library: \(self.localSongs.count) songs in \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(read) files read")
     }
 
-    static func readTags(_ file: URL, id: String, source: SongSource) async -> Song {
+    /// What a scan read from one file. A file with the same size and modification date isn't read again.
+    struct ScannedFile: Codable, Equatable, Sendable {
+        var size: Int64
+        var modified: Double
+        var song: Song
+    }
+
+    private nonisolated static var indexURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-index.json")
+    }
+
+    private nonisolated static func loadIndex() -> [String: ScannedFile] {
+        (try? Data(contentsOf: indexURL)).flatMap { try? JSONDecoder().decode([String: ScannedFile].self, from: $0) } ?? [:]
+    }
+
+    private nonisolated static func saveIndex(_ index: [String: ScannedFile]) {
+        try? JSONEncoder().encode(index).write(to: indexURL, options: .atomic)
+    }
+
+    /// The songs in the order of their paths, so the list doesn't change order between scans.
+    private nonisolated static func songs(in index: [String: ScannedFile]) -> [Song] {
+        index.sorted { $0.key < $1.key }.map(\.value.song)
+    }
+
+    /// Lists the folder and reads the tags of new and changed files, four at a time. Returns the new index and how many
+    /// files were read.
+    nonisolated static func scan(_ root: URL, previous: [String: ScannedFile]) async -> ([String: ScannedFile], Int) {
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
+        let rootPath = root.standardizedFileURL.path
+        var scanned: [String: ScannedFile] = [:]
+        var changed: [(file: URL, rel: String, size: Int64, modified: Double)] = []
+        let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys))?.allObjects as? [URL] ?? []
+        for file in files where audioExtensions.contains(file.pathExtension.lowercased()) {
+            let values = try? file.resourceValues(forKeys: keys)
+            guard values?.isRegularFile != false else { continue }
+            let rel = String(file.standardizedFileURL.path.dropFirst(rootPath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let size = Int64(values?.fileSize ?? 0)
+            let modified = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
+            if let known = previous[rel], known.size == size, known.modified == modified {
+                scanned[rel] = known
+            } else {
+                changed.append((file, rel, size, modified))
+            }
+        }
+        await withTaskGroup(of: (String, ScannedFile).self) { group in
+            var next = changed.makeIterator()
+            func add() {
+                guard let item = next.next() else { return }
+                group.addTask {
+                    let song = await readTags(item.file, id: "local:" + item.rel, source: .local(path: item.rel))
+                    return (item.rel, ScannedFile(size: item.size, modified: item.modified, song: song))
+                }
+            }
+            for _ in 0 ..< 4 { add() }
+            while let (rel, file) = await group.next() {
+                scanned[rel] = file
+                add()
+            }
+        }
+        return (scanned, changed.count)
+    }
+
+    nonisolated static func readTags(_ file: URL, id: String, source: SongSource) async -> Song {
         let asset = AVURLAsset(url: file)
         var title = file.deletingPathExtension().lastPathComponent
         var artist = "", album = ""
@@ -550,7 +638,11 @@ final class Player {
         ticker?.cancel()
         ticker = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(100))
+                // Ten times a second while the song moves and the screen shows it; less often when nothing moves or
+                // only the lock screen, CarPlay and the Live Activity read the time, so the iPhone wakes less.
+                let moving = self.map { $0.isPlaying || $0.streaming } ?? false
+                let shown = UIApplication.shared.applicationState == .active
+                try? await Task.sleep(for: .milliseconds(moving ? (shown ? 100 : 250) : 500), tolerance: .milliseconds(moving ? 20 : 100))
                 guard let self else { return }
                 let t = self.engine.currentTime
                 if self.streaming || abs(t - self.time) > 0.05 || self.isPlaying != self.engine.isPlaying { self.refresh() }
