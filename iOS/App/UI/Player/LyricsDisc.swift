@@ -13,7 +13,7 @@ struct LyricsDisc: View {
         ZStack {
             switch model.lyrics {
             case let .ready(lines, credit, _):
-                LyricsLines(lines: lines, size: size)
+                LyricsLines(lines: lines, size: size, credited: credit != nil)
                 if let credit {
                     VStack {
                         Spacer()
@@ -86,6 +86,8 @@ private struct LyricsLines: View {
     @Environment(AppModel.self) private var model
     let lines: [LyricLine]
     let size: CGFloat
+    /// The credit pill sits at the bottom of the disc, so the lines fade out above it instead of running under it.
+    var credited = false
 
     var body: some View {
         let current = model.currentLyric.index
@@ -121,10 +123,10 @@ private struct LyricsLines: View {
         .mask {
             // The lines fade out towards the top and the bottom of the disc.
             LinearGradient(stops: [
-                .init(color: .clear, location: 0.04),
-                .init(color: .black, location: 0.3),
-                .init(color: .black, location: 0.7),
-                .init(color: .clear, location: 0.96),
+                .init(color: .clear, location: 0.12),
+                .init(color: .black, location: 0.36),
+                .init(color: .black, location: credited ? 0.62 : 0.7),
+                .init(color: .clear, location: credited ? 0.82 : 0.96),
             ], startPoint: .top, endPoint: .bottom)
         }
         .clipShape(.circle)
