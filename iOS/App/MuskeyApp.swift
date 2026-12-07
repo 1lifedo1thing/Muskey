@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 enum Services {
     static func start() {
         guard AppModel.shared == nil else { return }
+        defer { if let model = AppModel.shared { NowPlayingHub.start(model) } }
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--mock") {
             AppModel.shared = MockServices.model(scenario: args.first { $0.hasPrefix("--scenario=") }.map { String($0.dropFirst(11)) })

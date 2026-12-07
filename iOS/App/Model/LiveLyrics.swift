@@ -10,6 +10,10 @@ struct LiveLyricsAttributes: ActivityAttributes {
         /// Key shift label, like "+2", empty at 0.
         var shift: String
         var playing: Bool
+        /// The song that plays now, shown before the first line and for songs without lyrics. The attributes only
+        /// hold the song the activity started with, and the activity lasts the whole drive.
+        var title: String = ""
+        var artist: String = ""
     }
 
     var title: String

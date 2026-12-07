@@ -51,6 +51,7 @@ targets:
         group: Mac
       - path: ../Sources/TestFlags.swift
         group: Mac
+      - path: LiveActivity/LyricsActivityViews.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey
