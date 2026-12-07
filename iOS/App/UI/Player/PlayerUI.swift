@@ -1,0 +1,140 @@
+import SwiftUI
+import UIKit
+
+/// State of the player face that only the screen needs: how the ring names its keys, the countdown, the spin of the
+/// record, Share, the dock, Transcribe and the notes. The song's own state lives in `Player`.
+@MainActor @Observable
+final class PlayerUI {
+    /// The ring shows the relatives of its keys, after a flick.
+    var ringRelatives = false
+    /// The key that plays is named in the other mode, since it was picked while the ring showed the relatives. The
+    /// notes are the same; only the name changes.
+    var relative = false
+    /// Seconds left before From the start rewinds the song: 3, 2, 1.
+    var countdown: Int?
+    @ObservationIgnored private var countdownTask: Task<Void, Never>?
+    /// The turn of the record, kept across pauses.
+    var spin = RecordSpin()
+    /// A finger is on the record, which dims and blurs the cover more.
+    var hot = false
+    var share: ShareState = .idle
+    /// How far the dock is open, from 0 for the floating transport to 1 for the sheet of tempo and instruments.
+    var dock: CGFloat = 0
+    var transcribe: TranscribeState = .idle
+    @ObservationIgnored var transcribeTask: Task<Void, Never>?
+    /// Transcribed notes, shown in place of the record.
+    var notes: NotesSheet?
+    /// The waveform's bars, zoom and touches.
+    let wave = WaveModel()
+    var cover: UIImage?
+    var glow: (vivid: Color, average: Color)?
+    /// The side that the record left from, for the slide to the lyrics and back: -1 left, 1 right.
+    var slide: CGFloat = -1
+    /// Settings that screenshots and UI tests freeze in place (see PlayerTestHooks).
+    @ObservationIgnored var frozenShare = false
+
+    // MARK: From the start
+
+    /// Counts 3, 2, 1 over the record while the song plays on, then rewinds it to its start with the backspin, as
+    /// the Mac's karaoke does before it starts a song over. A second double tap stops the countdown.
+    func fromTheStart(_ player: Player) {
+        if countdownTask != nil {
+            cancelCountdown()
+            return
+        }
+        countdownTask = Task { [weak self] in
+            for second in [3, 2, 1] {
+                guard let self, !Task.isCancelled else { return }
+                withAnimation(.snappy(duration: 0.3)) { self.countdown = second }
+                Haptics.tick()
+                try? await Task.sleep(for: .seconds(1))
+            }
+            guard let self, !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) { self.countdown = nil }
+            self.countdownTask = nil
+            self.spin.backspin()
+            Haptics.flip()
+            player.fromTheStart()
+        }
+    }
+
+    func cancelCountdown() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        withAnimation(.easeOut(duration: 0.2)) { countdown = nil }
+    }
+
+    /// A new song starts with the ring in the song's own mode, the record and no notes.
+    func songChanged() {
+        ringRelatives = false
+        relative = false
+        notes = nil
+        transcribeTask?.cancel()
+        transcribe = .idle
+        cancelCountdown()
+        if !frozenShare { share = .idle }
+    }
+}
+
+enum ShareState: Equatable {
+    case idle
+    case rendering(Double)
+    case failed
+}
+
+enum TranscribeState: Equatable {
+    case idle
+    case working(Double)
+    case failed
+}
+
+/// The notes of one instrument, which take the record's place.
+struct NotesSheet: Equatable {
+    var stem: Stem
+    var notes: [Note]
+}
+
+/// The record's angle: it turns once every 7 seconds while the song plays (faster or slower with the tempo), keeps its
+/// angle through a pause, and spins back with the backspin of a rewind.
+struct RecordSpin {
+    var base: Double = 0
+    var since: Date?
+    var rate: Double = 1
+    var backAt: Date?
+
+    static let backspinTurn = 468.0
+    static let backspinDuration = 0.9
+    /// The backspin starts fast and slows to a stop, like the web remote's `cubic-bezier(0.12, 0.8, 0.3, 1)`.
+    static let backspinCurve = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.12, y: 0.8), endControlPoint: UnitPoint(x: 0.3, y: 1))
+
+    private func turned(at date: Date) -> Double {
+        base + (since.map { date.timeIntervalSince($0) * 360 / 7 * rate } ?? 0)
+    }
+
+    func angle(at date: Date) -> Double {
+        var angle = turned(at: date)
+        if let backAt {
+            let t = min(1, max(0, date.timeIntervalSince(backAt) / Self.backspinDuration))
+            angle -= Self.backspinTurn * Self.backspinCurve.value(at: t)
+        }
+        return angle
+    }
+
+    func backspinning(at date: Date) -> Bool {
+        backAt.map { date.timeIntervalSince($0) < Self.backspinDuration } ?? false
+    }
+
+    mutating func set(playing: Bool, rate: Double, at date: Date = .now) {
+        base = turned(at: date)
+        since = playing ? date : nil
+        self.rate = rate
+    }
+
+    mutating func backspin(at date: Date = .now) {
+        if let backAt {
+            let t = min(1, max(0, date.timeIntervalSince(backAt) / Self.backspinDuration))
+            base -= Self.backspinTurn * Self.backspinCurve.value(at: t)
+        }
+        backAt = date
+    }
+}

@@ -1,0 +1,238 @@
+import SwiftUI
+
+extension Stem {
+    /// The hue of the instrument's circle, as in the HUD and the web remote.
+    var hue: Double {
+        switch self {
+        case .bass: 70
+        case .drums: 45
+        case .guitar: 95
+        case .piano: 30
+        case .vocals: 20
+        case .winds: 82
+        case .other: 58
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .bass: "hifispeaker.fill"
+        case .drums: "metronome.fill"
+        case .guitar: "guitars.fill"
+        case .piano: "pianokeys"
+        case .vocals: "music.mic"
+        case .winds: "wind"
+        case .other: "music.quarternote.3"
+        }
+    }
+}
+
+/// Instruments, as the HUD's circles with a volume ring like its halo: a slide up or down sets the volume from 0 to
+/// 150%, a tap mutes or plays, a double tap sets 100%, and a long press plays that instrument alone.
+struct InstrumentsSection: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack {
+                SectionLabel(text: "Instruments")
+                Spacer()
+            }
+            .frame(minHeight: 30)
+            .padding(.horizontal, 2)
+            HStack(spacing: 0) {
+                ForEach(Stem.displayOrder) { stem in
+                    StemCircle(stem: stem)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+}
+
+private struct StemCircle: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
+    let stem: Stem
+    @State private var press: Press?
+    @State private var hold: Task<Void, Never>?
+    @State private var tappedAt: Date?
+
+    private struct Press {
+        var y: CGFloat
+        var volume: Float
+        var sliding = false
+        var solo = false
+    }
+
+    var body: some View {
+        let player = model.player
+        let volume = player.volumes[stem] ?? 1
+        let muted = volume < 0.01
+        let adjusting = press?.sliding == true
+        let dark = scheme == .dark
+        let arc = Color(Theme.oklch(0.72, 0.14, stem.hue))
+        VStack(spacing: 3) {
+            ZStack {
+                Circle()
+                    .trim(from: 0, to: 0.75)
+                    .stroke(Theme.ink.opacity(0.1), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(135))
+                Circle()
+                    .trim(from: 0, to: 0.75 * CGFloat(min(1.5, volume) / 1.5))
+                    .stroke(muted ? Theme.failed.opacity(0.4) : arc, style: StrokeStyle(lineWidth: adjusting ? 4.5 : 3, lineCap: .round))
+                    .rotationEffect(.degrees(135))
+                    .animation(.snappy(duration: 0.15), value: volume)
+                HundredTick()
+                    .stroke(Theme.ink.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                if !muted, player.isPlaying {
+                    LevelHalo(stem: stem, color: arc)
+                }
+                disc(muted: muted, dark: dark)
+                    .scaleEffect(adjusting ? 1.06 : 1)
+                    .offset(y: adjusting ? -2 : 0)
+            }
+            .padding(3)
+            .frame(width: 48, height: 48)
+            Text(name(volume: volume, muted: muted, adjusting: adjusting))
+                .font(Theme.font(11, adjusting ? .heavy : .semibold))
+                .monospacedDigit()
+                .foregroundStyle(adjusting ? Theme.honeyText : muted ? Theme.muted.opacity(0.55) : Theme.ink)
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .frame(width: 48)
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 0).onChanged(changed).onEnded(ended))
+        .animation(.snappy(duration: 0.15), value: adjusting)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(stem.name)
+        .accessibilityValue("\(Int((volume * 100).rounded()))%")
+        .accessibilityIdentifier("stem-\(stem.name.lowercased())")
+        .accessibilityAdjustableAction { direction in
+            let step: Float = direction == .increment ? 0.1 : -0.1
+            player.setVolume(volume + step, of: stem)
+        }
+    }
+
+    private func name(volume: Float, muted: Bool, adjusting: Bool) -> String {
+        if !muted, adjusting || abs(volume - 1) > 0.001 { return "\(Int((volume * 100).rounded()))%" }
+        return stem.name
+    }
+
+    private func disc(muted: Bool, dark: Bool) -> some View {
+        let background = Color(dark ? Theme.oklch(0.47, 0.085, stem.hue) : Theme.oklch(0.88, 0.08, stem.hue))
+        let glyph = Color(dark ? Theme.oklch(0.9, 0.07, stem.hue) : Theme.oklch(0.45, 0.11, stem.hue))
+        return ZStack {
+            if muted {
+                Circle().fill(Theme.fill)
+                Canvas { context, size in
+                    var stripes = Path()
+                    var x: CGFloat = -size.height
+                    while x < size.width {
+                        stripes.move(to: CGPoint(x: x, y: size.height))
+                        stripes.addLine(to: CGPoint(x: x + size.height, y: 0))
+                        x += 5.5
+                    }
+                    context.stroke(stripes, with: .color(Theme.failed.opacity(0.3)), lineWidth: 1.5)
+                }
+                .clipShape(.circle)
+                Circle().strokeBorder(Theme.failed.opacity(0.28), lineWidth: 2)
+            } else {
+                Circle().fill(background)
+            }
+            Image(systemName: stem.symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(muted ? Theme.muted.opacity(0.5) : glyph)
+        }
+        .frame(width: 35, height: 35)
+    }
+
+    private func changed(_ value: DragGesture.Value) {
+        let player = model.player
+        if press == nil {
+            press = Press(y: value.startLocation.y, volume: player.volumes[stem] ?? 1)
+            hold?.cancel()
+            hold = Task {
+                try? await Task.sleep(for: .milliseconds(450))
+                guard !Task.isCancelled, var current = press, !current.sliding else { return }
+                current.solo = true
+                press = current
+                player.solo(stem)
+                Haptics.flip()
+            }
+        }
+        guard var current = press, !current.solo else { return }
+        if !current.sliding {
+            guard abs(value.translation.height) >= 8 else { return }
+            current.sliding = true
+            current.y = value.location.y
+            hold?.cancel()
+        }
+        press = current
+        // 150 points of travel for 100%, and a catch at 100% on the way through.
+        var next = (max(0, min(1.5, current.volume + Float(current.y - value.location.y) / 150)) * 100).rounded() / 100
+        if abs(next - 1) < 0.03 { next = 1 }
+        let volume = player.volumes[stem] ?? 1
+        guard abs(next - volume) > 0.001 else { return }
+        let crossed = Int((volume * 20).rounded(.down)) != Int((next * 20).rounded(.down)) || next == 1
+        player.setVolume(next, of: stem)
+        if crossed { Haptics.tick() }
+    }
+
+    private func ended(_ value: DragGesture.Value) {
+        hold?.cancel()
+        let tapped = press.map { !$0.sliding && !$0.solo } ?? false
+        press = nil
+        guard tapped else { return }
+        let player = model.player
+        // A second tap within 350 ms sets the instrument back to 100% and playing. The first tap still mutes at once,
+        // since waiting to tell the two apart would delay every tap.
+        if let tappedAt, Date().timeIntervalSince(tappedAt) < 0.35 {
+            self.tappedAt = nil
+            player.setVolume(1, of: stem)
+            Haptics.tick()
+            return
+        }
+        tappedAt = Date()
+        let volume = player.volumes[stem] ?? 1
+        if volume < 0.01 {
+            player.setVolume(1, of: stem)
+        } else {
+            // Every instrument muted plays nothing, so the last one stays on.
+            let others = Stem.allCases.filter { $0 != stem && (player.volumes[$0] ?? 1) > 0.01 }
+            guard !others.isEmpty else { return }
+            player.setVolume(0, of: stem)
+        }
+        Haptics.tick()
+    }
+}
+
+/// The mark at 100% on the volume ring.
+private struct HundredTick: Shape {
+    func path(in rect: CGRect) -> Path {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let radius = rect.width / 2
+        let angle = (135 + 270 / 1.5) * Double.pi / 180
+        var path = Path()
+        path.move(to: CGPoint(x: center.x + cos(angle) * (radius - 2.5), y: center.y + sin(angle) * (radius - 2.5)))
+        path.addLine(to: CGPoint(x: center.x + cos(angle) * (radius + 2.5), y: center.y + sin(angle) * (radius + 2.5)))
+        return path
+    }
+}
+
+/// The instrument's live level, as a soft halo that breathes behind its circle.
+private struct LevelHalo: View {
+    @Environment(AppModel.self) private var model
+    let stem: Stem
+    let color: Color
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
+            let level = CGFloat(model.player.engine.stemLevel(stem))
+            Circle()
+                .fill(color.opacity(0.55 * Double(level)))
+                .frame(width: 35 + 6 * level, height: 35 + 6 * level)
+                .blur(radius: 2)
+        }
+        .allowsHitTesting(false)
+    }
+}

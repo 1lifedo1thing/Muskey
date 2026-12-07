@@ -1,0 +1,117 @@
+import SwiftUI
+import UIKit
+
+/// Launch arguments that put the player face in one state for UI tests and screenshots. They only work together with
+/// `--mock`, so a real launch never reads them.
+///
+///     --title=below|cover|top|grooves   --seek=40   --shift=2   --relatives   --suggest=3   --loop=10-20
+///     --repeat   --speed=0.9   --mute=vocals,drums   --solo=vocals   --volume=bass:0.8   --paused   --hot
+///     --share=0.6   --share-failed   --countdown=2   --activity=copying|failed   --notes   --transcribing=0.4
+///     --transcribe-failed   --zoom=3   --lyrics-unavailable   --no-cover   --dock
+@MainActor
+enum PlayerTestHooks {
+    private static let arguments = ProcessInfo.processInfo.arguments
+    static var active: Bool { arguments.contains("--mock") }
+
+    private static func value(_ name: String) -> String? {
+        guard active else { return nil }
+        return arguments.first { $0.hasPrefix("--\(name)=") }.map { String($0.dropFirst(name.count + 3)) }
+    }
+
+    private static func flag(_ name: String) -> Bool { active && arguments.contains("--\(name)") }
+
+    static func apply(model: AppModel, ui: PlayerUI) async {
+        guard active else { return }
+        if let place = value("title").flatMap(SongTitlePlace.init(rawValue:)) { model.settings.songTitle = place }
+
+        // The mock song starts in a task of its own, so wait for it before changing it.
+        let player = model.player
+        for _ in 0 ..< 60 where player.song == nil {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard player.song != nil else { return }
+
+        if let seconds = value("seek").flatMap(Double.init) { player.seek(to: seconds) }
+        if let shift = value("shift").flatMap(Int.init) { player.setSemitones(shift) }
+        if flag("relatives") { ui.ringRelatives = true }
+        if let shift = value("suggest").flatMap(Int.init) { model.suggestedShift = shift }
+        if let loop = value("loop") {
+            let ends = loop.split(separator: "-").compactMap { Double($0) }
+            if ends.count == 2, ends[0] < ends[1] { player.setLoop(ends[0] ... ends[1]) }
+        }
+        if flag("repeat") { player.repeatSong = true }
+        if let speed = value("speed").flatMap(Double.init) { player.setSpeed(speed) }
+        for name in value("mute")?.split(separator: ",") ?? [] {
+            if let stem = stem(named: String(name)) { player.setVolume(0, of: stem) }
+        }
+        for pair in value("volume")?.split(separator: ",") ?? [] {
+            let parts = pair.split(separator: ":")
+            if parts.count == 2, let stem = stem(named: String(parts[0])), let volume = Float(parts[1]) { player.setVolume(volume, of: stem) }
+        }
+        if let stem = value("solo").flatMap(stem(named:)) { player.solo(stem) }
+        if flag("paused"), player.isPlaying { player.togglePlay() }
+        if flag("hot") { ui.hot = true }
+        if let share = value("share").flatMap(Double.init) {
+            ui.frozenShare = true
+            ui.share = .rendering(share)
+        }
+        if flag("share-failed") {
+            ui.frozenShare = true
+            ui.share = .failed
+        }
+        if let seconds = value("countdown").flatMap(Int.init) { ui.countdown = seconds }
+        switch value("activity") {
+        case "copying": player.setActivity(.init(title: "Copying", progress: 0.4))
+        case "failed": player.setActivity(.init(title: player.song?.title ?? "", progress: nil, failed: true))
+        default: break
+        }
+        if let progress = value("transcribing").flatMap(Double.init) { ui.transcribe = .working(progress) }
+        if flag("transcribe-failed") { ui.transcribe = .failed }
+        if flag("notes"), let notes = try? await MockNotes().transcribe(URL(filePath: "/dev/null"), stem: .vocals, range: nil, progress: { _ in }) {
+            ui.notes = NotesSheet(stem: .vocals, notes: notes)
+        }
+        if let zoom = value("zoom").flatMap(Double.init) {
+            // The waveform loads its bars when it appears, which resets the zoom.
+            try? await Task.sleep(for: .milliseconds(400))
+            ui.wave.setZoom(zoom, animated: false)
+        }
+        if flag("dock") { model.dockOpen = true }
+        if flag("lyrics-unavailable") {
+            // Mock lyrics answer after 200 ms; the state is set once they did.
+            try? await Task.sleep(for: .milliseconds(400))
+            model.lyrics = .unavailable
+        }
+    }
+
+    private static func stem(named name: String) -> Stem? {
+        Stem.allCases.first { $0.name.lowercased() == name.lowercased() }
+    }
+
+    /// Mocks have no artwork, so each album gets a made-up cover of soft colour fields, for the glow and the label.
+    static func mockCover(for song: Song) -> UIImage? {
+        guard active, !flag("no-cover") else { return nil }
+        var hash: UInt64 = 1_469_598_103_934_665_603
+        for byte in song.albumID.utf8 { hash = (hash ^ UInt64(byte)) &* 1_099_511_628_211 }
+        let hue = Double(hash % 360)
+        let size = CGSize(width: 600, height: 600)
+        return UIGraphicsImageRenderer(size: size).image { renderer in
+            let context = renderer.cgContext
+            let colors = [Theme.oklch(0.42, 0.09, hue).cgColor, Theme.oklch(0.7, 0.12, (hue + 40).truncatingRemainder(dividingBy: 360)).cgColor] as CFArray
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+            }
+            Theme.oklch(0.86, 0.1, (hue + 200).truncatingRemainder(dividingBy: 360), 0.75).setFill()
+            context.fillEllipse(in: CGRect(x: 330, y: 70, width: 200, height: 200))
+            Theme.oklch(0.25, 0.05, hue, 0.55).setFill()
+            context.fill(CGRect(x: 0, y: 400, width: size.width, height: 200))
+            Theme.oklch(0.95, 0.03, hue, 0.35).setStroke()
+            context.setLineWidth(6)
+            for i in 0 ..< 5 {
+                let y = 430 + CGFloat(i) * 32
+                context.move(to: CGPoint(x: 0, y: y))
+                context.addCurve(to: CGPoint(x: size.width, y: y - 20), control1: CGPoint(x: 200, y: y - 40), control2: CGPoint(x: 400, y: y + 30))
+            }
+            context.strokePath()
+        }
+    }
+}

@@ -1,0 +1,371 @@
+import SwiftUI
+
+/// The dock: the floating glass transport at the bottom, which its handle opens into the sheet of tempo, instruments
+/// and Transcribe. Only the handle opens and closes it, by a tap or by following a finger.
+struct Dock: View {
+    @Environment(AppModel.self) private var model
+    let ui: PlayerUI
+    let safeBottom: CGFloat
+    /// Height of the face between the top of the safe area and its bottom, for the room that the open sheet gets.
+    let available: CGFloat
+    @State private var naturalMore: CGFloat = 340
+    @State private var transportHeight: CGFloat = 160
+    @State private var drag: HandleDrag?
+
+    private struct HandleDrag {
+        var startOpen: CGFloat
+        var lastY: CGFloat
+        var lastTime: Date
+        var velocity: CGFloat = 0
+        var moved = false
+    }
+
+    /// The sheet's height: all of it, or the room between the top row and the transport, where it then scrolls.
+    private var moreRoom: CGFloat {
+        max(160, min(naturalMore, available - transportHeight - 124))
+    }
+
+    var body: some View {
+        let open = ui.dock
+        let pad = 12 + 16 * open
+        let corner = 34 * (1 - open)
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 34, bottomLeadingRadius: corner, bottomTrailingRadius: corner,
+                                           topTrailingRadius: 34, style: .continuous)
+        VStack(spacing: 4) {
+            ScrollView(.vertical) {
+                DockSheet(ui: ui)
+                    .padding(.horizontal, pad)
+                    .padding(.top, 4)
+                    .padding(.bottom, 22)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { naturalMore = $0 }
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: open * moreRoom)
+            .opacity(Double(open))
+            .padding(.horizontal, -pad)
+            .allowsHitTesting(open > 0.5)
+            .accessibilityHidden(open < 0.5)
+
+            Transport(ui: ui)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { transportHeight = $0 }
+        }
+        .padding(.top, 24)
+        .padding(.horizontal, pad)
+        .padding(.bottom, 12 + (18 + safeBottom) * open)
+        .background(Theme.background.opacity(0.6 * open), in: shape)
+        .glassEffect(.regular, in: shape)
+        .overlay(alignment: .top) { handle }
+        .padding(.horizontal, 10 * (1 - open))
+        .padding(.bottom, (14 + safeBottom * 0.6) * (1 - open))
+    }
+
+    private var handle: some View {
+        Capsule()
+            .fill(Theme.ink.opacity(0.3))
+            .frame(width: 40, height: 5)
+            .frame(width: 120, height: 26)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .onChanged(dragChanged)
+                    .onEnded(dragEnded)
+            )
+            .accessibilityElement()
+            .accessibilityLabel("Tempo, instruments and notes")
+            .accessibilityValue(model.dockOpen ? "Open" : "Closed")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("dockHandle")
+            .accessibilityAction { setOpen(!model.dockOpen) }
+    }
+
+    private func dragChanged(_ value: DragGesture.Value) {
+        if drag == nil { drag = HandleDrag(startOpen: ui.dock, lastY: value.location.y, lastTime: value.time) }
+        guard var current = drag else { return }
+        let travel = -value.translation.height
+        if !current.moved, abs(travel) < 4 { return }
+        current.moved = true
+        let elapsed = value.time.timeIntervalSince(current.lastTime)
+        if elapsed > 0 { current.velocity = (current.lastY - value.location.y) / elapsed }
+        current.lastY = value.location.y
+        current.lastTime = value.time
+        drag = current
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { ui.dock = max(0, min(1, current.startOpen + travel / moreRoom)) }
+    }
+
+    private func dragEnded(_ value: DragGesture.Value) {
+        guard let current = drag else { return }
+        drag = nil
+        if !current.moved {
+            setOpen(!model.dockOpen)
+            return
+        }
+        let open = abs(current.velocity) > 400 ? current.velocity > 0 : ui.dock > 0.5
+        setOpen(open)
+    }
+
+    private func setOpen(_ open: Bool) {
+        Haptics.tap()
+        model.dockOpen = open
+        withAnimation(.timingCurve(0.3, 0.7, 0.2, 1, duration: 0.34)) { ui.dock = open ? 1 : 0 }
+    }
+}
+
+/// The open part of the dock: Tempo, Instruments and Transcribe.
+private struct DockSheet: View {
+    let ui: PlayerUI
+
+    var body: some View {
+        VStack(spacing: 14) {
+            TempoSection()
+            InstrumentsSection()
+            TranscribeButton(ui: ui)
+        }
+    }
+}
+
+/// A section's name in the open dock, like "Tempo".
+struct SectionLabel: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(Theme.font(13, .semibold))
+            .foregroundStyle(Theme.muted.opacity(0.8))
+    }
+}
+
+/// The waveform, the clocks and the five buttons.
+private struct Transport: View {
+    @Environment(AppModel.self) private var model
+    let ui: PlayerUI
+    @State private var dismissedFailure = false
+
+    var body: some View {
+        let player = model.player
+        let wave = ui.wave
+        VStack(spacing: 4) {
+            WaveformView(wave: wave)
+                .padding(.top, 18)
+            Clocks(wave: wave)
+            HStack {
+                LoopButton(wave: wave)
+                Spacer()
+                RoundButton(systemImage: "gobackward.5", label: "Back 5 seconds", identifier: "back5") {
+                    player.skip(-5)
+                    Haptics.tick()
+                }
+                Spacer()
+                Button {
+                    player.togglePlay()
+                    Haptics.tap()
+                } label: {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(Color(Theme.honeyInk))
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 56, height: 56)
+                        .background(Color(Theme.honey), in: .circle)
+                }
+                .buttonStyle(PressStyle())
+                .disabled(player.song == nil)
+                .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+                .accessibilityIdentifier("playButton")
+                Spacer()
+                RoundButton(systemImage: "goforward.5", label: "Forward 5 seconds", identifier: "forward5") {
+                    player.skip(5)
+                    Haptics.tick()
+                }
+                Spacer()
+                VocalsButton(dismissedFailure: $dismissedFailure)
+            }
+            .padding(.horizontal, 4)
+        }
+        .task(id: player.song?.id) { await wave.load(player: player) }
+        .task(id: laneKey) { await wave.loadLanes(player: player) }
+    }
+
+    /// The lanes change with the stems and with the volumes of the instruments.
+    private var laneKey: String {
+        let player = model.player
+        let volumes = Stem.allCases.map { String(format: "%.2f", player.volumes[$0] ?? 1) }.joined(separator: ",")
+        return "\(player.song?.id ?? "") \(player.stemsState == .ready) \(volumes)"
+    }
+}
+
+/// The elapsed time, the loop and the time left, under the waveform.
+private struct Clocks: View {
+    @Environment(AppModel.self) private var model
+    let wave: WaveModel
+
+    var body: some View {
+        let player = model.player
+        let position = wave.scrub ?? player.time
+        HStack(alignment: .firstTextBaseline) {
+            Text(timeText(position))
+                .frame(minWidth: 44, alignment: .leading)
+            Spacer()
+            if let loop = player.loop {
+                Text("\(timeText(loop.lowerBound)) to \(timeText(loop.upperBound))")
+                    .font(Theme.font(12, .bold))
+                    .foregroundStyle(Theme.honeyText)
+            }
+            Spacer()
+            Text("−" + timeText(max(0, player.duration - position)))
+                .frame(minWidth: 44, alignment: .trailing)
+        }
+        .font(Theme.font(12, .semibold))
+        .monospacedDigit()
+        .foregroundStyle(Theme.muted.opacity(0.8))
+        .accessibilityHidden(true)
+    }
+}
+
+/// A 48-point round button of the transport.
+struct RoundButton: View {
+    let systemImage: String
+    let label: String
+    let identifier: String
+    var size: CGFloat = 24
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: size * 0.86, weight: .medium))
+                .foregroundStyle(Theme.ink)
+                .frame(width: 48, height: 48)
+                .contentShape(.circle)
+        }
+        .buttonStyle(PressStyle(fill: true))
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// Darkens a control a little while a finger is on it, as the web remote's `:active` does.
+struct PressStyle: ButtonStyle {
+    var fill = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(Circle().fill(fill && configuration.isPressed ? Theme.fill : .clear))
+            .brightness(configuration.isPressed && !fill ? -0.05 : 0)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
+/// Loop: starts a loop where the song is, ends it, then clears it, as R does on the Mac. A long press turns Repeat
+/// song on or off, as a long press on the record does.
+private struct LoopButton: View {
+    @Environment(AppModel.self) private var model
+    let wave: WaveModel
+    @State private var pulse = false
+
+    var body: some View {
+        let player = model.player
+        let started = wave.loopStart != nil
+        let on = player.loop != nil
+        Image(systemName: player.repeatSong ? "repeat.1" : "repeat")
+            .font(.system(size: 19, weight: .semibold))
+            .foregroundStyle(on ? Color(Theme.honeyInk) : started || player.repeatSong ? Theme.honeyText : Theme.ink)
+            .frame(width: 48, height: 48)
+            .background {
+                Circle().fill(on ? Color(Theme.honey) : player.repeatSong ? Theme.honeyTint : .clear)
+                if started {
+                    Circle().strokeBorder(Color(Theme.honey), lineWidth: 2)
+                        .opacity(pulse ? 0.35 : 1)
+                        .animation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true), value: pulse)
+                        .onAppear { pulse = true }
+                        .onDisappear { pulse = false }
+                }
+            }
+            .contentShape(.circle)
+            .onTapGesture {
+                wave.pressLoop(player: player)
+                Haptics.tick()
+            }
+            .onLongPressGesture(minimumDuration: 0.5) {
+                withAnimation(.snappy(duration: 0.25)) { player.repeatSong.toggle() }
+                Haptics.flip()
+            }
+            .disabled(player.song == nil)
+            .accessibilityElement()
+            .accessibilityLabel("Loop")
+            .accessibilityValue(on ? "On" : started ? "Started" : "")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("loopButton")
+            .accessibilityAction { wave.pressLoop(player: player) }
+            .accessibilityAction(named: "Repeat song") { player.repeatSong.toggle() }
+    }
+}
+
+/// Vocals turns the singing off or on. The first time, the instruments are separated, and a ring around the button
+/// fills while that runs. A failure turns the button red, and a tap tries again.
+private struct VocalsButton: View {
+    @Environment(AppModel.self) private var model
+    @Binding var dismissedFailure: Bool
+
+    var body: some View {
+        let player = model.player
+        let off = player.vocalsOff
+        let failed: Bool = if case .failed = player.stemsState { !dismissedFailure } else { false }
+        let progress: Double? = if case let .separating(p) = player.stemsState { p } else { nil }
+        ZStack(alignment: .topTrailing) {
+            Button {
+                if failed {
+                    dismissedFailure = false
+                    player.engine.separateStems()
+                } else {
+                    player.toggleVocals()
+                }
+                Haptics.tick()
+            } label: {
+                Image(systemName: off ? "music.mic" : "music.mic")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(failed ? Theme.redText : off ? Color(Theme.honeyInk) : Theme.ink)
+                    .overlay {
+                        if off && !failed {
+                            Rectangle().fill(Color(Theme.honeyInk)).frame(width: 2.2, height: 28).rotationEffect(.degrees(-45))
+                        }
+                    }
+                    .frame(width: 48, height: 48)
+                    .background(Circle().fill(failed ? Theme.redTint : off ? Color(Theme.honey) : .clear))
+                    .overlay {
+                        if let progress {
+                            Circle()
+                                .trim(from: 0, to: max(0.03, progress))
+                                .stroke(Color(Theme.honey), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                                .padding(1.5)
+                                .animation(.linear(duration: 0.15), value: progress)
+                        }
+                    }
+                    .contentShape(.circle)
+            }
+            .buttonStyle(PressStyle(fill: !off))
+            .disabled(player.song == nil)
+            .accessibilityLabel("Vocals")
+            .accessibilityValue(progress.map { "\(Int($0 * 100))%" } ?? (off ? "Off" : ""))
+            .accessibilityIdentifier("vocalsButton")
+
+            if failed {
+                Button {
+                    dismissedFailure = true
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .heavy))
+                        .foregroundStyle(Theme.redText)
+                        .frame(width: 18, height: 18)
+                        .background(Theme.card, in: .circle)
+                }
+                .buttonStyle(.plain)
+                .offset(x: 4, y: -2)
+                .accessibilityLabel("Dismiss")
+            }
+        }
+        .onChange(of: player.song?.id) { dismissedFailure = false }
+    }
+}

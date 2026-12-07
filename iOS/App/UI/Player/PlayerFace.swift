@@ -1,14 +1,195 @@
 import SwiftUI
 
-/// The player face: top row, disc (ring and record or lyrics), song title and dock.
+/// The player face: the top row, the disc with the record or the lyrics inside the circle of fifths, the song title,
+/// and the dock floating over the bottom, as the web remote's song view lays them out.
 struct PlayerFace: View {
     @Environment(AppModel.self) private var model
+    @State private var ui = PlayerUI()
+    /// Room that the closed dock takes at the bottom, which the record stays above.
+    @State private var dockRoom: CGFloat = 230
 
     var body: some View {
-        VStack(spacing: 12) {
-            Text(model.player.song?.title ?? "Nothing playing").font(Theme.font(22, .semibold)).foregroundStyle(Theme.ink)
-            Text(model.player.shiftedKey?.shortName ?? "").font(Theme.font(17)).foregroundStyle(Theme.honeyText)
-            Button("Songs") { model.face = .songs }
+        GeometryReader { space in
+            let safeBottom = space.safeAreaInsets.bottom
+            ZStack(alignment: .top) {
+                VStack(spacing: 0) {
+                    TopRow(ui: ui)
+                        .zIndex(1)
+                    Group {
+                        if let notes = ui.notes {
+                            NotesRoll(sheet: notes)
+                                .padding(.top, 8)
+                                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                        } else {
+                            Stage(ui: ui, fullWidth: space.size.width)
+                                .transition(.opacity)
+                        }
+                    }
+                    .padding(.bottom, dockRoom + 12)
+                }
+                .padding(.horizontal, 16)
+
+                Color.black
+                    .opacity(0.22 * ui.dock)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(ui.dock > 0.5)
+                    .onTapGesture { model.dockOpen = false }
+                    .accessibilityHidden(true)
+
+                // Read before the frame that stretches it to the bottom, so the top is the top of the dock itself.
+                Dock(ui: ui, safeBottom: safeBottom, available: space.size.height)
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.frame(in: .named("face")).minY
+                    } action: { top in
+                        if ui.dock < 0.01 { dockRoom = max(0, space.size.height - top) }
+                    }
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
+
+                ActivityPill()
+                    .padding(.top, 58)
+            }
+            .coordinateSpace(name: "face")
         }
+        .background(Theme.background.ignoresSafeArea())
+        .task(id: model.player.song?.id) { await songChanged() }
+        .onChange(of: model.player.isPlaying, initial: true) { syncSpin() }
+        .onChange(of: model.player.speed) { syncSpin() }
+        .onChange(of: model.dockOpen, initial: true) {
+            withAnimation(.timingCurve(0.3, 0.7, 0.2, 1, duration: 0.34)) { ui.dock = model.dockOpen ? 1 : 0 }
+        }
+        .task { await PlayerTestHooks.apply(model: model, ui: ui) }
+    }
+
+    private func syncSpin() {
+        ui.spin.set(playing: model.player.isPlaying, rate: model.player.speed)
+    }
+
+    /// A new song: the ring goes back to the song's mode, and the cover and its glow load.
+    private func songChanged() async {
+        ui.songChanged()
+        guard let song = model.player.song else {
+            ui.cover = nil
+            ui.glow = nil
+            return
+        }
+        let image = await model.artwork.image(for: song) ?? PlayerTestHooks.mockCover(for: song)
+        guard model.player.song?.id == song.id else { return }
+        let colors = image?.glowColors()
+        withAnimation(.easeInOut(duration: 0.6)) {
+            ui.cover = image
+            ui.glow = colors
+        }
+    }
+}
+
+/// The disc with the title and the key under it, as one group a little above the middle of the room over the dock.
+private struct Stage: View {
+    @Environment(AppModel.self) private var model
+    let ui: PlayerUI
+    let fullWidth: CGFloat
+
+    var body: some View {
+        GeometryReader { space in
+            let below = model.settings.songTitle == .below
+            // The web remote's `min(86cqw, 100cqh - 130px, 340px)`, where the box is the screen less 12 points.
+            let disc = max(160, min(0.86 * (fullWidth - 12), space.size.height - (below ? 130 : 50), 340))
+            RaisedCenter {
+                VStack(spacing: 10) {
+                    Disc(ui: ui, size: disc)
+                    if below {
+                        SongTitle(place: .below)
+                            .padding(.top, 8)
+                    }
+                    KeyChangeRow(ui: ui)
+                }
+            }
+        }
+    }
+}
+
+/// Places its one child a little above the middle: the room above it and below it are as 1 to 1.6.
+private struct RaisedCenter: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        let size = child.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        let free = max(0, bounds.height - size.height)
+        child.place(at: CGPoint(x: bounds.midX, y: bounds.minY + free / 2.6), anchor: .top,
+                    proposal: ProposedViewSize(width: bounds.width, height: size.height))
+    }
+}
+
+/// The key of the song, and the key that plays once it changed, with the reset button before it.
+struct KeyChangeRow: View {
+    @Environment(AppModel.self) private var model
+    let ui: PlayerUI
+
+    var body: some View {
+        let player = model.player
+        let changed = player.semitones != 0 || ui.relative
+        HStack(spacing: 8) {
+            if changed {
+                ResetButton(label: "Reset key") {
+                    ui.relative = false
+                    ui.ringRelatives = false
+                    player.resetKey()
+                    Haptics.tick()
+                }
+                .accessibilityIdentifier("resetKey")
+                .transition(.scale.combined(with: .opacity))
+            }
+            if let key = player.originalKey {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    KeyNameText(key: key, size: 13, weight: .bold)
+                    if changed {
+                        Text("→")
+                        KeyNameText(key: KeySpelling.heard(key, shift: player.semitones, relative: ui.relative), size: 13, weight: .bold)
+                        if player.semitones != 0 {
+                            Text(FifthsRing.label(ofShift: player.semitones))
+                                .font(Theme.font(11, .bold))
+                                .foregroundStyle(Color(Theme.honeyInk))
+                                .padding(.horizontal, 5)
+                                .frame(height: 17)
+                                .background(Color(Theme.honey), in: .rect(cornerRadius: 8))
+                                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
+                        }
+                    }
+                }
+                .font(Theme.font(13, .bold))
+                .foregroundStyle(changed ? Theme.honeyText : Theme.ink)
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(changed ? Theme.honeyTint : Theme.fill, in: .capsule)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("keyPill")
+            }
+        }
+        .frame(minHeight: 28)
+        .animation(.snappy(duration: 0.2), value: changed)
+    }
+}
+
+/// The small round button that resets a value, shown beside it once it changed.
+struct ResetButton: View {
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.counterclockwise")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(Theme.ink)
+                .frame(width: 28, height: 28)
+                .background(Theme.fill, in: .circle)
+                .padding(8)
+                .contentShape(Rectangle())
+                .padding(-8)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }
