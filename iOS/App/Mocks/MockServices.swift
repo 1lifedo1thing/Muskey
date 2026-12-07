@@ -22,6 +22,9 @@ enum MockServices {
         case "empty":
             model.library.localSongs = []
             model.library.macSongs = []
+            (model.mac as? MockMac)?.songList = []
+        case "library":
+            library(model)
         case "playing", nil:
             Task { await model.player.play(songs[0], context: .album(id: songs[0].albumID)) }
         case "songs":
@@ -41,7 +44,7 @@ enum MockServices {
     static let songs: [Song] = {
         func song(_ n: Int, _ title: String, _ artist: String, _ album: String, _ key: String, _ bpm: Double, local: Bool = true) -> Song {
             Song(id: (local ? "local:" : "mac:mock:") + "\(artist)/\(album)/\(n) \(title).m4a",
-                 source: local ? .local(path: "\(artist)/\(album)/\(n) \(title).m4a") : .mac(macID: "mock", songID: "\(artist)/\(album)/\(n) \(title).m4a"),
+                 source: local ? .local(path: "\(artist)/\(album)/\(n) \(title).m4a") : .mac(macID: "mock", songID: "Music/\(artist)/\(album)/\(n) \(title).m4a"),
                  title: title, artist: artist, album: album, trackNumber: n, discNumber: 1, duration: 180 + Double(n * 17 % 60), size: 6_400_000,
                  key: key, bpm: bpm)
         }
@@ -180,16 +183,30 @@ final class MockEngine: AudioEngine {
 
 @MainActor
 final class MockMac: MacService {
-    var macs: [MacInfo] = [MacInfo(id: "mock", name: "Studio Mac", addresses: ["192.168.1.20"], port: 25471, key: "mock", https: false)]
+    var macs: [MacInfo] = [MacInfo(id: "mock", name: "Studio Mac", addresses: ["192.168.1.20"], port: 25471, key: "mock", https: false),
+                           MacInfo(id: "mock-laptop", name: "Laptop", addresses: ["192.168.1.31"], port: 25471, key: "mock2", https: false)]
     var current: MacInfo?
     var onChange: (() -> Void)?
+    /// The Laptop doesn't answer, so the songs face and Settings show both states.
+    var statuses: [String: MacStatus] = ["mock-laptop": .unreachable]
+    /// Songs of the Studio Mac's folders, when a scenario sets them.
+    var songList: [Song]?
+    var nowPlayingSong: Song?
+    var cached: Set<String> = []
 
     init() { current = macs.first }
 
-    func status(of mac: MacInfo) -> MacStatus { .connected }
-    func pair(with url: URL) async throws -> MacInfo { macs[0] }
+    func status(of mac: MacInfo) -> MacStatus { statuses[mac.id] ?? .connected }
+    func pair(with url: URL) async throws -> MacInfo {
+        try await Task.sleep(for: .milliseconds(300))
+        if MockServices.failing.contains("pair") { throw URLError(.cannotConnectToHost) }
+        return macs[0]
+    }
     func forget(_ mac: MacInfo) { macs.removeAll { $0.id == mac.id } }
-    func songs() async throws -> [Song] { MockServices.songs.filter { !$0.isLocal } }
+    func songs() async throws -> [Song] {
+        guard current?.id == "mock" else { throw URLError(.cannotConnectToHost) }
+        return songList ?? MockServices.songs.filter { !$0.isLocal }
+    }
     func copy(_ song: Song, progress: @Sendable @escaping (Double) -> Void) async throws -> URL {
         for i in 1 ... 5 { try await Task.sleep(for: .milliseconds(60)); progress(Double(i) / 5) }
         return URL(fileURLWithPath: "/mock/" + (song.source.path ?? song.id))
@@ -197,18 +214,28 @@ final class MockMac: MacService {
 
     func stream(_ song: Song) async throws -> (url: URL, headers: [String: String]) { (URL(fileURLWithPath: "/mock/stream"), [:]) }
     func estimatedSeconds(forBytes bytes: Int64) -> Double { Double(bytes) / 5_000_000 }
-    func download(link: URL, progress: @Sendable @escaping (Double) -> Void) async throws -> URL { URL(fileURLWithPath: "/mock/link.m4a") }
+    func download(link: URL, progress: @Sendable @escaping (Double) -> Void) async throws -> URL {
+        // Slow enough for a UI test to see the progress.
+        for i in 1 ... 8 { try await Task.sleep(for: .milliseconds(400)); progress(Double(i) / 8) }
+        if MockServices.failing.contains("download") { throw URLError(.cannotConnectToHost) }
+        return URL(fileURLWithPath: "/mock/link.m4a")
+    }
     func sync() async throws {}
     var output: MacOutput = .iPhone
     private(set) var sent: [RemoteCommand] = []
-    private var kept: Set<String> = []
+    var kept: Set<String> = []
     func send(_ command: RemoteCommand) async { sent.append(command) }
-    func nowPlaying() async -> Song? { nil }
-    func cover(for song: Song) async -> Data? { nil }
+    func nowPlaying() async -> Song? { nowPlayingSong }
+    func cover(for song: Song) async -> Data? { MockServices.cover(for: song.album) }
     func stems(for song: Song) async -> URL? { nil }
-    func keep(_ song: Song) async throws { kept.insert(song.id); onChange?() }
+    func keep(_ song: Song) async throws {
+        try await Task.sleep(for: .milliseconds(400))
+        if MockServices.failing.contains("keep") { throw URLError(.networkConnectionLost) }
+        kept.insert(song.id)
+        onChange?()
+    }
     func isKept(_ song: Song) -> Bool { kept.contains(song.id) }
-    func cachedFile(for song: Song) -> URL? { nil }
+    func cachedFile(for song: Song) -> URL? { cached.contains(song.id) ? URL(fileURLWithPath: "/mock/cache/" + (song.source.path ?? song.id)) : nil }
 }
 
 @MainActor
@@ -218,7 +245,16 @@ final class MockModels: ModelStore {
     var onChange: (() -> Void)?
     func url(of model: ModelKind) -> URL? { present.contains(model) ? URL(fileURLWithPath: "/mock/\(model.rawValue)") : nil }
     func download(_ model: ModelKind) async throws {
-        for i in 0 ... 10 { downloading[model] = Double(i) / 10; onChange?(); try await Task.sleep(for: .milliseconds(80)) }
+        for i in 0 ... 10 {
+            downloading[model] = Double(i) / 10
+            onChange?()
+            try await Task.sleep(for: .milliseconds(250))
+            if i == 6, MockServices.failing.contains("models") {
+                downloading[model] = nil
+                onChange?()
+                throw URLError(.networkConnectionLost)
+            }
+        }
         downloading[model] = nil
         present.insert(model)
         onChange?()
@@ -233,7 +269,10 @@ final class MockRecorder: MicRecorder {
     var isRecording: Bool { started != nil }
     var elapsed: TimeInterval { started.map { Date().timeIntervalSince($0) } ?? 0 }
     var level: Float { isRecording ? Float(0.3 + 0.2 * sin(elapsed * 6)) : 0 }
-    func start() throws { started = Date() }
+    func start() throws {
+        if MockServices.failing.contains("record") { throw CocoaError(.featureUnsupported) }
+        started = Date()
+    }
     func stop() async throws -> URL {
         started = nil
         return Library.folder.appendingPathComponent("Recordings/Recording.m4a")

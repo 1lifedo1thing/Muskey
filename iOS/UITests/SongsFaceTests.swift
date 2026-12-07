@@ -1,0 +1,480 @@
+import XCTest
+
+/// The songs face, Settings and Pair a Mac with mocks. A test reads what plays from the face's probe, a tiny element
+/// that only mock launches have. With `TEST_RUNNER_SONGS_SHOTS=<folder>`, each state is saved there as a PNG.
+final class SongsFaceTests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    // MARK: Helpers
+
+    private func launch(_ scenario: String, _ extra: [String] = []) {
+        app = XCUIApplication()
+        app.launchArguments = ["--mock", "--scenario=\(scenario)"] + extra
+        app.launch()
+        XCTAssertTrue(app.textFields["search"].waitForExistence(timeout: 8))
+        // Scenarios with nothing playing open on the player face.
+        if !app.textFields["search"].isHittable, app.buttons["Songs"].exists {
+            app.buttons["Songs"].tap()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.7))
+        }
+    }
+
+    private var probe: String { app.staticTexts["probe"].label }
+
+    private func waitForProbe(_ text: String, timeout: TimeInterval = 6, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if app.staticTexts["probe"].exists, probe.contains(text) { return }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTFail("probe never had \(text): \(app.staticTexts["probe"].exists ? probe : "no probe")", file: file, line: line)
+    }
+
+    private func shot(_ name: String) {
+        let png = XCUIScreen.main.screenshot().pngRepresentation
+        let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        guard let dir = ProcessInfo.processInfo.environment["SONGS_SHOTS"] else { return }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let device = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "device"
+        let look = ProcessInfo.processInfo.environment["SONGS_LOOK"] ?? "light"
+        try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(device)-\(look)-\(name).png".replacingOccurrences(of: " ", with: "_")))
+    }
+
+    /// Scrolls the songs list until an element shows.
+    @discardableResult
+    private func reveal(_ element: XCUIElement, up: Bool = true, tries: Int = 8) -> XCUIElement {
+        var n = 0
+        while !(element.exists && element.isHittable), n < tries {
+            let list = app.collectionViews.firstMatch
+            up ? list.swipeUp(velocity: .slow) : list.swipeDown(velocity: .slow)
+            n += 1
+        }
+        XCTAssertTrue(element.exists, "\(element) never showed")
+        return element
+    }
+
+    private func backToSongs() {
+        let songs = app.buttons["Songs"]
+        XCTAssertTrue(songs.waitForExistence(timeout: 5))
+        songs.tap()
+        // A folder that was open stays open, so the search bar of the top level isn't always there.
+        let deadline = Date().addingTimeInterval(5)
+        while songsButtonHittable, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertFalse(songsButtonHittable)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.7))
+    }
+
+    private var songsButtonHittable: Bool { app.buttons["Songs"].exists && app.buttons["Songs"].isHittable }
+
+    private func onPlayerFace() -> Bool {
+        let deadline = Date().addingTimeInterval(4)
+        while Date() < deadline {
+            if !app.textFields["search"].isHittable, app.buttons["Songs"].exists { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        return false
+    }
+
+    private func swipeAndTap(_ row: XCUIElement, right: Bool, action: String) {
+        right ? row.swipeRight() : row.swipeLeft()
+        let button = app.buttons[action]
+        if button.waitForExistence(timeout: 1.5), button.isHittable { button.tap() }
+    }
+
+    private func openSettings() {
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+    }
+
+    // MARK: Playing from each list
+
+    func testPlayFromAlbum() {
+        launch("songs")
+        reveal(app.buttons["album-tile.Low Tide"]).tap()
+        let row = reveal(app.buttons["album.Northbound"])
+        shot("album-open")
+        row.tap()
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Northbound|context=album:ada vale")
+    }
+
+    func testPlayFromArtist() {
+        launch("songs")
+        reveal(app.buttons["artist-play.Mira Os"]).tap()
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Harbour Lights|context=artist:Mira Os")
+    }
+
+    func testPlayFromRecents() {
+        launch("library")
+        shot("library-top")
+        reveal(app.buttons["recent.Harbour Lights"]).tap()
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Harbour Lights|context=recents")
+    }
+
+    func testPlayFromFolder() {
+        launch("library")
+        reveal(app.buttons["folder.iPhone"]).tap()
+        let row = app.buttons["folder.Night Ferry"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        shot("folder-iphone")
+        row.tap()
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Night Ferry|context=folder:local:Mira Os/Quiet Engines")
+    }
+
+    func testFolderLetterHeadings() {
+        launch("library")
+        reveal(app.buttons["folder.iPhone"]).tap()
+        XCTAssertTrue(app.buttons["folder.Night Ferry"].waitForExistence(timeout: 5))
+        app.collectionViews.firstMatch.swipeUp(velocity: .fast)
+        XCTAssertTrue(app.staticTexts["Singles"].waitForExistence(timeout: 3) || app.staticTexts["B"].exists)
+        shot("folder-letters")
+    }
+
+    func testMacFolder() {
+        launch("library")
+        reveal(app.buttons["folder.Music"]).tap()
+        XCTAssertTrue(app.navigationBars["Music (Studio Mac)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["folder.Copper Sky"].exists)
+        shot("folder-mac")
+    }
+
+    func testPlayFromSearch() {
+        launch("songs")
+        let search = app.textFields["search"]
+        search.tap()
+        search.typeText("cedar")
+        let row = app.buttons["search.Salt and Cedar"]
+        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        shot("search")
+        row.tap()
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Salt and Cedar|context=search")
+    }
+
+    func testSearchIgnoresCaseAndAccents() {
+        launch("library")
+        let search = app.textFields["search"]
+        search.tap()
+        search.typeText("ECHOES")
+        XCTAssertTrue(app.buttons["search.Échoes"].waitForExistence(timeout: 3))
+        search.typeText("zzz")
+        XCTAssertTrue(app.staticTexts["No songs match"].waitForExistence(timeout: 3))
+    }
+
+    func testPlayFromQueue() {
+        launch("library")
+        reveal(app.buttons["queue.Wireless"]).tap()
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Wireless|context=queue")
+    }
+
+    func testMacNowPlayingStreams() {
+        launch("library")
+        let row = app.buttons["nowplaying.Midnight Radio"]
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.tap()
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Midnight Radio|context=single")
+    }
+
+    // MARK: Swipes and the Queue
+
+    func testSwipeRightQueues() {
+        launch("songs")
+        XCTAssertFalse(app.staticTexts["Queue"].exists)
+        reveal(app.buttons["album-tile.Low Tide"]).tap()
+        swipeAndTap(reveal(app.buttons["album.Salt and Cedar"]), right: true, action: "Queue")
+        waitForProbe("queue=Salt and Cedar")
+        app.collectionViews.firstMatch.swipeDown(velocity: .fast)
+        XCTAssertTrue(reveal(app.staticTexts["Queue"], up: false).exists)
+        shot("queue")
+    }
+
+    func testQueueRemoveBySwipe() {
+        launch("library")
+        swipeAndTap(reveal(app.buttons["queue.Wireless"]), right: false, action: "Remove")
+        waitForProbe("queue=Northbound,Glass Orchard|")
+    }
+
+    func testQueueReorderByDrag() {
+        launch("library")
+        let first = reveal(app.buttons["queue.Northbound"])
+        let last = app.buttons["queue.Glass Orchard"]
+        first.press(forDuration: 0.8, thenDragTo: last, withVelocity: .slow, thenHoldForDuration: 0.4)
+        waitForProbe("queue=Wireless,Glass Orchard,Northbound|")
+    }
+
+    func testSwipeLeftKeepsMacSong() {
+        launch("songs")
+        reveal(app.buttons["album-tile.Field Notes"]).tap()
+        swipeAndTap(reveal(app.buttons["album.Copper Sky"]), right: false, action: "Keep on iPhone")
+        XCTAssertTrue(app.images["Kept on iPhone"].waitForExistence(timeout: 4))
+        shot("kept")
+    }
+
+    func testSwipeLeftRemovesWithUndo() {
+        launch("songs")
+        reveal(app.buttons["album-tile.Low Tide"]).tap()
+        swipeAndTap(reveal(app.buttons["album.Glass Orchard"]), right: false, action: "Remove")
+        XCTAssertTrue(app.staticTexts["Removed"].waitForExistence(timeout: 3))
+        waitForProbe("local=5")
+        shot("removed")
+        app.buttons["Undo"].tap()
+        waitForProbe("local=6")
+        XCTAssertTrue(app.buttons["album.Glass Orchard"].waitForExistence(timeout: 3))
+    }
+
+    func testLongPressAlbumQueues() {
+        launch("songs")
+        reveal(app.buttons["album-tile.Quiet Engines"]).press(forDuration: 1.0)
+        XCTAssertTrue(app.staticTexts["Album queued"].waitForExistence(timeout: 3))
+        waitForProbe("queue=Harbour Lights,Night Ferry|")
+        shot("album-queued")
+        XCTAssertFalse(app.buttons["album.Harbour Lights"].exists, "the long press opened the album too")
+    }
+
+    // MARK: Turning the page
+
+    func testPullDownPastTheTopTurnsBack() {
+        launch("songs")
+        waitForProbe("song=Paper Lanterns")
+        let list = app.collectionViews.firstMatch
+        let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 420)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Paper Lanterns|context=album:")
+    }
+
+    // MARK: The Mac pill
+
+    func testMacPillSwitchesMacAndOutput() {
+        launch("library")
+        app.buttons["mac-pill"].tap()
+        XCTAssertTrue(app.buttons["Pair a Mac…"].waitForExistence(timeout: 3))
+        shot("mac-menu")
+        app.buttons["Laptop"].tap()
+        waitForProbe("mac=Laptop")
+        XCTAssertFalse(app.buttons["folder.Music"].exists)
+        app.buttons["mac-pill"].tap()
+        app.buttons["Studio Mac"].tap()
+        waitForProbe("mac=Studio Mac")
+        app.buttons["mac-pill"].tap()
+        app.buttons["Mac"].tap()
+        waitForProbe("output=mac")
+        app.buttons["mac-pill"].tap()
+        app.buttons["iPhone"].tap()
+        waitForProbe("output=iPhone")
+    }
+
+    func testMacPillPairsFromMenu() {
+        launch("songs")
+        app.buttons["mac-pill"].tap()
+        app.buttons["Pair a Mac…"].tap()
+        XCTAssertTrue(app.navigationBars["Pair a Mac"].waitForExistence(timeout: 4))
+    }
+
+    // MARK: Link, microphone
+
+    func testPastedLinkDownloadsThroughTheMac() {
+        launch("songs")
+        let search = app.textFields["search"]
+        search.tap()
+        search.typeText("https://www.youtube.com/watch?v=abc")
+        let row = app.buttons["link-row"]
+        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Download on Studio Mac"].exists)
+        row.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["link-progress"].waitForExistence(timeout: 3))
+        shot("link-progress")
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=link|context=single")
+    }
+
+    func testFailedLinkShowsRetry() {
+        launch("songs", ["--fail=download"])
+        let search = app.textFields["search"]
+        search.tap()
+        search.typeText("https://www.youtube.com/watch?v=abc")
+        app.buttons["link-row"].tap()
+        XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 4))
+        shot("link-failed")
+        app.buttons["Dismiss"].tap()
+        XCTAssertFalse(app.buttons["Retry"].exists)
+    }
+
+    func testMicrophoneRecordsAndStops() {
+        launch("songs")
+        waitForProbe("local=6")
+        app.buttons["Record"].tap()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["recording-time"].exists)
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        shot("recording")
+        app.buttons["Stop"].tap()
+        XCTAssertTrue(app.staticTexts["Saved in Recordings"].waitForExistence(timeout: 3))
+        waitForProbe("local=7")
+        reveal(app.buttons["folder.iPhone"]).tap()
+        XCTAssertTrue(reveal(app.buttons["folder.Recording"]).exists)
+        XCTAssertTrue(app.staticTexts["Recordings"].exists)
+    }
+
+    func testFailedMicrophoneShowsRetry() {
+        launch("songs", ["--fail=record"])
+        app.buttons["Record"].tap()
+        XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 3))
+        shot("record-failed")
+        app.buttons["Dismiss"].tap()
+        XCTAssertFalse(app.buttons["Retry"].exists)
+    }
+
+    // MARK: Empty
+
+    func testEmptyStateSaysWhatToDo() {
+        launch("empty")
+        XCTAssertTrue(app.staticTexts["Add songs to On My iPhone › Muskey in the Files app"].waitForExistence(timeout: 4))
+        shot("empty")
+    }
+
+    // MARK: Settings
+
+    func testSettingsHasEverySection() {
+        launch("library")
+        openSettings()
+        shot("settings-top")
+        for label in ["Macs", "Synced folder", "Mac songs", "Song title", "Models", "My voice", "Lyrics in the car"] {
+            let header = app.staticTexts[label]
+            var n = 0
+            while !header.exists, n < 6 { app.swipeUp(velocity: .slow); n += 1 }
+            XCTAssertTrue(header.exists, "no \(label) section")
+        }
+        shot("settings-bottom")
+        app.swipeDown(velocity: .fast)
+        XCTAssertTrue(app.staticTexts["Connected"].exists)
+        XCTAssertTrue(app.staticTexts["Not reachable"].exists)
+    }
+
+    func testSettingsModelDownloadShowsProgress() {
+        launch("songs")
+        openSettings()
+        let row = app.descendants(matching: .any)["model.winds"]
+        reveal(row)
+        row.buttons["Download"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["model-progress.winds"].waitForExistence(timeout: 2))
+        shot("model-progress")
+        XCTAssertTrue(row.buttons["Remove"].waitForExistence(timeout: 4))
+        row.buttons["Remove"].tap()
+        XCTAssertTrue(row.buttons["Download"].waitForExistence(timeout: 2))
+    }
+
+    func testSettingsFailedModelDownloadShowsRetry() {
+        launch("songs", ["--fail=models"])
+        openSettings()
+        let row = app.descendants(matching: .any)["model.notes"]
+        reveal(row)
+        row.buttons["Download"].tap()
+        XCTAssertTrue(row.buttons["Retry"].waitForExistence(timeout: 4))
+        shot("model-failed")
+    }
+
+    func testSettingsSizeLimit() {
+        launch("songs")
+        openSettings()
+        app.buttons["size-limit"].tap()
+        app.buttons["25 MB"].tap()
+        app.buttons["Close"].tap()
+        waitForProbe("limit=25")
+    }
+
+    func testSettingsSongTitleTiles() {
+        launch("songs")
+        openSettings()
+        for place in ["grooves", "top", "cover", "below"] {
+            let tile = app.buttons["title-tile.\(place)"]
+            reveal(tile)
+            tile.tap()
+            XCTAssertTrue(tile.isSelected)
+        }
+        app.buttons["title-tile.grooves"].tap()
+        shot("title-tiles")
+        app.buttons["Close"].tap()
+        waitForProbe("title=grooves")
+    }
+
+    func testSettingsToggles() {
+        launch("songs")
+        openSettings()
+        let lyrics = app.switches["toggle.lyrics"]
+        reveal(lyrics)
+        lyrics.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        let live = app.switches["toggle.live"]
+        live.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        app.buttons["Close"].tap()
+        waitForProbe("lyrics=false|live=false")
+    }
+
+    func testSettingsMyVoiceLearns() {
+        launch("library")
+        openSettings()
+        let range = app.staticTexts["voice-range"]
+        reveal(range)
+        XCTAssertEqual(range.label, "2 of 3 songs")
+    }
+
+    func testSettingsForgetMac() {
+        launch("songs")
+        openSettings()
+        let laptop = app.buttons["settings-mac.Laptop"]
+        XCTAssertTrue(laptop.waitForExistence(timeout: 3))
+        swipeAndTap(laptop, right: false, action: "Forget")
+        XCTAssertFalse(app.buttons["settings-mac.Laptop"].waitForExistence(timeout: 1))
+    }
+
+    func testPairingWithPastedLink() {
+        launch("songs")
+        openSettings()
+        app.buttons["Pair a Mac"].tap()
+        XCTAssertTrue(app.navigationBars["Pair a Mac"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["No camera"].waitForExistence(timeout: 3))
+        let field = app.textFields["pairing-link"]
+        field.tap()
+        field.typeText("muskey://pair?host=studio.local&key=abc")
+        app.buttons["Pair"].tap()
+        XCTAssertTrue(app.staticTexts["paired"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.staticTexts["paired"].label, "Paired with Studio Mac")
+        shot("paired")
+    }
+
+    func testFailedPairingShowsRetry() {
+        launch("songs", ["--fail=pair"])
+        app.buttons["mac-pill"].tap()
+        app.buttons["Pair a Mac…"].tap()
+        let field = app.textFields["pairing-link"]
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.tap()
+        field.typeText("muskey://pair?key=abc")
+        app.buttons["Pair"].tap()
+        XCTAssertTrue(app.buttons["pair-retry"].waitForExistence(timeout: 4))
+        shot("pair-failed")
+    }
+}

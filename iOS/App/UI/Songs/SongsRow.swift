@@ -1,0 +1,149 @@
+import SwiftUI
+
+/// Muted tints of the swipe actions. Their labels are white, so the tints stay dark enough in both modes, and dull
+/// enough to sit next to the honey palette.
+enum SongsTints {
+    static let queue = Color(Theme.oklch(0.6, 0.1, 70))
+    static let keep = Color(Theme.oklch(0.55, 0.06, 150))
+    static let remove = Color(Theme.oklch(0.55, 0.15, 25))
+}
+
+/// A press that dims the row, like the web remote's `:active` rows. A List row with more than one button needs a
+/// plain style on each, or the whole row presses them all.
+struct SongsPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.55 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// What a song row shows on its left.
+enum SongsRowLeading { case cover, track }
+
+/// A song in a list of the songs face. A tap plays it from that list, which decides what plays next.
+struct SongsRow: View {
+    let song: Song
+    let context: PlaybackContext
+    var leading: SongsRowLeading = .cover
+    var subtitle: String?
+    /// A pill in place of the key, like the Mac's name on the song that the Mac plays from another app.
+    var pill: String?
+    let state: SongsState
+    /// Where the row is, for UI tests: "album", "queue", "search", "folder", "nowplaying".
+    var testID = "song"
+    @Environment(AppModel.self) private var model
+
+    private var isCurrent: Bool { model.player.song?.id == song.id }
+
+    /// The shift that plays now for the current song, or the one saved for it.
+    private var shift: Int {
+        if isCurrent { return model.player.semitones }
+        _ = state.version
+        return model.player.memory[song]?.semitones ?? 0
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { state.play(song, context) } label: { content }
+                .buttonStyle(SongsPressStyle())
+                .accessibilityIdentifier("\(testID).\(song.title)")
+            if state.keepFailed.contains(song.id) {
+                SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { state.keep(song) }
+                SongsDismissButton { state.keepFailed.remove(song.id) }
+            }
+        }
+    }
+
+    private var content: some View {
+        HStack(spacing: 12) {
+            switch leading {
+            case .cover:
+                SongsCover(song: song, size: 44, radius: 10)
+            case .track:
+                Group {
+                    if isCurrent {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Theme.honeyText)
+                    } else {
+                        Text(song.trackNumber > 0 ? "\(song.trackNumber)" : "·")
+                            .font(Theme.font(15, .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.muted.opacity(0.6))
+                    }
+                }
+                .frame(width: 24)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(song.title)
+                        .font(Theme.font(16, .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                    badge
+                }
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(Theme.font(14))
+                        .foregroundStyle(Theme.muted.opacity(0.8))
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 6)
+            if state.keeping.contains(song.id) {
+                ProgressView().controlSize(.small)
+            }
+            if let pill {
+                Pill(text: pill, tint: Theme.blueTint, textColor: Theme.blueText)
+            } else if let key = song.key.flatMap(MusicKey.init) {
+                SongsKeyPill(key: key, shift: shift)
+                    .accessibilityLabel(key.transposed(shift).longName)
+            }
+        }
+        .frame(minHeight: 44)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var badge: some View {
+        if !song.isLocal {
+            if state.isKept(song) {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.muted.opacity(0.55))
+                    .accessibilityLabel("Kept on iPhone")
+            } else if state.isCached(song) {
+                Image(systemName: "arrow.down.circle")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.muted.opacity(0.55))
+                    .accessibilityLabel("Cached on iPhone")
+            }
+        }
+    }
+}
+
+extension View {
+    /// Swipe right to queue; swipe left to keep a Mac song on the iPhone, or to remove an iPhone song.
+    func songsSwipes(_ song: Song, state: SongsState) -> some View {
+        swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button { state.enqueue([song]) } label: {
+                Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
+            }
+            .tint(SongsTints.queue)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            if song.isLocal {
+                Button(role: .destructive) { state.remove(song) } label: {
+                    Label("Remove", systemImage: "trash")
+                }
+                .tint(SongsTints.remove)
+            } else if case .mac = song.source, !state.isKept(song) {
+                Button { state.keep(song) } label: {
+                    Label("Keep on iPhone", systemImage: "arrow.down.circle")
+                }
+                .tint(SongsTints.keep)
+            }
+        }
+    }
+}

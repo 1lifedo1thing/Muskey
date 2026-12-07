@@ -369,7 +369,8 @@ final class Player {
         case let .album(id): library.album(id: id)?.songs ?? []
         case let .artist(name): library.songs(ofArtist: name)
         case .recents: library.recents
-        case let .folder(id): library.allSongs.filter { folderID(of: $0) == id }
+        // Sorted by file name, as the songs face lists a folder, so the next song is the next row.
+        case let .folder(id): library.allSongs.filter { folderID(of: $0) == id }.sorted { Library.pathOrder($0, $1) }
         case .queue: library.queue
         case .search, .single: song.map { [$0] } ?? []
         }

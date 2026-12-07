@@ -1,0 +1,284 @@
+import SwiftUI
+
+/// The gear's sheet: Macs, Synced folder, Mac songs, Song title, Models, My voice and Lyrics in the car.
+struct SettingsSheet: View {
+    let state: SongsState
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var pairing = false
+
+    static let sizeLimits = [5, 10, 25, 50, 100]
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        NavigationStack {
+            ScrollViewReader { proxy in
+            List {
+                macsSection
+                syncedSection
+                Section {
+                    // The subtitle sits under the whole row: as part of the label it's wider than the room left by the
+                    // picker, and the row would stack the picker under it.
+                    VStack(alignment: .leading, spacing: 2) {
+                        LabeledContent("Size limit") {
+                            Picker("Size limit", selection: $settings.sizeLimitMB) {
+                                ForEach(sizeChoices, id: \.self) { mb in Text("\(mb) MB").tag(mb) }
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                            .accessibilityIdentifier("size-limit")
+                        }
+                        Text("Songs up to this size are copied before they play")
+                            .font(Theme.font(13))
+                            .foregroundStyle(Theme.muted.opacity(0.8))
+                    }
+                    .listRowBackground(Theme.card)
+                } header: {
+                    SongsHeader("Mac songs")
+                }
+                Section {
+                    SongTitleTiles(selection: $settings.songTitle)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .id("title")
+                } header: {
+                    SongsHeader("Song title")
+                }
+                modelsSection
+                Section {
+                    LabeledContent("Range") {
+                        Pill(text: VoiceRange.compute(songs: model.library.allSongs, memory: model.player.memory).text)
+                            .accessibilityIdentifier("voice-range")
+                    }
+                    .listRowBackground(Theme.card)
+                    .id("voice")
+                } header: {
+                    SongsHeader("My voice")
+                }
+                Section {
+                    Toggle("Lyrics screen", isOn: $settings.lyricsScreen)
+                        .listRowBackground(Theme.card)
+                        .accessibilityIdentifier("toggle.lyrics")
+                    Toggle("Dashboard Live Activity", isOn: $settings.dashboardLiveActivity)
+                        .listRowBackground(Theme.card)
+                        .accessibilityIdentifier("toggle.live")
+                } header: {
+                    SongsHeader("Lyrics in the car")
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .listSectionSpacing(14)
+            .font(Theme.font(16, .medium))
+            .foregroundStyle(Theme.ink)
+            .tint(Theme.honeyText)
+            .toggleStyle(SwitchToggleStyle(tint: SongsPalette.honey))
+            .background(Theme.background)
+            .task {
+                // With mocks, `--settings-scroll=title|voice` shows the lower sections for a screenshot.
+                guard SongsTestProbe.enabled,
+                      let id = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--settings-scroll=") })?.dropFirst(18)
+                else { return }
+                try? await Task.sleep(for: .milliseconds(300))
+                proxy.scrollTo(String(id), anchor: .top)
+            }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .close) { dismiss() }
+                }
+            }
+        }
+        .sheet(isPresented: $pairing) {
+            PairingSheet(state: state).environment(model)
+        }
+        .presentationBackground(Theme.background)
+        .presentationDragIndicator(.visible)
+    }
+
+    private var sizeChoices: [Int] {
+        let current = model.settings.sizeLimitMB
+        return Self.sizeLimits.contains(current) ? Self.sizeLimits : (Self.sizeLimits + [current]).sorted()
+    }
+
+    // MARK: Macs
+
+    @ViewBuilder private var macsSection: some View {
+        Section {
+            if let mac = model.mac {
+                let _ = state.version
+                ForEach(mac.macs) { info in
+                    Button { state.select(info) } label: {
+                        HStack(spacing: 10) {
+                            Text(info.name)
+                                .font(Theme.font(16, .semibold))
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                            if mac.current?.id == info.id {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(Theme.honeyText)
+                                    .accessibilityHidden(true)
+                            }
+                            Spacer(minLength: 6)
+                            statusPill(mac.status(of: info))
+                        }
+                        .frame(minHeight: 40)
+                    }
+                    .buttonStyle(SongsPressStyle())
+                    .accessibilityAddTraits(mac.current?.id == info.id ? .isSelected : [])
+                    .accessibilityIdentifier("settings-mac.\(info.name)")
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) { forget(info, from: mac) } label: {
+                            Label("Forget", systemImage: "trash")
+                        }
+                        .tint(SongsTints.remove)
+                    }
+                    .listRowBackground(Theme.card)
+                }
+            }
+            Button { pairing = true } label: {
+                Label("Pair a Mac", systemImage: "plus")
+                    .font(Theme.font(16, .semibold))
+                    .foregroundStyle(Theme.honeyText)
+                    .frame(minHeight: 40)
+            }
+            .buttonStyle(SongsPressStyle())
+            .listRowBackground(Theme.card)
+        } header: {
+            SongsHeader("Macs")
+        }
+    }
+
+    private func statusPill(_ status: MacStatus) -> some View {
+        switch status {
+        case .connected: Pill(text: "Connected", tint: Theme.sageTint, textColor: Theme.sageText)
+        case .connecting: Pill(text: "Connecting", tint: Theme.honeyTint, textColor: Theme.honeyText)
+        case .unreachable: Pill(text: "Not reachable", tint: Theme.redTint, textColor: Theme.redText)
+        }
+    }
+
+    private func forget(_ info: MacInfo, from mac: MacService) {
+        Haptics.tap()
+        mac.forget(info)
+        if mac.current?.id == info.id { mac.current = mac.macs.first }
+        state.version += 1
+    }
+
+    // MARK: Synced folder
+
+    private var syncedSection: some View {
+        Section {
+            LabeledContent("Folder") {
+                Text(syncedValue)
+                    .font(Theme.font(16))
+                    .foregroundStyle(Theme.muted.opacity(0.8))
+                    .lineLimit(1)
+            }
+            .listRowBackground(Theme.card)
+        } header: {
+            SongsHeader("Synced folder")
+        } footer: {
+            Text("Chosen in the Mac's Settings > Remote")
+                .font(Theme.font(13))
+                .foregroundStyle(Theme.muted.opacity(0.7))
+        }
+    }
+
+    private var syncedValue: String {
+        _ = state.version
+        guard let folder = model.settings.syncedFolder, !folder.isEmpty else { return "None" }
+        let name = (folder as NSString).lastPathComponent
+        guard let mac = model.mac?.current?.name else { return name }
+        return "\(name) on \(mac)"
+    }
+
+    // MARK: Models
+
+    private var modelsSection: some View {
+        Section {
+            ForEach(ModelKind.allCases) { kind in
+                SettingsModelRow(kind: kind, state: state)
+                    .listRowBackground(Theme.card)
+            }
+        } header: {
+            SongsHeader("Models")
+        }
+    }
+}
+
+/// A model with its size, and Download, its progress, or Remove.
+private struct SettingsModelRow: View {
+    let kind: ModelKind
+    let state: SongsState
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let _ = state.version
+        HStack(spacing: 10) {
+            Text(kind.name)
+                .font(Theme.font(16, .semibold))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+            // The failed Download, Retry and ✕ need the row's width on a small iPhone, so the size steps aside.
+            if !state.failedModels.contains(kind) {
+                Pill(text: "\(kind.size / 1_000_000) MB").fixedSize()
+            }
+            Spacer(minLength: 6)
+            control
+        }
+        .frame(minHeight: 40)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("model.\(kind.rawValue)")
+    }
+
+    @ViewBuilder private var control: some View {
+        if let store = model.models {
+            if let progress = store.downloading[kind] {
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.honeyTint)
+                    GeometryReader { proxy in
+                        Capsule().fill(SongsPalette.honey.opacity(0.75)).frame(width: max(30, proxy.size.width * progress))
+                    }
+                    Text("\(Int((progress * 100).rounded()))%")
+                        .font(Theme.font(14, .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(SongsPalette.honeyInk)
+                        .frame(maxWidth: .infinity)
+                }
+                .frame(width: 78, height: 30)
+                .clipShape(.capsule)
+                .animation(.linear(duration: 0.15), value: progress)
+                .accessibilityIdentifier("model-progress.\(kind.rawValue)")
+            } else if state.failedModels.contains(kind) {
+                Pill(text: "Download", tint: Theme.redTint, textColor: Theme.redText)
+                SongsCapsuleButton(title: "Retry", tint: Theme.fill, textColor: Theme.ink) { download(store) }
+                SongsDismissButton { state.failedModels.remove(kind) }
+            } else if store.url(of: kind) != nil {
+                SongsCapsuleButton(title: "Remove", tint: Theme.redTint, textColor: Theme.redText) {
+                    Haptics.tap()
+                    store.remove(kind)
+                }
+            } else {
+                SongsCapsuleButton(title: "Download", systemImage: "arrow.down", tint: Theme.honeyTint, textColor: Theme.honeyText) {
+                    download(store)
+                }
+            }
+        }
+    }
+
+    private func download(_ store: ModelStore) {
+        Haptics.tap()
+        state.failedModels.remove(kind)
+        Task {
+            do {
+                try await store.download(kind)
+            } catch {
+                state.failedModels.insert(kind)
+            }
+            state.version += 1
+        }
+    }
+}
