@@ -4,8 +4,8 @@ import SwiftUI
 /// points, and a double tap sets back to 1x. The speed shows in a pill at the top right, with the reset before it.
 struct TempoSection: View {
     @Environment(AppModel.self) private var model
-    @State private var slide: (x: CGFloat, speed: Double, moved: Bool)?
-    @State private var lastTap: Date?
+    /// The speed when a slide on the readout started.
+    @State private var slide: (x: CGFloat, speed: Double)?
 
     var body: some View {
         let player = model.player
@@ -104,32 +104,22 @@ struct TempoSection: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(slide != nil ? Theme.fill : .clear, in: .rect(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            player.resetSpeed()
+            Haptics.tick()
+        }
         .gesture(
-            DragGesture(minimumDistance: 0)
+            DragGesture(minimumDistance: 6)
                 .onChanged { drag in
-                    if slide == nil { slide = (drag.startLocation.x, player.speed, false) }
-                    guard var current = slide else { return }
-                    if abs(drag.translation.width) > 6 { current.moved = true }
-                    slide = current
-                    guard current.moved else { return }
+                    if slide == nil { slide = (drag.startLocation.x, player.speed) }
+                    guard let current = slide else { return }
                     let next = (max(0.5, min(1.5, current.speed + drag.translation.width / 600)) * 100).rounded() / 100
                     if abs(next - player.speed) > 0.001 {
                         player.setSpeed(next)
                         Haptics.tick()
                     }
                 }
-                .onEnded { _ in
-                    let tapped = slide.map { !$0.moved } ?? false
-                    slide = nil
-                    guard tapped else { return }
-                    if let lastTap, Date().timeIntervalSince(lastTap) < 0.35 {
-                        self.lastTap = nil
-                        player.resetSpeed()
-                        Haptics.tick()
-                    } else {
-                        lastTap = Date()
-                    }
-                }
+                .onEnded { _ in slide = nil }
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Tempo")

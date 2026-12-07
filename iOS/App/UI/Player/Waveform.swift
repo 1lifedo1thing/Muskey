@@ -344,8 +344,12 @@ struct WaveformView: View {
         let player = model.player
         let rows = max(1, wave.lanes.count)
         let height: CGFloat = rows >= 3 ? 124 : rows == 2 ? 96 : 64
-        let moving = player.isPlaying || wave.scrub != nil || wave.selection != nil || wave.movingEnd != nil || wave.animating
-        TimelineView(.animation(paused: !moving)) { context in
+        let touched = wave.scrub != nil || wave.selection != nil || wave.movingEnd != nil || wave.animating
+        let moving = player.isPlaying || touched
+        // The whole song moves the playhead about two points a second, so a few frames a second are enough and the
+        // bars aren't drawn 60 times a second for nothing. Zoomed in, or under a finger, every frame counts.
+        let smooth = touched || wave.zoom > 1.001
+        TimelineView(.animation(minimumInterval: smooth ? nil : 1 / 12, paused: !moving)) { context in
             let position = wave.scrub ?? player.engine.currentTime
             let range = wave.viewRange(at: context.date, position: position)
             let zoomed = range.span < player.duration - 0.01

@@ -83,7 +83,8 @@ private struct StemCircle: View {
                     .animation(.snappy(duration: 0.15), value: volume)
                 HundredTick()
                     .stroke(Theme.ink.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                if !muted, player.isPlaying {
+                // The levels only run while the dock is open, since the closed dock keeps the circles out of sight.
+                if !muted, player.isPlaying, model.dockOpen {
                     LevelHalo(stem: stem, color: arc)
                 }
                 disc(muted: muted, dark: dark)

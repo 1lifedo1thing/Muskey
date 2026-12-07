@@ -51,16 +51,25 @@ final class PlayerFaceTests: XCTestCase {
         waitFor { self.value("record").isEmpty }
     }
 
+    // UI tests list the elements of the face that turned away too, so a turned page shows as a record that no touch
+    // reaches any more.
     func testSlideUpOnRecordTurnsThePage() {
         launch()
         drag(element("record"), by: CGVector(dx: 0, dy: -260))
-        XCTAssertTrue(element("record").waitForNonExistence(timeout: 3))
+        waitFor { !self.element("record").isHittable }
     }
 
     func testSlideDownOnRecordTurnsThePage() {
         launch()
         drag(element("record"), by: CGVector(dx: 0, dy: 200))
-        XCTAssertTrue(element("record").waitForNonExistence(timeout: 3))
+        waitFor { !self.element("record").isHittable }
+    }
+
+    func testSongsButtonTurnsThePage() {
+        launch()
+        XCTAssertTrue(element("record").isHittable)
+        element("songsButton").tap()
+        waitFor { !self.element("record").isHittable }
     }
 
     func testSwipeOnRecordShowsLyricsAndBack() {
