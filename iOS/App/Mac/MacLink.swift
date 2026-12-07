@@ -533,7 +533,8 @@ final class MacLink: MacService {
             } catch let error as URLError where attempt == 0 && error.code != .cancelled {
                 attempt += 1
                 routes[mac.id] = nil
-            } catch let MacTransfer.Failure.status(403, body) where Self.unknownHost(Data(body.utf8)) && attempt == 0 {
+            } catch let MacTransfer.Failure.status(403, body) where Self.unknownHost(Data(body.utf8)) {
+                guard attempt == 0 else { throw URLError(.cannotConnectToHost) }
                 attempt += 1
                 routes[mac.id] = nil
             } catch MacTransfer.Failure.status(403, _) {
