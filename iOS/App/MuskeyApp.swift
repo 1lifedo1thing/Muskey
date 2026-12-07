@@ -1,0 +1,39 @@
+import AVFoundation
+import SwiftUI
+
+@main
+struct MuskeyApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(AppModel.shared)
+                .onOpenURL { url in AppModel.shared.handle(url) }
+        }
+    }
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        MainActor.assumeIsolated { Services.start() }
+        return true
+    }
+}
+
+/// Builds the app's model with the real parts, or with mocks for UI tests and previews.
+@MainActor
+enum Services {
+    static func start() {
+        guard AppModel.shared == nil else { return }
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--mock") {
+            AppModel.shared = MockServices.model(scenario: args.first { $0.hasPrefix("--scenario=") }.map { String($0.dropFirst(11)) })
+            return
+        }
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+        AppModel.shared = AppModel(engine: LiveServices.engine(), mac: LiveServices.mac(), lyrics: LiveServices.lyrics(), analyzer: LiveServices.analyzer())
+        Task { await AppModel.shared.library.scanLocal() }
+    }
+}

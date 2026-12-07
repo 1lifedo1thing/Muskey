@@ -1,0 +1,95 @@
+name: MuskeyiOS
+options:
+  bundleIdPrefix: com.lowtechguys
+  deploymentTarget:
+    iOS: "27.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: RDDXV84A73
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    CLANG_CXX_LANGUAGE_STANDARD: c++17
+    GCC_WARN_INHIBIT_ALL_WARNINGS: YES
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MACCATALYST: NO
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  Muskey:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: Engine
+        optional: true
+      - path: CarPlay
+        optional: true
+      - path: Shared
+        optional: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey
+        PRODUCT_NAME: Muskey
+        CODE_SIGN_ENTITLEMENTS: App/Muskey.entitlements
+        SWIFT_OBJC_BRIDGING_HEADER: App/Muskey-Bridging-Header.h
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_FILE: App/Info.plist
+    dependencies:
+      - target: MuskeyLive
+        embed: true
+        optional: true
+
+  MuskeyLive:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: LiveActivity
+        optional: true
+      - path: App/Model/LiveLyrics.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey.Live
+        PRODUCT_NAME: MuskeyLive
+        INFOPLIST_FILE: LiveActivity/Info.plist
+        SKIP_INSTALL: YES
+
+  MuskeyTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Muskey
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        BUNDLE_LOADER: $(TEST_HOST)
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Muskey.app/Muskey
+
+  MuskeyUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Muskey
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Muskey
+
+schemes:
+  Muskey:
+    build:
+      targets:
+        Muskey: all
+        MuskeyTests: [test]
+        MuskeyUITests: [test]
+    test:
+      targets:
+        - MuskeyTests
+        - MuskeyUITests

@@ -1,0 +1,198 @@
+import Foundation
+
+/// Stand-ins for the engine, the Mac and lyrics, for UI tests (`--mock`) and previews. The engine keeps a clock and
+/// every setting without making sound, so the UI and CarPlay behave as with a real song.
+@MainActor
+enum MockServices {
+    static func model(scenario: String?) -> AppModel {
+        let defaults = UserDefaults(suiteName: "mock")!
+        defaults.removePersistentDomain(forName: "mock")
+        let model = AppModel(engine: MockEngine(), mac: MockMac(), lyrics: MockLyrics(), analyzer: nil,
+                             settings: AppSettings(defaults: defaults),
+                             memory: SongMemoryStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("mock-memory.json")))
+        model.library.recentIDs = []
+        model.library.queueIDs = []
+        model.library.localSongs = songs.filter(\.isLocal)
+        model.library.macSongs = songs.filter { !$0.isLocal }
+        switch scenario {
+        case "empty":
+            model.library.localSongs = []
+            model.library.macSongs = []
+        case "playing", nil:
+            Task { await model.player.play(songs[0], context: .album(id: songs[0].albumID)) }
+        case "songs":
+            Task { await model.player.play(songs[0], context: .album(id: songs[0].albumID)) }
+            model.face = .songs
+        case "lyrics":
+            Task { await model.player.play(songs[0], context: .album(id: songs[0].albumID)) }
+            model.discFace = .lyrics
+        case "dock":
+            Task { await model.player.play(songs[0], context: .album(id: songs[0].albumID)) }
+            model.dockOpen = true
+        default: break
+        }
+        return model
+    }
+
+    static let songs: [Song] = {
+        func song(_ n: Int, _ title: String, _ artist: String, _ album: String, _ key: String, _ bpm: Double, local: Bool = true) -> Song {
+            Song(id: (local ? "local:" : "mac:mock:") + "\(artist)/\(album)/\(n) \(title).m4a",
+                 source: local ? .local(path: "\(artist)/\(album)/\(n) \(title).m4a") : .mac(macID: "mock", songID: "\(artist)/\(album)/\(n) \(title).m4a"),
+                 title: title, artist: artist, album: album, trackNumber: n, discNumber: 1, duration: 180 + Double(n * 17 % 60), size: 6_400_000,
+                 key: key, bpm: bpm)
+        }
+        return [
+            song(1, "Paper Lanterns", "Ada Vale", "Low Tide", "E", 96),
+            song(2, "Salt and Cedar", "Ada Vale", "Low Tide", "C#m", 104),
+            song(3, "Northbound", "Ada Vale", "Low Tide", "A", 120),
+            song(4, "Glass Orchard", "Ada Vale", "Low Tide", "F#m", 88),
+            song(1, "Copper Sky", "The Wending", "Field Notes", "G", 110, local: false),
+            song(2, "Small Hours", "The Wending", "Field Notes", "Em", 72, local: false),
+            song(3, "Wireless", "The Wending", "Field Notes", "D", 128, local: false),
+            song(1, "Harbour Lights", "Mira Os", "Quiet Engines", "Bb", 92),
+            song(2, "Night Ferry", "Mira Os", "Quiet Engines", "Gm", 84),
+        ]
+    }()
+
+    static let lyrics: [LyricLine] = [
+        "Paper lanterns on the water", "Drifting where the river bends", "Every light a little promise",
+        "Every promise someone sends", "Hold the line until the morning", "Hold the line until it ends",
+        "Paper lanterns on the water", "Burning down to start again",
+    ].enumerated().map { LyricLine(time: 8 + Double($0.offset) * 4.5, text: $0.element) }
+}
+
+@MainActor
+final class MockEngine: AudioEngine {
+    private var start: Date?
+    private var offset: TimeInterval = 0
+    private(set) var duration: TimeInterval = 0
+    private var volumes: [Stem: Float] = [:]
+    private(set) var stemsState: StemsState = .none
+    private var loop: ClosedRange<TimeInterval>?
+    private var endTimer: Timer?
+    var speed: Double = 1
+    var semitones: Double = 0
+    var onEnd: (() -> Void)?
+    var onChange: (() -> Void)?
+
+    func load(_ url: URL) async throws -> TimeInterval {
+        pause()
+        offset = 0
+        duration = MockServices.songs.first { url.path.hasSuffix(($0.source.path ?? "")) }?.duration ?? 200
+        stemsState = .none
+        return duration
+    }
+
+    func loadStream(_ url: URL, headers: [String: String]) async throws { _ = try await load(url) }
+    func switchToFile(_ url: URL, at time: TimeInterval) async throws {}
+
+    var isPlaying: Bool { start != nil }
+    var currentTime: TimeInterval {
+        guard let start else { return offset }
+        var t = offset + Date().timeIntervalSince(start) * speed
+        if let loop, t > loop.upperBound { t = loop.lowerBound + (t - loop.lowerBound).truncatingRemainder(dividingBy: max(0.1, loop.upperBound - loop.lowerBound)) }
+        return min(t, duration)
+    }
+
+    func play() {
+        guard start == nil else { return }
+        start = Date()
+        endTimer?.invalidate()
+        endTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isPlaying, self.loop == nil, self.currentTime >= self.duration - 0.05 else { return }
+                self.pause()
+                self.offset = self.duration
+                self.onEnd?()
+            }
+        }
+        onChange?()
+    }
+
+    func pause() {
+        offset = currentTime
+        start = nil
+        onChange?()
+    }
+
+    func seek(to time: TimeInterval) {
+        offset = max(0, min(time, duration))
+        if start != nil { start = Date() }
+        onChange?()
+    }
+
+    func setSemitones(_ semitones: Double) { self.semitones = semitones; onChange?() }
+    func setSpeed(_ speed: Double) { offset = currentTime; if start != nil { start = Date() }; self.speed = speed; onChange?() }
+    func setStemVolumes(_ volumes: [Stem: Float]) { self.volumes = volumes; onChange?() }
+
+    func separateStems() {
+        guard stemsState == .none else { return }
+        stemsState = .separating(progress: 0)
+        Task {
+            for i in 1 ... 10 {
+                try? await Task.sleep(for: .milliseconds(150))
+                stemsState = i == 10 ? .ready : .separating(progress: Double(i) / 10)
+                onChange?()
+            }
+        }
+    }
+
+    func stemLevel(_ stem: Stem) -> Float {
+        guard isPlaying else { return 0 }
+        let t = currentTime * (2 + Double(stem.rawValue) * 0.7)
+        return Float(0.35 + 0.3 * sin(t) * sin(t * 0.37)) * (volumes[stem] ?? 1)
+    }
+
+    func setLoop(_ range: ClosedRange<TimeInterval>?) { loop = range; onChange?() }
+
+    func waveform(bins: Int) async -> [Float] {
+        (0 ..< bins).map { i in
+            let x = Double(i) / Double(max(1, bins - 1))
+            let env = min(1, x * 8) * min(1, (1 - x) * 10)
+            return Float(env * (0.45 + 0.35 * abs(sin(x * 41)) + 0.2 * abs(sin(x * 7.3))))
+        }
+    }
+
+    func waveform(of stem: Stem, bins: Int) async -> [Float] {
+        (0 ..< bins).map { i in
+            let x = Double(i) / Double(max(1, bins - 1))
+            let phase = Double(stem.rawValue) * 1.7
+            return Float(min(1, x * 8) * min(1, (1 - x) * 10) * (0.2 + 0.6 * abs(sin(x * (13 + phase * 3) + phase))))
+        }
+    }
+
+    func rewindToStart() {
+        seek(to: 0)
+        play()
+    }
+}
+
+@MainActor
+final class MockMac: MacService {
+    var macs: [MacInfo] = [MacInfo(id: "mock", name: "Studio Mac", addresses: ["192.168.1.20"], port: 25471, key: "mock", https: false)]
+    var current: MacInfo?
+    var onChange: (() -> Void)?
+
+    init() { current = macs.first }
+
+    func status(of mac: MacInfo) -> MacStatus { .connected }
+    func pair(with url: URL) async throws -> MacInfo { macs[0] }
+    func forget(_ mac: MacInfo) { macs.removeAll { $0.id == mac.id } }
+    func songs() async throws -> [Song] { MockServices.songs.filter { !$0.isLocal } }
+    func copy(_ song: Song, progress: @Sendable @escaping (Double) -> Void) async throws -> URL {
+        for i in 1 ... 5 { try await Task.sleep(for: .milliseconds(60)); progress(Double(i) / 5) }
+        return URL(fileURLWithPath: "/mock/" + (song.source.path ?? song.id))
+    }
+
+    func stream(_ song: Song) async throws -> (url: URL, headers: [String: String]) { (URL(fileURLWithPath: "/mock/stream"), [:]) }
+    func estimatedSeconds(forBytes bytes: Int64) -> Double { Double(bytes) / 5_000_000 }
+    func download(link: URL, progress: @Sendable @escaping (Double) -> Void) async throws -> URL { URL(fileURLWithPath: "/mock/link.m4a") }
+    func sync() async throws {}
+}
+
+struct MockLyrics: LyricsService {
+    func lyrics(for song: Song, audio: URL?) async -> LyricsState {
+        try? await Task.sleep(for: .milliseconds(200))
+        return song.title == "Paper Lanterns" ? .ready(lines: MockServices.lyrics, credit: "LRCLIB", estimated: false) : .unavailable
+    }
+}

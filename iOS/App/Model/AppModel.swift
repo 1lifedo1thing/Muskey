@@ -1,0 +1,527 @@
+import AVFoundation
+import Foundation
+import Observation
+
+/// Which side of the page is up.
+enum Face: Equatable { case player, songs }
+
+/// What the disc shows on the player face.
+enum DiscFace: Equatable { case record, lyrics }
+
+/// The Song title setting, with the same four places as the web remote.
+enum SongTitlePlace: String, CaseIterable, Codable, Identifiable {
+    case below, cover, top, grooves
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .below: "Below record"
+        case .cover: "On cover"
+        case .top: "Top row"
+        case .grooves: "Grooves"
+        }
+    }
+}
+
+/// Settings of the gear sheet, stored in UserDefaults.
+@MainActor @Observable
+final class AppSettings {
+    var songTitle: SongTitlePlace { didSet { save("songTitle", songTitle.rawValue) } }
+    /// Mac songs at most this size (and fast enough to arrive in about 3 seconds) are copied before they play.
+    var sizeLimitMB: Int { didSet { save("sizeLimitMB", sizeLimitMB) } }
+    var lyricsScreen: Bool { didSet { save("lyricsScreen", lyricsScreen) } }
+    var dashboardLiveActivity: Bool { didSet { save("dashboardLiveActivity", dashboardLiveActivity) } }
+    /// Path of the Mac folder that syncs with the Muskey folder, as the Mac names it.
+    var syncedFolder: String? { didSet { save("syncedFolder", syncedFolder) } }
+
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        songTitle = SongTitlePlace(rawValue: defaults.string(forKey: "songTitle") ?? "") ?? .below
+        sizeLimitMB = defaults.object(forKey: "sizeLimitMB") as? Int ?? 10
+        lyricsScreen = defaults.object(forKey: "lyricsScreen") as? Bool ?? true
+        dashboardLiveActivity = defaults.object(forKey: "dashboardLiveActivity") as? Bool ?? true
+        syncedFolder = defaults.string(forKey: "syncedFolder")
+    }
+
+    private func save(_ key: String, _ value: Any?) { defaults.set(value, forKey: key) }
+}
+
+/// What Muskey remembers about one song: key shift, tempo and instrument volumes.
+struct SongMemory: Codable, Equatable, Sendable {
+    var semitones: Int = 0
+    var speed: Double = 1
+    var volumes: [Int: Float] = [:]
+    var saved: Date = .now
+
+    var isDefault: Bool { semitones == 0 && abs(speed - 1) < 0.001 && volumes.values.allSatisfy { abs($0 - 1) < 0.001 } }
+}
+
+/// Per-song memory, kept in Application Support as JSON, keyed by `Song.memoryKey`.
+@MainActor
+final class SongMemoryStore {
+    private(set) var entries: [String: SongMemory] = [:]
+    private let url: URL
+
+    init(url: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("song-memory.json")) {
+        self.url = url
+        if let data = try? Data(contentsOf: url), let e = try? JSONDecoder().decode([String: SongMemory].self, from: data) { entries = e }
+    }
+
+    subscript(_ song: Song) -> SongMemory? { entries[song.memoryKey] }
+
+    func save(_ memory: SongMemory, for song: Song) {
+        if memory.isDefault { entries[song.memoryKey] = nil } else { entries[song.memoryKey] = memory }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(entries).write(to: url, options: .atomic)
+    }
+}
+
+/// The songs on the iPhone and on the current Mac, grouped the way the songs face and CarPlay show them.
+@MainActor @Observable
+final class Library {
+    var localSongs: [Song] = []
+    var macSongs: [Song] = []
+    /// Ids of recently played songs, newest first.
+    var recentIDs: [String] = [] { didSet { UserDefaults.standard.set(recentIDs, forKey: "recents") } }
+    /// Ids in the Queue, in play order.
+    var queueIDs: [String] = [] { didSet { UserDefaults.standard.set(queueIDs, forKey: "queue") } }
+    var scanning = false
+
+    init() {
+        recentIDs = UserDefaults.standard.stringArray(forKey: "recents") ?? []
+        queueIDs = UserDefaults.standard.stringArray(forKey: "queue") ?? []
+    }
+
+    var allSongs: [Song] { localSongs + macSongs }
+
+    func song(id: String) -> Song? { allSongs.first { $0.id == id } }
+
+    var recents: [Song] { recentIDs.compactMap { song(id: $0) } }
+    var queue: [Song] { queueIDs.compactMap { song(id: $0) } }
+
+    /// Albums grouped under artist names, artists sorted by name, albums by title.
+    var artists: [(name: String, albums: [Album])] {
+        let byAlbum = Dictionary(grouping: allSongs, by: \.albumID)
+        let albums = byAlbum.map { id, songs in
+            Album(id: id, title: songs[0].album, artist: songs[0].artist,
+                  songs: songs.sorted { ($0.discNumber, $0.trackNumber, $0.title) < ($1.discNumber, $1.trackNumber, $1.title) })
+        }
+        return Dictionary(grouping: albums, by: \.artist)
+            .map { (name: $0.key, albums: $0.value.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    func album(id: String) -> Album? { artists.lazy.flatMap(\.albums).first { $0.id == id } }
+
+    /// Songs of an artist, album by album, in track order.
+    func songs(ofArtist name: String) -> [Song] { artists.first { $0.name == name }?.albums.flatMap(\.songs) ?? [] }
+
+    func addRecent(_ song: Song) {
+        recentIDs.removeAll { $0 == song.id }
+        recentIDs.insert(song.id, at: 0)
+        if recentIDs.count > 50 { recentIDs.removeLast(recentIDs.count - 50) }
+    }
+
+    func enqueue(_ songs: [Song]) { queueIDs.append(contentsOf: songs.map(\.id)) }
+
+    /// The iPhone's Muskey folder: On My iPhone › Muskey.
+    static var folder: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
+
+    static let audioExtensions: Set<String> = ["mp3", "m4a", "aac", "wav", "aif", "aiff", "flac", "caf", "alac", "mp4", "m4v", "mov", "ogg", "opus"]
+
+    /// Reads every audio file of the Muskey folder and its tags.
+    func scanLocal() async {
+        scanning = true
+        defer { scanning = false }
+        let root = Self.folder
+        let files = (FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.fileSizeKey])?.allObjects as? [URL] ?? [])
+            .filter { Self.audioExtensions.contains($0.pathExtension.lowercased()) }
+        var songs: [Song] = []
+        for file in files {
+            let rel = String(file.standardizedFileURL.path.dropFirst(root.standardizedFileURL.path.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            songs.append(await Self.readTags(file, id: "local:" + rel, source: .local(path: rel)))
+        }
+        localSongs = songs
+    }
+
+    static func readTags(_ file: URL, id: String, source: SongSource) async -> Song {
+        let asset = AVURLAsset(url: file)
+        var title = file.deletingPathExtension().lastPathComponent
+        var artist = "", album = ""
+        var track = 0
+        if let items = try? await asset.load(.commonMetadata) {
+            for item in items {
+                guard let key = item.commonKey else { continue }
+                let value = try? await item.load(.stringValue)
+                switch key {
+                case .commonKeyTitle: if let v = value, !v.isEmpty { title = v }
+                case .commonKeyArtist: artist = value ?? ""
+                case .commonKeyAlbumName: album = value ?? ""
+                default: break
+                }
+            }
+        }
+        if let all = try? await asset.load(.metadata) {
+            for item in all where item.identifier == .iTunesMetadataTrackNumber || item.identifier == .id3MetadataTrackNumber {
+                if let n = try? await item.load(.numberValue) { track = n.intValue }
+                else if let s = try? await item.load(.stringValue), let n = Int(s.split(separator: "/").first ?? "") { track = n }
+            }
+        }
+        let duration = (try? await asset.load(.duration)).map(CMTimeGetSeconds) ?? 0
+        let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64($0 ?? 0) } ?? 0
+        let folderName = file.deletingLastPathComponent().lastPathComponent
+        return Song(id: id, source: source, title: title,
+                    artist: artist.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : artist,
+                    album: album.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : album,
+                    trackNumber: track, discNumber: 1, duration: duration.isFinite ? duration : 0, size: size)
+    }
+}
+
+/// The song that plays and every change made to it. The UI and CarPlay call only this.
+@MainActor @Observable
+final class Player {
+    private(set) var song: Song?
+    private(set) var context: PlaybackContext = .single
+    private(set) var isPlaying = false
+    private(set) var time: TimeInterval = 0
+    private(set) var duration: TimeInterval = 0
+    private(set) var semitones = 0
+    private(set) var speed: Double = 1
+    private(set) var volumes: [Stem: Float] = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, 1) })
+    private(set) var stemsState: StemsState = .none
+    private(set) var loop: ClosedRange<TimeInterval>?
+    var repeatSong = false
+    /// The song is streaming from the Mac (not yet switched to a downloaded copy).
+    private(set) var streaming = false
+    /// What the app is doing before the song plays: "Copying", "Downloading" with progress, or a failure.
+    private(set) var activity: Activity?
+
+    struct Activity: Equatable {
+        var title: String
+        var progress: Double?
+        var failed = false
+    }
+
+    var engine: AudioEngine
+    let library: Library
+    let memory: SongMemoryStore
+    weak var model: AppModel?
+    private var saveTask: Task<Void, Never>?
+    private var ticker: Task<Void, Never>?
+
+    init(engine: AudioEngine, library: Library, memory: SongMemoryStore) {
+        self.engine = engine
+        self.library = library
+        self.memory = memory
+        self.engine.onEnd = { [weak self] in self?.songEnded() }
+        self.engine.onChange = { [weak self] in self?.refresh() }
+    }
+
+    /// The detected key moved by the shift, if the key is known.
+    var shiftedKey: MusicKey? { song?.key.flatMap(MusicKey.init)?.transposed(semitones) }
+    var originalKey: MusicKey? { song?.key.flatMap(MusicKey.init) }
+
+    // MARK: Playing
+
+    func play(_ song: Song, context: PlaybackContext) async {
+        self.song = song
+        self.context = context
+        library.addRecent(song)
+        loop = nil
+        stemsState = .none
+        let remembered = memory[song] ?? SongMemory()
+        semitones = remembered.semitones
+        speed = remembered.speed
+        volumes = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, remembered.volumes[$0.rawValue] ?? 1) })
+        do {
+            try await model?.open(song, on: self)
+        } catch {
+            activity = Activity(title: song.title, progress: nil, failed: true)
+            return
+        }
+        engine.setSemitones(Double(semitones))
+        engine.setSpeed(speed)
+        if volumes.values.contains(where: { abs($0 - 1) > 0.001 }) {
+            engine.separateStems()
+            engine.setStemVolumes(volumes)
+        }
+        engine.play()
+        startTicker()
+        refresh()
+    }
+
+    /// Called by `AppModel.open` while it prepares the song.
+    func setActivity(_ activity: Activity?) { self.activity = activity }
+    func setStreaming(_ streaming: Bool) { self.streaming = streaming }
+    func setDuration(_ duration: TimeInterval) { self.duration = duration }
+
+    func togglePlay() {
+        guard song != nil else { return }
+        engine.isPlaying ? engine.pause() : engine.play()
+        refresh()
+    }
+
+    func seek(to time: TimeInterval) {
+        engine.seek(to: max(0, min(time, duration)))
+        refresh()
+    }
+
+    func skip(_ seconds: TimeInterval) { seek(to: engine.currentTime + seconds) }
+
+    /// Starts the song again with the rewind effect and countdown (double tap on the record, CarPlay's From the start).
+    func fromTheStart() {
+        engine.rewindToStart()
+        refresh()
+    }
+
+    // MARK: Changes
+
+    func setSemitones(_ value: Int) {
+        semitones = max(-12, min(12, value))
+        engine.setSemitones(Double(semitones))
+        remember()
+    }
+
+    func setSpeed(_ value: Double) {
+        speed = (max(0.5, min(1.5, value)) * 100).rounded() / 100
+        engine.setSpeed(speed)
+        remember()
+    }
+
+    func setVolume(_ volume: Float, of stem: Stem) {
+        if stemsState == .none { engine.separateStems() }
+        volumes[stem] = max(0, min(1.5, volume))
+        engine.setStemVolumes(volumes)
+        remember()
+    }
+
+    var vocalsOff: Bool { (volumes[.vocals] ?? 1) < 0.01 }
+
+    /// Turns the vocals off or on (the dock's Vocals button, CarPlay's Vocals button).
+    func toggleVocals() { setVolume(vocalsOff ? 1 : 0, of: .vocals) }
+
+    /// Solo one instrument, or bring them all back if it already plays alone.
+    func solo(_ stem: Stem) {
+        let alone = Stem.allCases.allSatisfy { $0 == stem ? (volumes[$0] ?? 1) > 0.01 : (volumes[$0] ?? 1) < 0.01 }
+        if stemsState == .none { engine.separateStems() }
+        for s in Stem.allCases { volumes[s] = alone ? 1 : (s == stem ? max(volumes[s] ?? 1, 1) : 0) }
+        engine.setStemVolumes(volumes)
+        remember()
+    }
+
+    func resetKey() { setSemitones(0) }
+    func resetSpeed() { setSpeed(1) }
+
+    func setLoop(_ range: ClosedRange<TimeInterval>?) {
+        loop = range
+        engine.setLoop(range)
+    }
+
+    private func remember() {
+        guard let song else { return }
+        let memo = SongMemory(semitones: semitones, speed: speed,
+                              volumes: Dictionary(uniqueKeysWithValues: volumes.map { ($0.key.rawValue, $0.value) }))
+        saveTask?.cancel()
+        saveTask = Task { [memory] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            memory.save(memo, for: song)
+        }
+        refresh()
+    }
+
+    // MARK: Order
+
+    /// Songs of the list that the current song was started from.
+    var contextSongs: [Song] {
+        switch context {
+        case let .album(id): library.album(id: id)?.songs ?? []
+        case let .artist(name): library.songs(ofArtist: name)
+        case .recents: library.recents
+        case let .folder(id): library.allSongs.filter { folderID(of: $0) == id }
+        case .queue: library.queue
+        case .search, .single: song.map { [$0] } ?? []
+        }
+    }
+
+    func folderID(of song: Song) -> String {
+        switch song.source {
+        case let .local(path): "local:" + (path as NSString).deletingLastPathComponent
+        case let .mac(macID, songID): "mac:\(macID):" + (songID as NSString).deletingLastPathComponent
+        case let .macStream(macID): "stream:\(macID)"
+        }
+    }
+
+    func next() async {
+        if context == .queue {
+            if let song, let i = library.queueIDs.firstIndex(of: song.id) { library.queueIDs.remove(at: i) }
+            if let first = library.queue.first { await play(first, context: .queue) } else { stop() }
+            return
+        }
+        let list = contextSongs
+        guard let song, let i = list.firstIndex(where: { $0.id == song.id }) else { return }
+        if i + 1 < list.count { await play(list[i + 1], context: context) }
+        else if case .album = context { stop() }
+        else if case .artist = context { stop() }
+        else { stop() }
+    }
+
+    func previous() async {
+        if engine.currentTime > 3 { seek(to: 0); return }
+        let list = contextSongs
+        guard let song, let i = list.firstIndex(where: { $0.id == song.id }), i > 0 else { seek(to: 0); return }
+        await play(list[i - 1], context: context)
+    }
+
+    func stop() {
+        engine.pause()
+        engine.seek(to: 0)
+        refresh()
+    }
+
+    private func songEnded() {
+        if repeatSong { engine.seek(to: 0); engine.play(); return }
+        if !library.queueIDs.isEmpty, context != .queue, let first = library.queue.first {
+            Task { await play(first, context: .queue) }
+            return
+        }
+        Task { await next() }
+    }
+
+    // MARK: State
+
+    func refresh() {
+        isPlaying = engine.isPlaying
+        time = engine.currentTime
+        duration = engine.duration
+        stemsState = engine.stemsState
+        model?.playerChanged()
+    }
+
+    private func startTicker() {
+        ticker?.cancel()
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let self else { return }
+                let t = self.engine.currentTime
+                if abs(t - self.time) > 0.05 || self.isPlaying != self.engine.isPlaying { self.refresh() }
+            }
+        }
+    }
+}
+
+/// The whole app's state. One instance, shared by the iPhone screens and CarPlay.
+@MainActor @Observable
+final class AppModel {
+    static var shared: AppModel!
+
+    let settings: AppSettings
+    let library: Library
+    let player: Player
+    let mac: MacService?
+    let lyricsService: LyricsService?
+    let analyzer: SongAnalyzer?
+
+    var face: Face = .player
+    var discFace: DiscFace = .record
+    var dockOpen = false
+    var lyrics: LyricsState = .none
+    /// The key shift that My voice suggests for the song that plays, if any.
+    var suggestedShift: Int?
+    /// Called after every change of the player, for CarPlay and the Live Activity.
+    var observers: [(AppModel) -> Void] = []
+
+    init(engine: AudioEngine, mac: MacService?, lyrics: LyricsService?, analyzer: SongAnalyzer?,
+         settings: AppSettings? = nil, memory: SongMemoryStore? = nil) {
+        self.settings = settings ?? AppSettings()
+        library = Library()
+        player = Player(engine: engine, library: library, memory: memory ?? SongMemoryStore())
+        self.mac = mac
+        lyricsService = lyrics
+        self.analyzer = analyzer
+        player.model = self
+    }
+
+    /// Prepares a song: copies or streams Mac songs by the size rule, then loads it in the engine.
+    func open(_ song: Song, on player: Player) async throws {
+        lyrics = .loading
+        switch song.source {
+        case let .local(path):
+            let url = Library.folder.appendingPathComponent(path)
+            player.setDuration(try await player.engine.load(url))
+            player.setStreaming(false)
+            fetchLyrics(song, audio: url)
+        case .mac:
+            guard let mac else { throw CocoaError(.featureUnsupported) }
+            let limit = Int64(settings.sizeLimitMB) * 1_000_000
+            if song.size > 0, song.size <= limit, mac.estimatedSeconds(forBytes: song.size) <= 3 {
+                player.setActivity(.init(title: "Copying", progress: 0))
+                let url = try await mac.copy(song) { p in Task { @MainActor in player.setActivity(.init(title: "Copying", progress: p)) } }
+                player.setActivity(nil)
+                player.setDuration(try await player.engine.load(url))
+                player.setStreaming(false)
+                fetchLyrics(song, audio: url)
+            } else {
+                let stream = try await mac.stream(song)
+                try await player.engine.loadStream(stream.url, headers: stream.headers)
+                player.setStreaming(true)
+                fetchLyrics(song, audio: nil)
+                Task {
+                    guard let url = try? await mac.copy(song, progress: { _ in }) else { return }
+                    guard player.song?.id == song.id else { return }
+                    try? await player.engine.switchToFile(url, at: player.engine.currentTime)
+                    player.setStreaming(false)
+                }
+            }
+        case .macStream:
+            guard let mac else { throw CocoaError(.featureUnsupported) }
+            let stream = try await mac.stream(song)
+            try await player.engine.loadStream(stream.url, headers: stream.headers)
+            player.setStreaming(true)
+            fetchLyrics(song, audio: nil)
+        }
+    }
+
+    private func fetchLyrics(_ song: Song, audio: URL?) {
+        guard let lyricsService else { lyrics = .unavailable; return }
+        Task {
+            let result = await lyricsService.lyrics(for: song, audio: audio)
+            if player.song?.id == song.id { lyrics = result }
+        }
+    }
+
+    /// The lyrics line at the current time, and the next one.
+    var currentLyric: (current: LyricLine?, next: LyricLine?, index: Int?) {
+        guard case let .ready(lines, _, _) = lyrics, !lines.isEmpty else { return (nil, nil, nil) }
+        let t = player.time
+        guard let i = lines.lastIndex(where: { $0.time <= t }) else { return (nil, lines.first, nil) }
+        return (lines[i], i + 1 < lines.count ? lines[i + 1] : nil, i)
+    }
+
+    func playerChanged() { observers.forEach { $0(self) } }
+
+    /// Files opened in Muskey from another app (Open in, the share sheet, Files) are copied into the Muskey folder and
+    /// play; `muskey://pair?...` links from the Mac's pairing code pair that Mac.
+    func handle(_ url: URL) {
+        if url.isFileURL {
+            Task {
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                let dest = Library.folder.appendingPathComponent(url.lastPathComponent)
+                if url.standardizedFileURL.path != dest.standardizedFileURL.path {
+                    try? FileManager.default.removeItem(at: dest)
+                    try? FileManager.default.copyItem(at: url, to: dest)
+                }
+                await library.scanLocal()
+                if let song = library.localSongs.first(where: { $0.source.path == dest.lastPathComponent }) {
+                    face = .player
+                    await player.play(song, context: .single)
+                }
+            }
+        } else if url.scheme == "muskey", let mac {
+            Task { _ = try? await mac.pair(with: url) }
+        }
+    }
+}

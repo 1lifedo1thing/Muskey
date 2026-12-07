@@ -7,3 +7,5 @@ Releases/*.html
 Releases/old_updates/
 build/
 Sources/FeedbackKey.swift
+iOS/*.xcodeproj/
+iOS/build/
