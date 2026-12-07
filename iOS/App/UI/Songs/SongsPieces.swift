@@ -23,7 +23,7 @@ struct SongsCover: View {
 
     var body: some View {
         ZStack {
-            if let image = image ?? song.flatMap(model.artwork.cached) {
+            if let image = image ?? song.flatMap(model.artwork.cachedThumbnail) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Theme.fill
@@ -36,7 +36,7 @@ struct SongsCover: View {
         .clipShape(.rect(cornerRadius: radius, style: .continuous))
         .task(id: song?.albumID) {
             guard let song else { return }
-            image = await model.artwork.image(for: song)
+            image = await model.artwork.thumbnail(for: song)
         }
         .accessibilityHidden(true)
     }
@@ -70,8 +70,8 @@ struct SongsRecord: View {
         .shadow(color: Theme.shadow, radius: size * 0.06, y: size * 0.04)
         .task(id: song?.albumID) {
             guard let song else { return }
-            image = model.artwork.cached(song)
-            if image == nil { image = await model.artwork.image(for: song) }
+            image = model.artwork.cachedThumbnail(song)
+            if image == nil { image = await model.artwork.thumbnail(for: song) }
         }
         .accessibilityHidden(true)
     }
