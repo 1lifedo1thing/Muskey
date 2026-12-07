@@ -26,13 +26,14 @@ final class WebStream: @unchecked Sendable {
 
     var listeners: Int { queue.sync { sinks.count } }
 
-    func add(_ sink: WebSink, aac: Bool = false) -> Double {
+    /// `client` names the iPhone app that listens, so that it can end its own stream with `leave(client:)`.
+    func add(_ sink: WebSink, aac: Bool = false, client: String? = nil) -> Double {
         let rate = rate
         queue.async { [self] in
             sink.ended = { [weak self, weak sink] in self?.queue.async { self?.drop(sink) } }
             // A phone that closed before the line above never calls it.
             guard !sink.closed else { return drop(sink) }
-            sinks.append((sink, rate, aac))
+            sinks.append((sink, rate, aac, client))
             endWork?.cancel()
             endWork = nil
             if timer == nil {
@@ -52,7 +53,7 @@ final class WebStream: @unchecked Sendable {
     private let lock = NSLock()
     private var frameRate: Double = 48000
     private let queue = DispatchQueue(label: "muskey.web.stream", qos: .userInteractive)
-    private var sinks: [(sink: WebSink, rate: Double, aac: Bool)] = []
+    private var sinks: [(sink: WebSink, rate: Double, aac: Bool, client: String?)] = []
     /// One encoder for every phone that takes AAC, made again when the rate changes.
     private var encoder: ADTSEncoder?
     private var timer: DispatchSourceTimer?
@@ -65,9 +66,15 @@ final class WebStream: @unchecked Sendable {
 
     /// The page tells that its phone picked the Mac, a moment before or after it closes its stream: the Mac plays out
     /// loud again at once, without the wait for a stream that connects again.
-    func leave() {
+    /// The iPhone app ends its stream from the Mac's side as well, since its player may keep the connection open after
+    /// it stops reading.
+    func leave(client: String? = nil) {
         queue.async { [self] in
             leftAt = Date()
+            if let client {
+                for listener in sinks where listener.client == client { listener.sink.close() }
+                sinks.removeAll { $0.client == client }
+            }
             guard sinks.isEmpty, timer != nil else { return }
             endWork?.cancel()
             endWork = nil

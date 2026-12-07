@@ -14,6 +14,10 @@ final class KeyCache: ObservableObject {
         var date: Date
         /// The tempo that the last full listen found, in beats per minute.
         var bpm: Double?
+        /// The lowest and highest sung MIDI notes, read from the vocals of the song's stems without the outer 5%, for the
+        /// iPhone app's My voice.
+        var melodyLow: Double?
+        var melodyHigh: Double?
 
         var key: DetectedKey { DetectedKey(pitchClass: pitchClass, minor: minor) }
     }
@@ -65,6 +69,34 @@ final class KeyCache: ObservableObject {
         Self.id(song).flatMap { load()[$0]?.bpm }
     }
 
+    func melody(for song: [String?]) -> (low: Double, high: Double)? {
+        guard let entry = Self.id(song).flatMap({ load()[$0] }), let low = entry.melodyLow, let high = entry.melodyHigh else { return nil }
+        return (low, high)
+    }
+
+    /// Keeps the melody range of a song next to its key. A song without a remembered key gets `key`, found by a short
+    /// listen of the file, with no strength, so the next full listen replaces it.
+    /// Returns a line for the log.
+    @discardableResult
+    func storeMelody(low: Double, high: Double, for song: [String?], key: DetectedKey?) -> String {
+        guard let id = Self.id(song), low.isFinite, high.isFinite else { return "no title to remember the melody range by" }
+        var entries = load()
+        if var entry = entries[id] {
+            guard entry.melodyLow != low || entry.melodyHigh != high else { return "the melody range was already kept" }
+            entry.melodyLow = low
+            entry.melodyHigh = high
+            entries[id] = entry
+        } else if let key {
+            entries[id] = Entry(pitchClass: key.pitchClass, minor: key.minor, strength: 0, count: 0, date: Date(), melodyLow: low, melodyHigh: high)
+        } else {
+            return "no key to keep the melody range with"
+        }
+        objectWillChange.send()
+        self.entries = entries
+        file.save(entries)
+        return "kept the melody range"
+    }
+
     /// A full listen of the song found `key`. A listen that finds another key replaces the remembered one only when
     /// it is at least as sure of its key as the listen that found the remembered one, since the Mac may have played
     /// something other than the song that Now Playing named, and the tempo goes with the key that is kept. `replace`
@@ -84,7 +116,8 @@ final class KeyCache: ObservableObject {
                 entries[id] = entry
                 result = "confirmed the remembered \(key.name), found by \(entry.count) listens"
             } else if strength >= entry.strength || replace {
-                entries[id] = Entry(pitchClass: key.pitchClass, minor: key.minor, strength: strength, count: 1, date: Date(), bpm: bpm ?? entry.bpm)
+                entries[id] = Entry(pitchClass: key.pitchClass, minor: key.minor, strength: strength, count: 1, date: Date(), bpm: bpm ?? entry.bpm,
+                                    melodyLow: entry.melodyLow, melodyHigh: entry.melodyHigh)
                 result = String(format: "remembered %@ instead of %@ (strength %.3f, was %.3f)", key.name, entry.key.name, strength, entry.strength)
             } else {
                 // A key remembered before tempos were kept takes the tempo of this listen.

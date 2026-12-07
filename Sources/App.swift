@@ -2308,6 +2308,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return nil
     }
 
+    /// The key, tempo and melody range known for a song of the remote's folders, for the iPhone app.
+    private func knownSong(_ song: [String?]) -> KnownSong? {
+        let key = knownKey(for: song)?.key
+        let bpm = knownTempo(for: song)?.bpm
+        let melody = keyCache.melody(for: song)
+        guard key != nil || bpm != nil || melody != nil else { return nil }
+        return KnownSong(key: key?.code, bpm: bpm, melodyLow: melody?.low, melodyHigh: melody?.high)
+    }
+
     /// The tempo known for a song without a listen: the one that a full listen found, or else Noiseblend's.
     private func knownTempo(for song: [String?]) -> SongTempo? {
         if prefs.rememberKeys, let bpm = keyCache.bpm(for: song) { return SongTempo(song: song, bpm: bpm) }
@@ -3387,6 +3396,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WebRemote.shared.volume = { [weak self] stem, volume in self?.setStemVolume(stem, (volume * 100).rounded() / 100) }
         WebRemote.shared.waveform = { [weak self] in self?.model.wave.waveform }
         WebRemote.shared.waveLanes = { [weak self] in self?.remoteLanes($0) ?? [] }
+        WebRemote.shared.known = { [weak self] songs in songs.map { self?.knownSong($0) } }
+        WebRemote.shared.storeMelody = { [weak self] song, low, high, key in
+            guard let self, prefs.rememberKeys else { return }
+            log("library: \(keyCache.storeMelody(low: low, high: high, for: song, key: key))")
+        }
         WebStream.shared.onListening = { [weak self] on in self?.phoneListens(on) }
         pitch.stream = WebStream.shared.ring
         WebRemote.shared.update()
@@ -3909,6 +3923,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "back", "forward":
             guard model.seekable, songRecording == nil else { return Self.cantMove }
             seek(by: request.action == "back" ? -5 : 5)
+        case "start":
+            guard model.seekable, songRecording == nil else { return Self.cantMove }
+            if model.restartable { startOver() } else { seek(to: 0, flash: "0%") }
         case "seek":
             guard let seconds = request.seconds, let duration = nowPlaying.track?.duration, duration > 0, model.seekable, songRecording == nil else {
                 return Self.cantMove

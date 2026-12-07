@@ -385,6 +385,16 @@ final class Preferences: ObservableObject {
     @Published var remoteFolders: [String] {
         didSet { defaults.set(remoteFolders, forKey: "remoteFolders") }
     }
+    /// Settings > Remote > Synced folder: the folder that the iPhone app syncs with its Muskey folder, by path.
+    @Published var remoteSyncFolder: String? {
+        didSet {
+            if let remoteSyncFolder {
+                defaults.set(remoteSyncFolder, forKey: WebSync.folderKey)
+            } else {
+                defaults.removeObject(forKey: WebSync.folderKey)
+            }
+        }
+    }
     /// Settings > General > Send error reports. The key is the one that the other Low Tech Guys apps use.
     @Published var errorReports: Bool {
         didSet { defaults.set(errorReports, forKey: "enableSentry") }
@@ -443,6 +453,7 @@ final class Preferences: ObservableObject {
         remoteAddress = defaults.string(forKey: WebAddresses.choiceKey)
         remoteHTTPS = defaults.bool(forKey: WebLinks.httpsKey)
         remoteFolders = defaults.stringArray(forKey: "remoteFolders") ?? []
+        remoteSyncFolder = defaults.string(forKey: WebSync.folderKey)
         remoteHeadless = defaults.bool(forKey: "remoteHeadless")
         saveFormat = defaults.string(forKey: "saveFormat").flatMap(SaveFormat.init).flatMap { SaveFormat.available.contains($0) ? $0 : nil } ?? .m4a
     }

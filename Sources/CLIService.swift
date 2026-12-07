@@ -93,6 +93,16 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
     /// A request from the web remote, answered as the tool's are.
     func handle(_ request: CLIRequest) -> CLIResponse { answer(request) }
 
+    /// Downloads a link for the iPhone app without playing it. The job's file is the song, named by its title.
+    func fetch(_ link: URL) -> CLIResponse {
+        jobs = jobs.filter { $0.value.finishedAt.map { Date().timeIntervalSince($0) < 600 } ?? true }
+        let job = CLIJob()
+        jobs[job.id] = job
+        log.info("cli: download a link for the iPhone")
+        writer.fetch(link, job: job)
+        return job.response
+    }
+
     /// The file that a write job made, which stays in its folder of the cache for a week, after the job is forgotten.
     func output(of id: String) -> String? {
         guard id.count == 8, id.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else { return nil }
@@ -252,6 +262,60 @@ extension DetectedKey {
     }
 
     // MARK: Links
+
+    /// Downloads a link as when it plays, into the job's folder of the cache under the song's title, with the title,
+    /// artist and cover as tags when the file is an M4A, since the iPhone lists songs by their tags.
+    func fetch(_ url: URL, job: CLIJob) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let song = try await download(url, job)
+                let source = URL(fileURLWithPath: song.path)
+                let folder = Self.folder.appending(path: job.id)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let title = song.title ?? song.name ?? source.deletingPathExtension().lastPathComponent
+                var name = String(title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-").prefix(150))
+                if name.isEmpty || name.hasPrefix(".") { name = "Song" + name }
+                let out = folder.appending(path: "\(name).\(source.pathExtension.isEmpty ? "m4a" : source.pathExtension)")
+                job.step = "Preparing"
+                if !(await Self.tagged(source, title: title, artist: song.artist, cover: song.artwork, to: out)) {
+                    try? FileManager.default.removeItem(at: out)
+                    try FileManager.default.copyItem(at: source, to: out)
+                }
+                job.output = out.path
+                job.step = nil
+                job.progress = nil
+                job.finish("Downloaded \(out.lastPathComponent)")
+            } catch {
+                job.fail(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Writes an M4A again with tags, without encoding it again. False for other formats or when the export fails.
+    private static func tagged(_ source: URL, title: String, artist: String?, cover: String?, to out: URL) async -> Bool {
+        guard source.pathExtension.lowercased() == "m4a",
+              let export = AVAssetExportSession(asset: AVURLAsset(url: source), presetName: AVAssetExportPresetPassthrough)
+        else { return false }
+        func item(_ key: AVMetadataKey, _ value: NSCopying & NSObjectProtocol) -> AVMetadataItem {
+            let item = AVMutableMetadataItem()
+            item.keySpace = .common
+            item.key = key as NSString
+            item.value = value
+            return item
+        }
+        var items = [item(.commonKeyTitle, title as NSString)]
+        if let artist { items.append(item(.commonKeyArtist, artist as NSString)) }
+        if let cover, let data = try? Data(contentsOf: URL(fileURLWithPath: cover)) { items.append(item(.commonKeyArtwork, data as NSData)) }
+        export.metadata = items
+        do {
+            try await export.export(to: out, as: .m4a)
+            return true
+        } catch {
+            log.error("cli: the downloaded song couldn't be tagged: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
 
     /// A link's song from the cache, or downloaded into it as when it plays.
     private func download(_ url: URL, _ job: CLIJob) async throws -> FilePlayer.Song {

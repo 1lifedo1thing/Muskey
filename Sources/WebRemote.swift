@@ -58,6 +58,11 @@ struct WebNotes: Encodable {
     var songShown: () -> Void = {}
     /// Record, Stop and Cancel from the phone, and the changes of a recording. Answers why the Mac did nothing, or nil.
     var mic: (WebMic) -> String? = { _ in nil }
+    /// The key, tempo and melody range that Muskey remembers for each song, by title, artist and album. Set by the app.
+    var known: ([[String?]]) -> [KnownSong?] = { $0.map { _ in nil } }
+    /// Keeps a melody range read from a song's vocals next to its key, with the key of a short listen for a song
+    /// without one. Set by the app.
+    var storeMelody: ([String?], Double, Double, DetectedKey?) -> Void = { _, _, _, _ in }
     /// The recording that a phone's microphone feeds, with the token of the phone that started it, for the web server's
     /// threads.
     nonisolated static let phoneRecorder = OSAllocatedUnfairLock<MicRecorder?>(initialState: nil)
@@ -259,10 +264,13 @@ struct WebNotes: Encodable {
         Task.detached(priority: .background) { Self.removeOldUploads() }
         guard Self.enabled else {
             WebStream.shared.closeAll()
+            WebBonjour.shared.update(on: false)
             return WebLinks.shared.stopIfIdle()
         }
         if Self.storedKey == nil { reset() }
+        _ = Self.macID
         WebLinks.shared.start()
+        WebBonjour.shared.update(on: true)
     }
 
     /// Songs sent from a phone, each in a folder named by a random token, kept like the songs downloaded from links.
@@ -281,6 +289,14 @@ struct WebNotes: Encodable {
     /// The file that the body of `POST /api/upload` goes to, for a paired phone of the remote's own page. The checks
     /// run on the headers alone, before any of the body is read.
     nonisolated static func uploadTarget(method: String, path: String, headers: [String: String], length: Int, secure: Bool) -> URL? {
+        // A file of the Synced folder from the iPhone app, which sends the key in a header instead of a cookie.
+        if method == "PUT", path == "/api/sync/file", enabled, let key = storedKey, WebSync.folder != nil,
+           let host = host(headers["host"])?.lowercased(), WebAddresses.allowedHosts().contains(host), same(headers[appKeyHeader] ?? "", key)
+        {
+            let folder = uploads.appending(path: randomHex())
+            guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return nil }
+            return folder.appending(path: "sync-upload")
+        }
         guard method == "POST", path == "/api/upload", enabled, let key = storedKey,
               let host = host(headers["host"])?.lowercased(), WebAddresses.allowedHosts().contains(host),
               same(cookieValue(headers) ?? "", key),
@@ -309,7 +325,7 @@ struct WebNotes: Encodable {
         // Settings can ask before `update` ran for the toggle that turned the remote on.
         if Self.storedKey == nil { reset() }
         guard let base = WebLinks.base, let key = Self.storedKey else { return nil }
-        return "\(base)/pair/\(key)"
+        return "\(base)/pair/\(key)" + Self.pairingQuery
     }
 
     // MARK: Requests
@@ -317,6 +333,8 @@ struct WebNotes: Encodable {
     private nonisolated static let enabledKey = "webRemote"
     private nonisolated static let pairKey = "webRemoteKey"
     private nonisolated static let cookie = "muskey"
+    /// The header that the iPhone app sends the pairing key in.
+    nonisolated static let appKeyHeader = "x-muskey-key"
 
     nonisolated static var storedKey: String? { UserDefaults.standard.string(forKey: pairKey) }
 
@@ -371,7 +389,10 @@ struct WebNotes: Encodable {
                 ("Set-Cookie", "\(cookie)=\(key); Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax" + (request.secure ? "; Secure" : "")),
             ])
         }
-        let paired = same(cookieValue(request) ?? "", key)
+        // The iPhone app sends the key in a header. A page on another site can't send that header without asking first,
+        // which nothing here answers, so the origin isn't checked for it.
+        let app = same(request.headers[appKeyHeader] ?? "", key)
+        let paired = app || same(cookieValue(request) ?? "", key)
         if parts.isEmpty, request.method == "GET" || request.method == "HEAD" {
             guard paired else { return page("pair") }
             // Phones paired by the first builds hold a Strict cookie, which Safari leaves out when the page opens from a
@@ -382,7 +403,7 @@ struct WebNotes: Encodable {
             return response
         }
         guard paired else { return .text("This device isn't paired", status: 403) }
-        if request.method == "POST" {
+        if !app, request.method != "GET", request.method != "HEAD" {
             guard let origin = request.headers["origin"], origin == request.ownOrigin else {
                 return .text("Wrong origin", status: 403)
             }
@@ -419,6 +440,13 @@ struct WebNotes: Encodable {
                   Spotify.uri(from: link) != nil || URL(string: link).map({ ["http", "https"].contains($0.scheme?.lowercased() ?? "") && $0.host != nil }) == true
             else {
                 return json(WebJob(CLIResponse(error: "That isn't a link to a song", done: true)))
+            }
+            // The iPhone app plays a link itself: the Mac downloads it, and the job's file is the song.
+            if body["mode"] == "file" {
+                guard Spotify.uri(from: link) == nil, let url = URL(string: link) else {
+                    return json(WebJob(CLIResponse(error: "A Spotify song can only play on the Mac", done: true)))
+                }
+                return json(WebJob(await MainActor.run { CLIService.shared.fetch(url) }))
             }
             let request = CLIRequest(command: .play, inputs: [link], headless: WebRemote.headless)
             return json(WebJob(await MainActor.run { CLIService.shared.handle(request) }))
@@ -469,9 +497,10 @@ struct WebNotes: Encodable {
                     ("Content-Type", "audio/aac"), ("Content-Range", "bytes 0-1/*"), ("Cache-Control", "no-store"),
                 ], body: .data(Data([0xFF, 0xF1])))
             }
+            let client = request.query["client"].map { String($0.prefix(64)) }
             return WebResponse(status: 200, headers: [
                 ("Content-Type", aac ? "audio/aac" : "application/octet-stream"), ("Cache-Control", "no-store"), ("X-Sample-Rate", String(Int(rate))),
-            ], body: .stream { sink in _ = WebStream.shared.add(sink, aac: aac) })
+            ], body: .stream { sink in _ = WebStream.shared.add(sink, aac: aac, client: client) })
         case "api/mic" where request.method == "POST" && id == "samples":
             // A phone's microphone, a quarter second at a time, 16-bit at the rate that the phone started with. `at` is
             // the frame of the recording that the samples start at, so a lost request leaves a gap and not a shift.
@@ -525,8 +554,9 @@ struct WebNotes: Encodable {
             }
             return json(WebWave(duration: wave.duration, rate: SongWaveform.rate, levels: wave.levels.base64EncodedString(), lanes: rows.isEmpty ? nil : rows))
         case "api/leave" where request.method == "POST" && parts.count == 2:
-            // The phone picked the Mac in its output menu.
-            WebStream.shared.leave()
+            // The phone picked the Mac in its output menu. The iPhone app names its stream, which ends at once.
+            let client = (try? JSONDecoder().decode([String: String].self, from: request.body))?["client"]
+            WebStream.shared.leave(client: client)
             return WebResponse(status: 204)
         case "api/mute" where request.method == "POST" && parts.count == 2:
             guard let body = try? JSONDecoder().decode([String: Bool].self, from: request.body), let muted = body["muted"] else {
@@ -553,17 +583,77 @@ struct WebNotes: Encodable {
             guard let id else { return .notFound }
             _ = await MainActor.run { CLIService.shared.handle(CLIRequest(command: .cancel, job: id)) }
             return WebResponse(status: 204)
+        case "api/file" where reads && parts.count == 2:
+            // A song of the folders for the iPhone app, with the hash of its content.
+            guard let song = request.query["song"], let path = await shared.libraryFile(song) else { return .notFound }
+            let hash = await Task.detached(priority: .userInitiated) { ContentHash.of(URL(fileURLWithPath: path)) }.value
+            return WebLinks.file(path, request: request, extra: hash.map { [("X-Content-Hash", $0)] } ?? [])
         case "api/file" where reads:
             guard let id, let path = await MainActor.run(body: { CLIService.shared.output(of: id) }) else { return .notFound }
             return WebLinks.file(path, request: request)
+        case "api/hello" where reads && parts.count == 2:
+            return json(hello())
+        case "api/library" where reads && parts.count == 2:
+            let index = await shared.folderIndex()
+            let listing = await WebLibrary.shared.listing(index) { songs in await MainActor.run { shared.known(songs) } }
+            return json(listing)
+        case "api/albumcover" where reads && parts.count == 2:
+            guard let artist = request.query["artist"], let album = request.query["album"] else { return .notFound }
+            let index = await shared.folderIndex()
+            guard let jpeg = await WebLibrary.shared.cover(artist: artist, album: album, index: index) else { return .notFound }
+            return WebResponse(status: 200, headers: [("Content-Type", "image/jpeg"), ("Cache-Control", "private, max-age=3600")], body: .data(jpeg))
+        case "api/stems" where reads && parts.count == 2:
+            // The stems that the Mac separated for a song, in the format of its stems cache, which the iPhone reads too.
+            guard let song = request.query["song"], let path = await shared.libraryFile(song), let stems = StemsCache.url(for: path),
+                  FileManager.default.fileExists(atPath: stems.path)
+            else { return .notFound }
+            return WebLinks.file(stems.path, request: request)
+        case "api/sync" where reads && parts.count == 2:
+            do {
+                let listing = try await Task.detached(priority: .userInitiated) { try WebSync.list() }.value
+                return json(listing)
+            } catch {
+                return .text(error.localizedDescription, status: 409)
+            }
+        case "api/sync" where reads && id == "file":
+            guard let path = request.query["path"], let url = WebSync.resolve(path), FileManager.default.fileExists(atPath: url.path) else { return .notFound }
+            return WebLinks.file(url.path, request: request)
+        case "api/sync" where request.method == "PUT" && id == "file":
+            guard let path = request.headers["x-sync-path"]?.removingPercentEncoding else { return .text("No path", status: 400) }
+            let modified = request.headers["x-modified"].flatMap(Double.init)
+            let upload = request.bodyFile
+            do {
+                return json(try await Task.detached(priority: .userInitiated) { try WebSync.receive(upload, at: path, modified: modified) }.value)
+            } catch {
+                if let upload { try? FileManager.default.removeItem(at: upload.deletingLastPathComponent()) }
+                return .text(error.localizedDescription, status: 409)
+            }
+        case "api/sync" where request.method == "POST" && id == "delete":
+            guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let path = body["path"] else { return .text("No path", status: 400) }
+            do {
+                try await Task.detached(priority: .userInitiated) { try WebSync.delete(path) }.value
+                return WebResponse(status: 204)
+            } catch {
+                return .text(error.localizedDescription, status: 409)
+            }
+        case "api/sync" where request.method == "POST" && id == "move":
+            guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let from = body["from"], let to = body["to"] else {
+                return .text("No path", status: 400)
+            }
+            do {
+                return json(try await Task.detached(priority: .userInitiated) { try WebSync.move(from, to: to) }.value)
+            } catch {
+                return .text(error.localizedDescription, status: 409)
+            }
         default:
             return .notFound
         }
         }()
         // What the phone asked for and how it went, without the state, the jobs and the pictures that it asks for all
         // the time, and without the byte ranges of the audio unless one fails.
-        let quiet = ["api/state", "api/job", "api/symbol", "api/cover", "api/nowcover", "api/songs", "api/log"].contains(route) || route.hasPrefix("web/")
-        let media = route == "api/song" || route == "api/file"
+        let quiet = ["api/state", "api/job", "api/symbol", "api/cover", "api/nowcover", "api/songs", "api/log", "api/hello", "api/library", "api/albumcover"].contains(route)
+            || route.hasPrefix("web/")
+        let media = route == "api/song" || route == "api/file" || route == "api/stems" || route == "api/sync"
         if request.method == "POST" && route != "api/log" || media && response.status >= 400 || !quiet && !media && response.status >= 400 {
             log.log(level: response.status >= 400 ? .error : .debug,
                     "remote: \(request.method, privacy: .public) /\(parts.joined(separator: "/"), privacy: .public) \(response.status)\(Self.errorText(response), privacy: .public)")
@@ -769,9 +859,16 @@ struct WebNotes: Encodable {
     private var index: (folders: [String], at: Date, value: FolderIndex)?
     private var indexing: (folders: [String], task: Task<FolderIndex, Never>)?
 
+    /// The file of a song of the folders, by its ID, for the iPhone app.
+    func libraryFile(_ id: String) async -> String? {
+        let index = await folderIndex()
+        guard let song = index.songIDs[id], FileManager.default.fileExists(atPath: index.songs[song].url.path) else { return nil }
+        return index.songs[song].url.path
+    }
+
     /// The songs of the folders in Settings > Remote, walked again for a new list of folders, which is waited for, and
     /// after a minute, which keeps the old index until the walk is done.
-    private func folderIndex() async -> FolderIndex {
+    func folderIndex() async -> FolderIndex {
         let folders = UserDefaults.standard.stringArray(forKey: "remoteFolders") ?? []
         if let index, index.folders == folders {
             if Date().timeIntervalSince(index.at) > 60 { reindex(folders) }
@@ -1007,14 +1104,15 @@ struct WebWave: Encodable {
     }
 }
 
-/// A play, pause or move of the song that plays on the Mac: `play`, `pause`, `back`, `forward`, or `seek` to `seconds`.
+/// A play, pause or move of the song that plays on the Mac: `play`, `pause`, `back`, `forward`, `seek` to `seconds`,
+/// or `start`, which starts the song over as the 0 key does in karaoke.
 struct WebTransport: Decodable {
     let action: String
     let seconds: Double?
 
     var valid: Bool {
         switch action {
-        case "play", "pause", "back", "forward": true
+        case "play", "pause", "back", "forward", "start": true
         case "seek": seconds.map { $0.isFinite && $0 >= 0 } ?? false
         default: false
         }

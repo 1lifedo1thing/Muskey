@@ -372,6 +372,16 @@ private struct RemotePane: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                Section {
+                    SyncedFolder(prefs: prefs)
+                } header: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Synced folder")
+                        Text("Syncs both ways with Muskey on iPhone. Files removed there go to the Trash")
+                            .font(.subheadline.weight(.regular))
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         }
         .formStyle(.grouped)
@@ -500,6 +510,59 @@ private struct PairingCode: View {
         colours.color1 = CIColor(red: 0.98, green: 0.957, blue: 0.94)
         guard let output = colours.outputImage else { return nil }
         return context.createCGImage(output, from: output.extent)
+    }
+}
+
+/// The folder that the iPhone app syncs with its Muskey folder, drawn like a row of the music folders.
+private struct SyncedFolder: View {
+    @ObservedObject var prefs: Preferences
+
+    var body: some View {
+        if let path = prefs.remoteSyncFolder {
+            HStack(spacing: 10) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                    .resizable()
+                    .frame(width: 22, height: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: (path as NSString).lastPathComponent)
+                    Text(verbatim: (path as NSString).abbreviatingWithTildeInPath)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    prefs.remoteSyncFolder = nil
+                } label: {
+                    Image(systemName: "minus.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Stop syncing the folder")
+            }
+        } else {
+            Text("No folder").foregroundStyle(.secondary)
+        }
+        HStack {
+            Spacer()
+            Button("Choose Folder…", action: choose)
+        }
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Choose"
+        panel.message = "Folder that syncs with Muskey on iPhone"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        prefs.remoteSyncFolder = url.path
     }
 }
 
