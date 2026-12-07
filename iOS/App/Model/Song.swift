@@ -39,6 +39,8 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
     var melodyHigh: Double?
     /// Stable hash of the audio content, so per-song memory survives a copy from the Mac.
     var contentHash: String?
+    /// True for a file with no artist tag, whose artist and album are then its folder's name. Nil when unknown.
+    var untagged: Bool?
 
     var isLocal: Bool {
         if case .local = source { return true }
@@ -66,6 +68,8 @@ struct Album: Identifiable, Hashable, Sendable {
     var songs: [Song]
     /// Song whose cover stands for the album.
     var coverSong: Song? { songs.first }
+    /// A folder of files without tags, named after the folder.
+    var untagged: Bool { songs.allSatisfy { $0.untagged == true } }
 }
 
 /// Where the song that plays was started from, which decides what plays next.

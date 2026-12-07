@@ -269,6 +269,24 @@ final class LyricsTests: XCTestCase {
         XCTAssertEqual(LiveLyricsService.query(song).album, "Low Tide")
     }
 
+    func testQueryReadsTheUntaggedFlag() {
+        // A self-titled album is tagged, even though its artist and album are the same words.
+        var selfTitled = song
+        selfTitled.title = "Say It Ain't So"
+        selfTitled.artist = "Weezer"
+        selfTitled.album = "Weezer"
+        selfTitled.untagged = false
+        XCTAssertEqual(LiveLyricsService.query(selfTitled).album, "Weezer")
+        // A Mac song without tags is named like a local one.
+        var macFile = song
+        macFile.source = .mac(macID: "m", songID: "Music/Downloads/Daft Punk - Get Lucky.mp3")
+        macFile.title = "Daft Punk - Get Lucky"
+        macFile.artist = "Downloads"
+        macFile.album = "Downloads"
+        macFile.untagged = true
+        XCTAssertEqual(LiveLyricsService.query(macFile).artist, "Daft Punk")
+    }
+
     // MARK: Live
 
     /// Asks the real services for a well-known song, as the app does.

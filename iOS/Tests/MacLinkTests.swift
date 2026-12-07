@@ -293,3 +293,23 @@ final class MacPlaybackTests: XCTestCase {
         XCTAssertEqual(playing.heard(at: at.addingTimeInterval(1000), output: .mac), 100)
     }
 }
+
+@MainActor
+final class LibraryOrderTests: XCTestCase {
+    private func song(_ title: String, artist: String, album: String, untagged: Bool) -> Song {
+        Song(id: "mac:m:\(album)/\(title)", source: .mac(macID: "m", songID: "\(album)/\(title)"), title: title, artist: artist, album: album,
+             trackNumber: 0, discNumber: 1, duration: 200, size: 1, untagged: untagged)
+    }
+
+    /// Folders of files without tags, often named by a date, come after the artists from tags.
+    func testUntaggedFoldersComeLast() {
+        let library = Library()
+        library.macSongs = [
+            song("Take 1", artist: "2026-07-25_15-05-44", album: "2026-07-25_15-05-44", untagged: true),
+            song("Lucky", artist: "Jason Mraz", album: "We Sing. We Dance. We Steal Things.", untagged: false),
+            song("Say It Ain't So", artist: "Weezer", album: "Weezer", untagged: false),
+            song("Demo", artist: "Suno", album: "Suno", untagged: true),
+        ]
+        XCTAssertEqual(library.artists.map(\.name), ["Jason Mraz", "Weezer", "2026-07-25_15-05-44", "Suno"])
+    }
+}

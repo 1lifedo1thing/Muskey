@@ -52,7 +52,8 @@ enum MacWire {
             let folder = ((path as NSString).deletingLastPathComponent as NSString).lastPathComponent
             return Song(id: "mac:\(macID):\(path)", source: .mac(macID: macID, songID: path), title: title,
                         artist: artist ?? folder, album: album ?? folder, trackNumber: track, discNumber: max(disc, 1),
-                        duration: duration, size: size, key: key, bpm: bpm, melodyLow: melodyLow, melodyHigh: melodyHigh, contentHash: hash)
+                        duration: duration, size: size, key: key, bpm: bpm, melodyLow: melodyLow, melodyHigh: melodyHigh, contentHash: hash,
+                        untagged: artist == nil)
         }
     }
 

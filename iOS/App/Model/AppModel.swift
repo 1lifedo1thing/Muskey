@@ -100,7 +100,8 @@ final class Library {
     var recents: [Song] { recentIDs.compactMap { song(id: $0) } }
     var queue: [Song] { queueIDs.compactMap { song(id: $0) } }
 
-    /// Albums grouped under artist names, artists sorted by name, albums by title.
+    /// Albums grouped under artist names, artists sorted by name, albums by title. Folders of files without tags, often
+    /// named by a date, come after the artists from tags.
     var artists: [(name: String, albums: [Album])] {
         let byAlbum = Dictionary(grouping: allSongs, by: \.albumID)
         let albums = byAlbum.map { id, songs in
@@ -109,7 +110,11 @@ final class Library {
         }
         return Dictionary(grouping: albums, by: \.artist)
             .map { (name: $0.key, albums: $0.value.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .sorted { a, b in
+                let (aFolder, bFolder) = (a.albums.allSatisfy(\.untagged), b.albums.allSatisfy(\.untagged))
+                if aFolder != bFolder { return bFolder }
+                return a.name.localizedStandardCompare(b.name) == .orderedAscending
+            }
     }
 
     func album(id: String) -> Album? { artists.lazy.flatMap(\.albums).first { $0.id == id } }
@@ -175,7 +180,7 @@ final class Library {
                     artist: artist.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : artist,
                     album: album.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : album,
                     trackNumber: track, discNumber: 1, duration: duration.isFinite ? duration : 0, size: size,
-                    contentHash: ContentHash.of(file))
+                    contentHash: ContentHash.of(file), untagged: artist.isEmpty)
     }
 }
 

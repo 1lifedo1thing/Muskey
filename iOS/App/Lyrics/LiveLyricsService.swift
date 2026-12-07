@@ -165,7 +165,7 @@ final class LiveLyricsService: LyricsService, @unchecked Sendable {
     /// library then gives it its folder's name for both the artist and the album, which no service knows.
     static func query(_ song: Song) -> (title: String, artist: String, album: String?, duration: Double?) {
         let duration = song.duration > 1 ? song.duration : nil
-        guard song.artist == song.album, song.isLocal else { return (song.title, song.artist, song.album.isEmpty ? nil : song.album, duration) }
+        guard song.untagged ?? (song.artist == song.album && song.isLocal) else { return (song.title, song.artist, song.album.isEmpty ? nil : song.album, duration) }
         if let dash = song.title.range(of: " - ") {
             let artist = song.title[..<dash.lowerBound].trimmingCharacters(in: .whitespaces)
             let title = song.title[dash.upperBound...].trimmingCharacters(in: .whitespaces)
