@@ -85,6 +85,13 @@ enum LyricsState: Equatable, Sendable {
 /// Finds and times lyrics: LRCLIB, lrc.red, NetEase and AMLL at once, Apple's speech transcriber and the aligner.
 protocol LyricsService: Sendable {
     func lyrics(for song: Song, audio: URL?) async -> LyricsState
+    /// Times lyrics that `lyrics(for:audio:)` gave as estimated by ear, which takes from seconds to a minute, so the
+    /// estimate shows meanwhile. Nil when they can't be timed better.
+    func timed(for song: Song, audio: URL?) async -> LyricsState?
+}
+
+extension LyricsService {
+    func timed(for song: Song, audio: URL?) async -> LyricsState? { nil }
 }
 
 /// Separates whole songs into stems with the Core ML models, in the Mac's stems cache format.
@@ -175,13 +182,13 @@ enum ModelKind: String, CaseIterable, Codable, Sendable, Identifiable {
         }
     }
 
-    /// Download size in bytes.
+    /// Download size in bytes, of the files that the Mac downloads too.
     var size: Int64 {
         switch self {
-        case .instruments: 335_000_000
-        case .lyricsTiming: 312_000_000
-        case .winds: 98_000_000
-        case .notes: 126_000_000
+        case .instruments: 328_096_464
+        case .lyricsTiming: 288_929_379
+        case .winds: 82_776_494
+        case .notes: 33_437_377
         }
     }
 }

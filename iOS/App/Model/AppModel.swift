@@ -227,6 +227,7 @@ final class Player {
     func play(_ song: Song, context: PlaybackContext) async {
         self.song = song
         self.context = context
+        model?.voice.songChanged(song)
         library.addRecent(song)
         loop = nil
         stemsState = .none
@@ -323,10 +324,11 @@ final class Player {
         let memo = SongMemory(semitones: semitones, speed: speed,
                               volumes: Dictionary(uniqueKeysWithValues: volumes.map { ($0.key.rawValue, $0.value) }))
         saveTask?.cancel()
-        saveTask = Task { [memory] in
+        saveTask = Task { [memory, weak self] in
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
             memory.save(memo, for: song)
+            self?.model?.voice.refresh()
         }
         refresh()
     }
@@ -395,7 +397,9 @@ final class Player {
         isPlaying = engine.isPlaying
         time = engine.currentTime
         duration = engine.duration
+        let separated = stemsState != .ready && engine.stemsState == .ready
         stemsState = engine.stemsState
+        if separated, let song { model?.voice.stemsReady(for: song) }
         model?.playerChanged()
     }
 
@@ -434,13 +438,16 @@ final class AppModel {
     var lyrics: LyricsState = .none
     /// The key shift that My voice suggests for the song that plays, if any.
     var suggestedShift: Int?
+    /// The singer's range, learned from saved shifts, and the suggestion above.
+    let voice: MyVoice
     /// Called after every change of the player, for CarPlay and the Live Activity.
     var observers: [(AppModel) -> Void] = []
 
     init(engine: AudioEngine, mac: MacService?, lyrics: LyricsService?, analyzer: SongAnalyzer?,
          models: ModelStore? = nil, recorder: MicRecorder? = nil, notes: NotesTranscriber? = nil,
-         settings: AppSettings? = nil, memory: SongMemoryStore? = nil) {
+         settings: AppSettings? = nil, memory: SongMemoryStore? = nil, voice: MyVoice? = nil) {
         self.settings = settings ?? AppSettings()
+        self.voice = voice ?? MyVoice()
         library = Library()
         player = Player(engine: engine, library: library, memory: memory ?? SongMemoryStore())
         self.mac = mac
@@ -451,6 +458,7 @@ final class AppModel {
         self.notes = notes
         artwork.mac = mac
         player.model = self
+        self.voice.model = self
     }
 
     /// Prepares a song: copies or streams Mac songs by the size rule, then loads it in the engine.
@@ -498,6 +506,9 @@ final class AppModel {
         Task {
             let result = await lyricsService.lyrics(for: song, audio: audio)
             if player.song?.id == song.id { lyrics = result }
+            // Lyrics without times show estimated while they are timed by ear.
+            guard case .ready(_, _, true) = result, let timed = await lyricsService.timed(for: song, audio: audio) else { return }
+            if player.song?.id == song.id { lyrics = timed }
         }
     }
 

@@ -19,6 +19,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         MainActor.assumeIsolated { Services.start() }
         return true
     }
+
+    /// iOS woke the app for a model download that ended while it was in the background.
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        MainActor.assumeIsolated {
+            guard identifier == LiveModelStore.sessionIdentifier else { return completionHandler() }
+            LiveModelStore.backgroundEventsDone = completionHandler
+            _ = LiveModelStore.shared
+        }
+    }
 }
 
 /// Builds the app's model with the real parts, or with mocks for UI tests and previews.

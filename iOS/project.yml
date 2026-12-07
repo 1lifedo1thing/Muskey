@@ -30,6 +30,27 @@ targets:
         optional: true
       - path: Shared
         optional: true
+      # Lyrics, the models and notes, compiled from the Mac's sources.
+      - path: ../Sources/AlignerModel.swift
+        group: Mac
+      - path: ../Sources/Dettato.swift
+        group: Mac
+      - path: ../Sources/ForcedAligner.swift
+        group: Mac
+      - path: ../Sources/HostedModels.swift
+        group: Mac
+      - path: ../Sources/LyricsAligner.swift
+        group: Mac
+      - path: ../Sources/LyricsFinder.swift
+        group: Mac
+      - path: ../Sources/LyricsFit.swift
+        group: Mac
+      - path: ../Sources/LyricsListener.swift
+        group: Mac
+      - path: ../Sources/LyricsSources.swift
+        group: Mac
+      - path: ../Sources/TestFlags.swift
+        group: Mac
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey
