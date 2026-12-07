@@ -4,7 +4,7 @@ import UIKit
 /// Launch arguments that put the player face in one state for UI tests and screenshots. They only work together with
 /// `--mock`, so a real launch never reads them.
 ///
-///     --title=below|cover|top|grooves   --seek=40   --shift=2   --relatives   --suggest=3   --loop=10-20
+///     --title=below|cover|top|grooves   --page-turn=slide|tilt|zoom|flip   --seek=40   --shift=2   --relatives   --suggest=3   --loop=10-20
 ///     --repeat   --speed=0.9   --mute=vocals,drums   --solo=vocals   --volume=bass:0.8   --paused   --hot
 ///     --share=0.6   --share-failed   --countdown=2   --activity=copying|failed   --notes   --transcribing=0.4
 ///     --transcribe-failed   --zoom=3   --lyrics-unavailable   --lyrics-full   --pinch=1.2   --no-cover   --dock
@@ -23,6 +23,7 @@ enum PlayerTestHooks {
     static func apply(model: AppModel, ui: PlayerUI) async {
         guard active else { return }
         if let place = value("title").flatMap(SongTitlePlace.init(rawValue:)) { model.settings.songTitle = place }
+        if let style = value("page-turn").flatMap(PageTurnStyle.init(rawValue:)) { model.settings.pageTurn = style }
 
         // The mock song starts in a task of its own, so wait for it before changing it.
         let player = model.player

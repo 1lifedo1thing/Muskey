@@ -28,7 +28,8 @@ final class PlayerUI {
     let wave = WaveModel()
     var cover: UIImage?
     var glow: (vivid: Color, average: Color)?
-    /// The side that the record left from, for the slide to the lyrics and back: -1 left, 1 right.
+    /// Which way the finger went on the last swipe between the record and the lyrics: -1 left, 1 right. The face that
+    /// leaves goes that way and the other one comes in from the opposite side, as a page that the finger pushes.
     var slide: CGFloat = -1
     /// The lyrics fill the room of the disc in a rectangle, without the ring, after a pinch out on the lyrics face.
     var lyricsFull = false
@@ -39,6 +40,21 @@ final class PlayerUI {
     @ObservationIgnored var lastPinch: Date?
     /// Settings that screenshots and UI tests freeze in place (see PlayerTestHooks).
     @ObservationIgnored var frozenShare = false
+
+    // MARK: Record and lyrics
+
+    /// Shows the record or the lyrics, sliding the way the finger went. The direction is set a moment before the face
+    /// changes, so that the face that leaves already carries the new direction when it is removed.
+    func showDiscFace(_ face: DiscFace, of model: AppModel, finger direction: CGFloat? = nil) {
+        guard model.discFace != face else { return }
+        Haptics.tick()
+        guard let direction, direction != slide else {
+            model.discFace = face
+            return
+        }
+        slide = direction
+        Task { @MainActor in model.discFace = face }
+    }
 
     // MARK: Full screen lyrics
 

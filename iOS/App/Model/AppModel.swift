@@ -22,10 +22,18 @@ enum SongTitlePlace: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+/// How the page turns between the player and the songs. Every style ends with a fast spring that doesn't bounce.
+enum PageTurnStyle: String, CaseIterable, Identifiable {
+    case slide, tilt, zoom, flip
+    var id: String { rawValue }
+    var name: String { rawValue.capitalized }
+}
+
 /// Settings of the gear sheet, stored in UserDefaults.
 @MainActor @Observable
 final class AppSettings {
     var songTitle: SongTitlePlace { didSet { save("songTitle", songTitle.rawValue) } }
+    var pageTurn: PageTurnStyle { didSet { save("pageTurn", pageTurn.rawValue) } }
     /// Mac songs at most this size (and fast enough to arrive in about 3 seconds) are copied before they play.
     var sizeLimitMB: Int { didSet { save("sizeLimitMB", sizeLimitMB) } }
     var lyricsScreen: Bool { didSet { save("lyricsScreen", lyricsScreen) } }
@@ -38,6 +46,7 @@ final class AppSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         songTitle = SongTitlePlace(rawValue: defaults.string(forKey: "songTitle") ?? "") ?? .below
+        pageTurn = PageTurnStyle(rawValue: defaults.string(forKey: "pageTurn") ?? "") ?? .slide
         sizeLimitMB = defaults.object(forKey: "sizeLimitMB") as? Int ?? 10
         lyricsScreen = defaults.object(forKey: "lyricsScreen") as? Bool ?? true
         dashboardLiveActivity = defaults.object(forKey: "dashboardLiveActivity") as? Bool ?? true

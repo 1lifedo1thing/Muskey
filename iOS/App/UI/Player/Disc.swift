@@ -14,14 +14,19 @@ struct Disc: View {
         ZStack {
             Glow(colors: ui.glow, size: size)
             ZStack {
-                // The record and the lyrics sit side by side like two pages: the record leaves to the left and the
-                // lyrics come in from the right.
+                // The record and the lyrics sit side by side like two pages that the finger pushes: the one that
+                // leaves goes the way the finger went, and the other comes in from the opposite side.
+                let toRight = ui.slide > 0
+                let page = AnyTransition.asymmetric(
+                    insertion: .move(edge: toRight ? .leading : .trailing).combined(with: .opacity),
+                    removal: .move(edge: toRight ? .trailing : .leading).combined(with: .opacity)
+                )
                 if model.discFace == .record {
                     RecordView(ui: ui, size: size * 0.68)
-                        .transition(.move(edge: .leading).combined(with: .opacity).combined(with: .scale(scale: 0.9)))
+                        .transition(page)
                 } else {
                     LyricsDisc(ui: ui, size: 2 * 110 * unit)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                        .transition(page)
                 }
             }
             .frame(width: size, height: size)
@@ -30,7 +35,7 @@ struct Disc: View {
                 .opacity(1 - min(1, grow * 3))
         }
         .frame(width: size, height: size)
-        .animation(.spring(duration: 0.45, bounce: 0.1), value: model.discFace)
+        .animation(.spring(duration: 0.26, bounce: 0), value: model.discFace)
         // The pinch is caught on the whole disc, so fingers that land on the ring count too; the ring ignores them.
         .simultaneousGesture(
             MagnifyGesture(minimumScaleDelta: 0.04)

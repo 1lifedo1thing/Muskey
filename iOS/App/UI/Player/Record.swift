@@ -86,7 +86,8 @@ struct RecordView: View {
                     switch edge {
                     case .top: turnPage(.up)
                     case .bottom: turnPage(.down)
-                    case .leading, .trailing: showLyrics()
+                    case .leading: ui.showDiscFace(.lyrics, of: model, finger: -1)
+                    case .trailing: ui.showDiscFace(.lyrics, of: model, finger: 1)
                     }
                 },
                 hot: { down in
@@ -103,12 +104,7 @@ struct RecordView: View {
         .accessibilityAction { player.togglePlay() }
         .accessibilityAction(named: "From the start") { ui.fromTheStart(player) }
         .accessibilityAction(named: "Repeat song") { player.repeatSong.toggle() }
-        .accessibilityAction(named: "Lyrics") { showLyrics() }
-    }
-
-    private func showLyrics() {
-        Haptics.tick()
-        model.discFace = .lyrics
+        .accessibilityAction(named: "Lyrics") { ui.showDiscFace(.lyrics, of: model) }
     }
 
     private func labelState(rewinding: Bool) -> RecordLabel.State {

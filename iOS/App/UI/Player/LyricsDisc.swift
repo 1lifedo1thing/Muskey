@@ -26,14 +26,13 @@ struct LyricsDisc: View {
                             return
                         }
                         guard abs(dx) > abs(dy) * 1.3, abs(dx) > 50 || abs(value.predictedEndTranslation.width) > 120 else { return }
-                        Haptics.tick()
-                        model.discFace = .record
+                        ui.showDiscFace(.record, of: model, finger: dx < 0 ? -1 : 1)
                     }
             )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("lyrics")
             .accessibilityAction(named: "Fill screen") { ui.setLyricsFull(true) }
-            .accessibilityAction(named: "Record") { model.discFace = .record }
+            .accessibilityAction(named: "Record") { ui.showDiscFace(.record, of: model) }
     }
 
     private var hasLines: Bool {

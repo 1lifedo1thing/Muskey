@@ -38,6 +38,17 @@ struct SettingsSheet: View {
                 } header: {
                     SongsHeader("Song title")
                 }
+                Section {
+                    LabeledContent("Page turn") {
+                        Picker("Page turn", selection: $settings.pageTurn) {
+                            ForEach(PageTurnStyle.allCases) { style in Text(style.name).tag(style) }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        .accessibilityIdentifier("page-turn")
+                    }
+                    .listRowBackground(Theme.card)
+                }
                 modelsSection
                 Section {
                     LabeledContent("Range") {
