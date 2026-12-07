@@ -455,9 +455,15 @@ struct WaveformView: View {
                     .onChange(of: width) { wave.width = width }
                 }
                 .frame(height: height)
-                ZoomStrip(range: range, position: position, levels: wave.levels, pending: wave.loopStart, player: player)
-                    .frame(height: 10)
-                    .opacity(zoomed ? 1 : 0)
+                // Drawn only while zoomed: hidden by its opacity, the strip still drew every column 30 times a second.
+                Group {
+                    if zoomed {
+                        ZoomStrip(range: range, position: position, levels: wave.levels, pending: wave.loopStart, player: player)
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(height: 10)
             }
         }
         .overlay {
