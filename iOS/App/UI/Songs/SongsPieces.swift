@@ -125,12 +125,10 @@ struct SongsKeyName: View {
     let key: MusicKey
 
     var body: some View {
-        let name = key.shortName
+        let name = key.tonicName
         let tonic = String(name.prefix(1))
-        var rest = String(name.dropFirst())
-        let minor = rest.hasSuffix("m")
-        if minor { rest.removeLast() }
-        let accidental = rest.replacingOccurrences(of: "#", with: "♯")
+        let accidental = String(name.dropFirst())
+        let minor = key.minor
         return Text("\(Text(verbatim: tonic))\(Text(verbatim: accidental).foregroundStyle(Theme.ink.opacity(0.45)))\(Text(verbatim: minor ? "m" : "").font(Theme.font(10, .semibold)).foregroundStyle(Theme.ink.opacity(0.72)))")
     }
 }

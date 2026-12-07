@@ -57,15 +57,15 @@ final class CarPlayTests: XCTestCase {
         XCTAssertEqual(NowPlayingText.albumLine(model.player), "Low Tide")
         controller.perform(.keyUp)
         controller.perform(.keyUp)
-        XCTAssertEqual(NowPlayingText.albumLine(model.player), "+2 · F# major")
+        XCTAssertEqual(NowPlayingText.albumLine(model.player), "+2 · F♯ major")
     }
 
     func testInfoDictionary() {
-        let playing = NowPlayingText.info(title: "Paper Lanterns", artist: "Ada Vale", albumLine: "+2 · F# major",
+        let playing = NowPlayingText.info(title: "Paper Lanterns", artist: "Ada Vale", albumLine: "+2 · F♯ major",
                                           duration: 197, elapsed: 12.5, playing: true, speed: 0.9)
         XCTAssertEqual(playing[MPMediaItemPropertyTitle] as? String, "Paper Lanterns")
         XCTAssertEqual(playing[MPMediaItemPropertyArtist] as? String, "Ada Vale")
-        XCTAssertEqual(playing[MPMediaItemPropertyAlbumTitle] as? String, "+2 · F# major")
+        XCTAssertEqual(playing[MPMediaItemPropertyAlbumTitle] as? String, "+2 · F♯ major")
         XCTAssertEqual(playing[MPMediaItemPropertyPlaybackDuration] as? Double, 197)
         XCTAssertEqual(playing[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double, 12.5)
         XCTAssertEqual(playing[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 0.9)

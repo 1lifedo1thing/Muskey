@@ -40,11 +40,16 @@ struct MusicKey: Hashable, Codable, Sendable {
         return minor ? name + "m" : name
     }
 
-    /// Long name for CarPlay's album line: "E major", "F# minor".
-    var longName: String {
-        let name = shortName.hasSuffix("m") ? String(shortName.dropLast()) : shortName
-        return "\(name) \(minor ? "minor" : "major")"
-    }
+    /// Tonic names as the HUD, the web remote and the ring spell them: flats for the major keys that have them, C♯ and
+    /// G♯ for the minor keys, so a key reads the way a chord chart writes it.
+    static let majorTonics = ["C", "D♭", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
+    static let minorTonics = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "G♯", "A", "B♭", "B"]
+
+    /// The tonic as the screen writes it: "E♭", "C♯".
+    var tonicName: String { (minor ? Self.minorTonics : Self.majorTonics)[tonic] }
+
+    /// Long name for CarPlay's album line and VoiceOver: "E major", "E♭ minor".
+    var longName: String { "\(tonicName) \(minor ? "minor" : "major")" }
 }
 
 /// Geometry of Muskey's circle of fifths ring (the Mac's `FifthsRing`, the web remote's `.wheel`).

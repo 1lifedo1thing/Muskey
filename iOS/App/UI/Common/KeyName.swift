@@ -3,13 +3,10 @@ import SwiftUI
 /// Key names as the HUD and the web remote spell them: flats for the major keys that have them, C♯ and G♯ for the
 /// minor keys, so a key reads the way a chord chart writes it.
 enum KeySpelling {
-    static let major = ["C", "D♭", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
-    static let minor = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "G♯", "A", "B♭", "B"]
-
-    static func tonic(_ key: MusicKey) -> String { (key.minor ? minor : major)[key.tonic] }
+    static func tonic(_ key: MusicKey) -> String { key.tonicName }
 
     /// "F♯ major", "C♯ minor", for VoiceOver.
-    static func spoken(_ key: MusicKey) -> String { "\(tonic(key)) \(key.minor ? "minor" : "major")" }
+    static func spoken(_ key: MusicKey) -> String { key.longName }
 
     /// The key that is heard: the song's key moved by the shift, named in the other mode when `relative` is set.
     static func heard(_ key: MusicKey, shift: Int, relative: Bool) -> MusicKey {

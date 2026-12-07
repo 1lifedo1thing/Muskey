@@ -12,7 +12,11 @@ final class MusicKeyTests: XCTestCase {
     func testNames() {
         XCTAssertEqual(MusicKey(tonic: 10, minor: false).shortName, "B♭")
         XCTAssertEqual(MusicKey(tonic: 6, minor: true).shortName, "F#m")
-        XCTAssertEqual(MusicKey(tonic: 4, minor: false).transposed(2).longName, "F# major")
+        XCTAssertEqual(MusicKey(tonic: 4, minor: false).transposed(2).longName, "F♯ major")
+        // The ring's spelling: E♭ minor, never D♯ minor, and C♯ major is D♭ major.
+        XCTAssertEqual(MusicKey("C#m")!.transposed(2).longName, "E♭ minor")
+        XCTAssertEqual(MusicKey(tonic: 1, minor: false).longName, "D♭ major")
+        XCTAssertEqual(MusicKey(tonic: 8, minor: true).tonicName, "G♯")
     }
 
     func testRing() {
