@@ -5,6 +5,7 @@ import SwiftUI
 /// brings the record back. The source's credit sits at the bottom, and "Lyrics unavailable" offers Retry.
 struct LyricsDisc: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.turnPage) private var turnPage
     let ui: PlayerUI
     let size: CGFloat
     @State private var retrying = false
@@ -52,6 +53,11 @@ struct LyricsDisc: View {
             DragGesture(minimumDistance: 24)
                 .onEnded { value in
                     let dx = value.translation.width, dy = value.translation.height
+                    // Without lines to scroll, a swipe up or down turns the page, as it does on the record.
+                    if abs(dy) > abs(dx) * 1.3, !hasLines, abs(dy) > 50 || abs(value.predictedEndTranslation.height) > 120 {
+                        turnPage(dy < 0 ? .up : .down)
+                        return
+                    }
                     guard abs(dx) > abs(dy) * 1.3, abs(dx) > 50 || abs(value.predictedEndTranslation.width) > 120 else { return }
                     Haptics.tick()
                     model.discFace = .record
@@ -60,6 +66,11 @@ struct LyricsDisc: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("lyrics")
         .accessibilityAction(named: "Lyrics") { model.discFace = .record }
+    }
+
+    private var hasLines: Bool {
+        if case .ready = model.lyrics { return true }
+        return false
     }
 
     /// Asks the lyrics sources again for the song that plays.
