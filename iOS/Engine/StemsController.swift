@@ -303,6 +303,9 @@ final class StemsController: @unchecked Sendable {
             var target = Int(me_stems_first_missing(pointer, UInt64(heardBlock)))
             if target >= frames { target = Int(me_stems_first_missing(pointer, 0)) }
             if target >= frames { break }
+            // While the song waits for the stems of the moment asked for, the run that started there carries on, also
+            // where the song has played past it, as it does where a window takes longer than it plays.
+            if playhead.awaiting, let current = run, current.frontier < frames { target = current.frontier }
             if let current = run, target > current.frontier - block, target <= current.frontier {
                 // The run carries on where the stems after the moment heard are missing.
             } else {
