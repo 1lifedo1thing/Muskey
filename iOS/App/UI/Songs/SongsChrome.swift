@@ -46,7 +46,7 @@ struct SongsSearchBar: View {
 /// that the pull opens, with a ring that fills; past the end of the ring it ticks, and letting go turns the page.
 struct SongsPullToFlip: ViewModifier {
     let song: Song?
-    let onFlip: () -> Void
+    @Environment(\.turnPage) private var turnPage
     @State private var pull: CGFloat = 0
     @State private var armed = false
     @State private var dragging = false
@@ -69,7 +69,8 @@ struct SongsPullToFlip: ViewModifier {
             .onScrollPhaseChange { old, new in
                 dragging = new == .interacting
                 if old == .interacting, new != .interacting {
-                    if armed { onFlip() }
+                    // The pull brings the top edge down over the bottom, so the page turns that way.
+                    if armed { turnPage(.down) }
                     armed = false
                 }
             }
@@ -101,8 +102,8 @@ struct SongsPullToFlip: ViewModifier {
 }
 
 extension View {
-    func songsPullToFlip(song: Song?, onFlip: @escaping () -> Void) -> some View {
-        modifier(SongsPullToFlip(song: song, onFlip: onFlip))
+    func songsPullToFlip(song: Song?) -> some View {
+        modifier(SongsPullToFlip(song: song))
     }
 }
 

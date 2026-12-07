@@ -1,0 +1,43 @@
+import Foundation
+
+/// The words of a red pill on the control that was pressed, when the Mac link fails. The errors' own descriptions are
+/// sentences for the log, so they never show on screen.
+enum SongsFailure: Equatable {
+    case notAPairingCode
+    case notReachable
+    case pairAgain
+    case notOnMac
+    case downloadFailed
+    case didntStart
+
+    var text: String {
+        switch self {
+        case .notAPairingCode: "Not a pairing code"
+        case .notReachable: "Not reachable"
+        case .pairAgain: "Pair again"
+        case .notOnMac: "Not on the Mac"
+        case .downloadFailed: "Download failed"
+        case .didntStart: "Didn't start"
+        }
+    }
+
+    /// The pill for an error of pairing or of a request to the Mac, or nil for one that has no words of its own.
+    static func of(_ error: Error) -> SongsFailure? {
+        if let failure = error as? MacPairing.Failure, failure == .notAPairingLink { return .notAPairingCode }
+        if let failure = error as? MacLink.Failure {
+            switch failure {
+            case .refused: return .pairAgain
+            case .unreachable, .noMac: return .notReachable
+            case .noSyncedFolder, .notAMacSong, .mac: return nil
+            }
+        }
+        if error is URLError { return .notReachable }
+        return nil
+    }
+}
+
+/// A keep or a play of a song row that failed: the red pill under the title, and what Retry does again.
+struct SongsRowFailure {
+    var pill: SongsFailure?
+    var retry: (@MainActor () -> Void)?
+}

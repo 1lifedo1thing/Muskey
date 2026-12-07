@@ -91,6 +91,9 @@ final class SongsFaceTests: XCTestCase {
         let songs = app.buttons["Songs"]
         XCTAssertTrue(songs.waitForExistence(timeout: 5))
         songs.tap()
+        // Mid-turn, the button has no point to tap and asking whether it is hittable fails the test, so the check
+        // waits for the turn to end.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         // A folder that was open stays open, so the search bar of the top level isn't always there.
         let deadline = Date().addingTimeInterval(5)
         while songsButtonHittable, Date() < deadline {
@@ -100,7 +103,20 @@ final class SongsFaceTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.7))
     }
 
-    private var songsButtonHittable: Bool { app.buttons["Songs"].exists && app.buttons["Songs"].isHittable }
+    /// Waits until an element's label has some text, like a red pill inside a row's button.
+    private func waitForLabel(_ element: XCUIElement, _ text: String, timeout: TimeInterval = 6) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if element.exists, element.label.contains(text) { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        return false
+    }
+
+    private var songsButtonHittable: Bool {
+        let songs = app.buttons["Songs"]
+        return songs.exists && songs.frame.height > 1 && songs.isHittable
+    }
 
     private func onPlayerFace() -> Bool {
         let deadline = Date().addingTimeInterval(4)
@@ -258,6 +274,46 @@ final class SongsFaceTests: XCTestCase {
         shot("kept")
     }
 
+    func testKeepOfAGoneSongSaysNotOnTheMac() {
+        launch("songs", ["--fail=gone"])
+        reveal(app.buttons["album-tile.Field Notes"]).tap()
+        let row = reveal(app.buttons["album.Copper Sky"])
+        swipeAndTap(row, right: false, action: "Keep on iPhone")
+        XCTAssertTrue(waitForLabel(row, "Not on the Mac"), row.label)
+        XCTAssertFalse(app.buttons["row-retry"].exists)
+        shot("keep-gone")
+        app.buttons["row-dismiss"].tap()
+        XCTAssertFalse(app.buttons["album.Copper Sky"].waitForExistence(timeout: 3))
+    }
+
+    func testKeepWithAChangedKeySaysPairAgain() {
+        launch("songs", ["--fail=refused"])
+        reveal(app.buttons["album-tile.Field Notes"]).tap()
+        let row = reveal(app.buttons["album.Copper Sky"])
+        swipeAndTap(row, right: false, action: "Keep on iPhone")
+        XCTAssertTrue(waitForLabel(row, "Pair again"), row.label)
+        let pill = app.staticTexts["mac-failure"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 3))
+        XCTAssertEqual(pill.label, "Pair again")
+        shot("pair-again")
+        app.buttons["mac-scan"].tap()
+        XCTAssertTrue(app.navigationBars["Pair a Mac"].waitForExistence(timeout: 4))
+    }
+
+    func testPlayThatDoesNotStartSaysSo() {
+        launch("songs", ["--fail=play"])
+        reveal(app.buttons["album-tile.Field Notes"]).tap()
+        reveal(app.buttons["album.Copper Sky"]).tap()
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        let row = reveal(app.buttons["album.Copper Sky"])
+        XCTAssertTrue(waitForLabel(row, "Didn't start"), row.label)
+        XCTAssertTrue(app.buttons["row-retry"].exists)
+        shot("play-failed")
+        app.buttons["row-dismiss"].tap()
+        XCTAssertFalse(app.buttons["row-retry"].waitForExistence(timeout: 1))
+    }
+
     func testSwipeLeftRemovesWithUndo() {
         launch("songs")
         reveal(app.buttons["album-tile.Low Tide"]).tap()
@@ -320,6 +376,22 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Pair a Mac"].waitForExistence(timeout: 4))
     }
 
+    func testUnreachableMacShowsRetryUnderThePill() {
+        launch("library")
+        XCTAssertFalse(app.staticTexts["mac-failure"].exists)
+        app.buttons["mac-pill"].tap()
+        app.buttons["Laptop"].tap()
+        let pill = app.staticTexts["mac-failure"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 4))
+        XCTAssertEqual(pill.label, "Not reachable")
+        XCTAssertTrue(app.buttons["mac-retry"].exists)
+        shot("mac-unreachable")
+        app.buttons["mac-retry"].tap()
+        XCTAssertTrue(pill.waitForExistence(timeout: 3))
+        app.buttons["Dismiss"].tap()
+        XCTAssertFalse(pill.waitForExistence(timeout: 1))
+    }
+
     // MARK: Link, microphone
 
     func testPastedLinkDownloadsThroughTheMac() {
@@ -345,6 +417,7 @@ final class SongsFaceTests: XCTestCase {
         search.typeText("https://www.youtube.com/watch?v=abc")
         app.buttons["link-row"].tap()
         XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 4))
+        XCTAssertTrue(waitForLabel(app.buttons["link-row"], "Download failed"), app.buttons["link-row"].label)
         shot("link-failed")
         app.buttons["Dismiss"].tap()
         XCTAssertFalse(app.buttons["Retry"].exists)
@@ -500,6 +573,26 @@ final class SongsFaceTests: XCTestCase {
         field.typeText("muskey://pair?key=abc")
         app.buttons["Pair"].tap()
         XCTAssertTrue(app.buttons["pair-retry"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.buttons["pair-failure"].label, "Not reachable")
         shot("pair-failed")
+    }
+
+    func testPairingWithAnotherCodeSaysSo() {
+        launch("songs", ["--fail=code"])
+        app.buttons["mac-pill"].tap()
+        app.buttons["Pair a Mac…"].tap()
+        let field = app.textFields["pairing-link"]
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.tap()
+        field.typeText("https://example.com/menu")
+        app.buttons["Pair"].tap()
+        let failure = app.buttons["pair-failure"]
+        XCTAssertTrue(failure.waitForExistence(timeout: 4))
+        XCTAssertEqual(failure.label, "Not a pairing code")
+        XCTAssertFalse(app.buttons["pair-retry"].exists)
+        shot("pair-wrong-code")
+        failure.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 2))
+        XCTAssertEqual(field.value as? String, "https://example.com/menu")
     }
 }

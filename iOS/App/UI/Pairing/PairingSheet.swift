@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// Pair a Mac: scan the QR code in the Mac's Settings > Remote, or paste its link. A failure turns the camera frame
-/// or the field red, with Retry and an ✕.
+/// or the field red with a short pill, and Scan or Retry with an ✕.
 struct PairingSheet: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
@@ -21,7 +21,7 @@ struct PairingSheet: View {
         case idle
         case pairing(Source)
         case paired(String)
-        case failed(Source, URL?)
+        case failed(Source, URL?, SongsFailure)
     }
 
     var body: some View {
@@ -33,8 +33,12 @@ struct PairingSheet: View {
                         .font(Theme.font(14, .medium))
                         .foregroundStyle(Theme.muted.opacity(0.8))
                         .multilineTextAlignment(.center)
-                    if case .failed(.scan, _) = phase {
-                        failure(source: .scan)
+                    if case let .failed(.scan, url, failure) = phase {
+                        HStack(spacing: 8) {
+                            Pill(text: failure.text, tint: Theme.redTint, textColor: Theme.redText)
+                                .accessibilityIdentifier("pair-failure")
+                            failureButtons(source: .scan, url: url, failure: failure)
+                        }
                     }
                     linkField
                     if case let .paired(name) = phase {
@@ -71,7 +75,7 @@ struct PairingSheet: View {
     // MARK: Camera
 
     private var scanFailed: Bool {
-        if case .failed(.scan, _) = phase { return true }
+        if case .failed(.scan, _, _) = phase { return true }
         return false
     }
 
@@ -141,67 +145,86 @@ struct PairingSheet: View {
 
     // MARK: Link
 
-    private var linkFailed: Bool {
-        if case .failed(.link, _) = phase { return true }
-        return false
-    }
-
     private var linkField: some View {
         HStack(spacing: 8) {
-            TextField("Pairing link", text: $link)
-                .font(Theme.font(16))
-                .foregroundStyle(Theme.ink)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
-                .submitLabel(.go)
-                .onSubmit { pair(link, from: .link) }
-                .padding(.horizontal, 14)
-                .frame(height: 44)
-                .background(linkFailed ? Theme.redTint : Theme.fill, in: .rect(cornerRadius: 14, style: .continuous))
-                .focused($linkFocused)
-                .accessibilityIdentifier("pairing-link")
-            // Retry and the ✕ take the place of Paste and Pair, so the keyboard never covers them.
-            if linkFailed {
-                failure(source: .link)
-            } else {
-                PasteButton(payloadType: String.self) { strings in
-                    guard let text = strings.first else { return }
-                    Task { @MainActor in
-                        link = text
-                        pair(text, from: .link)
-                    }
+            // The field turns into the red pill, with the buttons beside it where Paste and Pair were, so the keyboard
+            // never covers them. A tap on it, or the ✕, brings the link back to edit.
+            if case let .failed(.link, url, failure) = phase {
+                Button {
+                    phase = .idle
+                    linkFocused = true
+                } label: {
+                    Text(failure.text)
+                        .font(Theme.font(16, .semibold))
+                        .foregroundStyle(Theme.redText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .frame(height: 44)
+                        .background(Theme.redTint, in: .rect(cornerRadius: 14, style: .continuous))
+                        .contentShape(.rect)
                 }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
-                .tint(Theme.honeyText)
-                let empty = link.trimmingCharacters(in: .whitespaces).isEmpty
-                // A faded honey turns muddy on the dark page, so an empty field gives Pair the plain fill instead.
-                SongsCapsuleButton(title: "Pair", tint: empty ? Theme.fill : SongsPalette.honey,
-                                   textColor: empty ? Theme.muted.opacity(0.6) : SongsPalette.honeyInk, height: 44) { pair(link, from: .link) }
-                    .disabled(empty || phase == .pairing(.link))
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("pair-failure")
+                failureButtons(source: .link, url: url, failure: failure)
+            } else {
+                editableLink
             }
         }
     }
 
-    private func failure(source: Source) -> some View {
-        HStack(spacing: 8) {
-            if source == .scan { Spacer(minLength: 0) }
-            SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText, height: source == .link ? 44 : 30) {
-                if source == .scan {
-                    phase = .idle
-                    scanAttempt += 1
-                } else {
-                    pair(link, from: .link)
-                }
+    @ViewBuilder private var editableLink: some View {
+        TextField("Pairing link", text: $link)
+            .font(Theme.font(16))
+            .foregroundStyle(Theme.ink)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .keyboardType(.URL)
+            .submitLabel(.go)
+            .onSubmit { pair(link, from: .link) }
+            .padding(.horizontal, 14)
+            .frame(height: 44)
+            .background(Theme.fill, in: .rect(cornerRadius: 14, style: .continuous))
+            .focused($linkFocused)
+            .accessibilityIdentifier("pairing-link")
+        PasteButton(payloadType: String.self) { strings in
+            guard let text = strings.first else { return }
+            Task { @MainActor in
+                link = text
+                pair(text, from: .link)
+            }
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .tint(Theme.honeyText)
+        let empty = link.trimmingCharacters(in: .whitespaces).isEmpty
+        // A faded honey turns muddy on the dark page, so an empty field gives Pair the plain fill instead.
+        SongsCapsuleButton(title: "Pair", tint: empty ? Theme.fill : SongsPalette.honey,
+                           textColor: empty ? Theme.muted.opacity(0.6) : SongsPalette.honeyInk, height: 44) { pair(link, from: .link) }
+            .disabled(empty || phase == .pairing(.link))
+    }
+
+    /// Scan after a code that isn't Muskey's or a key that changed, Retry when the Mac didn't answer, and the ✕. A
+    /// pasted link that can't pair gets only the ✕, since it has to be edited or pasted again.
+    @ViewBuilder private func failureButtons(source: Source, url: URL?, failure: SongsFailure) -> some View {
+        let height: CGFloat = source == .link ? 44 : 30
+        if failure == .notReachable, let url {
+            SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText, height: height) {
+                pair(url.absoluteString, from: source)
             }
             .accessibilityIdentifier("pair-retry")
-            SongsDismissButton {
+        } else if source == .scan {
+            SongsCapsuleButton(title: "Scan", tint: Theme.fill, textColor: Theme.ink, height: height) {
+                Haptics.tap()
                 phase = .idle
                 scanAttempt += 1
             }
+            .accessibilityIdentifier("pair-scan")
+        }
+        SongsDismissButton {
+            phase = .idle
+            scanAttempt += 1
         }
     }
 
@@ -211,7 +234,7 @@ struct PairingSheet: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), url.scheme != nil, let mac = model.mac else {
             Haptics.tap()
-            phase = .failed(source, nil)
+            phase = .failed(source, nil, .notAPairingCode)
             return
         }
         // The keyboard would cover the result under the field.
@@ -221,12 +244,14 @@ struct PairingSheet: View {
             do {
                 let info = try await mac.pair(with: url)
                 if mac.current == nil { mac.current = info }
+                state.macFailure = nil
                 state.version += 1
                 Haptics.flip()
                 phase = .paired(info.name)
             } catch {
                 Haptics.tap()
-                phase = .failed(source, url)
+                // Pairing fails for a link that isn't Muskey's, a key that changed, or a Mac that doesn't answer.
+                phase = .failed(source, url, SongsFailure.of(error) ?? .notReachable)
             }
         }
     }

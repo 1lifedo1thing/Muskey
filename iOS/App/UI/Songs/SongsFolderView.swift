@@ -83,7 +83,7 @@ struct SongsFolderView: View {
                 }
             }
         }
-        .songsPullToFlip(song: model.player.song) { state.flipToPlayer() }
+        .songsPullToFlip(song: model.player.song)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)

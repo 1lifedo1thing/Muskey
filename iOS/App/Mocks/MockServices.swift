@@ -200,6 +200,7 @@ final class MockMac: MacService {
     func pair(with url: URL) async throws -> MacInfo {
         try await Task.sleep(for: .milliseconds(300))
         if MockServices.failing.contains("pair") { throw URLError(.cannotConnectToHost) }
+        if MockServices.failing.contains("code") { throw MacPairing.Failure.notAPairingLink }
         return macs[0]
     }
     func forget(_ mac: MacInfo) { macs.removeAll { $0.id == mac.id } }
@@ -208,11 +209,27 @@ final class MockMac: MacService {
         return songList ?? MockServices.songs.filter { !$0.isLocal }
     }
     func copy(_ song: Song, progress: @Sendable @escaping (Double) -> Void) async throws -> URL {
+        try failPlay(song)
         for i in 1 ... 5 { try await Task.sleep(for: .milliseconds(60)); progress(Double(i) / 5) }
         return URL(fileURLWithPath: "/mock/" + (song.source.path ?? song.id))
     }
 
-    func stream(_ song: Song) async throws -> (url: URL, headers: [String: String]) { (URL(fileURLWithPath: "/mock/stream"), [:]) }
+    func stream(_ song: Song) async throws -> (url: URL, headers: [String: String]) {
+        try failPlay(song)
+        return (URL(fileURLWithPath: "/mock/stream"), [:])
+    }
+
+    /// `--fail=play` stands for a Mac that doesn't start the song, and `--fail=gone` for one that no longer lists it.
+    private func failPlay(_ song: Song) throws {
+        try failGone(song)
+        if MockServices.failing.contains("play") { throw MacLink.Failure.mac("The Mac didn't start the song") }
+    }
+
+    private func failGone(_ song: Song) throws {
+        guard MockServices.failing.contains("gone") else { return }
+        songList = (songList ?? MockServices.songs.filter { !$0.isLocal }).filter { $0.id != song.id }
+        throw MacLink.Failure.mac("The Mac doesn't list this song anymore")
+    }
     func estimatedSeconds(forBytes bytes: Int64) -> Double { Double(bytes) / 5_000_000 }
     func download(link: URL, progress: @Sendable @escaping (Double) -> Void) async throws -> URL {
         // Slow enough for a UI test to see the progress.
@@ -231,6 +248,8 @@ final class MockMac: MacService {
     func keep(_ song: Song) async throws {
         try await Task.sleep(for: .milliseconds(400))
         if MockServices.failing.contains("keep") { throw URLError(.networkConnectionLost) }
+        if MockServices.failing.contains("refused") { throw MacLink.Failure.refused }
+        try failGone(song)
         kept.insert(song.id)
         onChange?()
     }

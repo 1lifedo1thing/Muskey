@@ -49,9 +49,13 @@ struct SongsRow: View {
             Button { state.play(song, context) } label: { content }
                 .buttonStyle(SongsPressStyle())
                 .accessibilityIdentifier("\(testID).\(song.title)")
-            if state.keepFailed.contains(song.id) {
-                SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { state.keep(song) }
-                SongsDismissButton { state.keepFailed.remove(song.id) }
+            if let failure = state.rowFailures[song.id] {
+                if let retry = failure.retry {
+                    SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { retry() }
+                        .accessibilityIdentifier("row-retry")
+                }
+                SongsDismissButton { state.dismissRowFailure(song) }
+                    .accessibilityIdentifier("row-dismiss")
             }
         }
     }
@@ -84,7 +88,11 @@ struct SongsRow: View {
                         .lineLimit(1)
                     badge
                 }
-                if let subtitle, !subtitle.isEmpty {
+                // The red pill takes the subtitle's place, so the title keeps its width beside Retry and the ✕.
+                if let failure = state.rowFailures[song.id]?.pill {
+                    Pill(text: failure.text, tint: Theme.redTint, textColor: Theme.redText)
+                        .accessibilityIdentifier("row-failure")
+                } else if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(Theme.font(14))
                         .foregroundStyle(Theme.muted.opacity(0.8))
@@ -95,7 +103,9 @@ struct SongsRow: View {
             if state.keeping.contains(song.id) {
                 ProgressView().controlSize(.small)
             }
-            if let pill {
+            if state.rowFailures[song.id] != nil {
+                EmptyView()
+            } else if let pill {
                 Pill(text: pill, tint: Theme.blueTint, textColor: Theme.blueText)
             } else if let key = song.key.flatMap(MusicKey.init) {
                 SongsKeyPill(key: key, shift: shift)

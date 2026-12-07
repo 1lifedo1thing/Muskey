@@ -111,7 +111,7 @@ private struct SongsList: View {
         .listSectionSpacing(14)
         .environment(\.defaultMinListRowHeight, 40)
         .scrollDismissesKeyboard(.immediately)
-        .songsPullToFlip(song: model.player.song) { state.flipToPlayer() }
+        .songsPullToFlip(song: model.player.song)
         .animation(.snappy(duration: 0.3), value: library.queueIDs)
         .animation(.snappy(duration: 0.3), value: state.expandedAlbumID)
     }
@@ -412,10 +412,16 @@ private struct SongsLinkRow: View {
                             .font(Theme.font(16, .semibold))
                             .foregroundStyle(failed ? Theme.failedText : Theme.ink)
                             .lineLimit(2)
-                        Text(url.host() ?? url.absoluteString)
-                            .font(Theme.font(14))
-                            .foregroundStyle(Theme.muted.opacity(0.8))
-                            .lineLimit(1)
+                        // The red pill takes the site's place, so the title keeps its width beside Retry and the ✕.
+                        if failed {
+                            Pill(text: SongsFailure.downloadFailed.text, tint: Theme.redTint, textColor: Theme.redText)
+                                .accessibilityIdentifier("link-failure")
+                        } else {
+                            Text(url.host() ?? url.absoluteString)
+                                .font(Theme.font(14))
+                                .foregroundStyle(Theme.muted.opacity(0.8))
+                                .lineLimit(1)
+                        }
                     }
                     Spacer(minLength: 6)
                     if let progress = job?.progress {

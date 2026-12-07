@@ -24,6 +24,28 @@ struct SongsTopBar: View {
                     }
                 }
             }
+            // Under the Mac pill rather than beside it: the top row has no width left for a pill and two buttons on a
+            // small iPhone.
+            if let failure = state.macPillFailure {
+                HStack(spacing: 8) {
+                    Pill(text: failure.text, tint: Theme.redTint, textColor: Theme.redText)
+                        .accessibilityIdentifier("mac-failure")
+                    if failure == .pairAgain {
+                        SongsCapsuleButton(title: "Scan", tint: Theme.fill, textColor: Theme.ink) {
+                            Haptics.tap()
+                            state.showPairing = true
+                        }
+                        .accessibilityIdentifier("mac-scan")
+                    } else {
+                        SongsCapsuleButton(title: "Retry", tint: Theme.fill, textColor: Theme.ink) { state.retryMac() }
+                            .accessibilityIdentifier("mac-retry")
+                    }
+                    SongsDismissButton { state.dismissMacFailure() }
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, 4)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
             if state.isRecording, let recorder = model.recorder {
                 SongsRecordingPill(recorder: recorder) { state.stopRecording() }
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -34,6 +56,7 @@ struct SongsTopBar: View {
         .padding(.bottom, 10)
         .animation(.spring(duration: 0.35), value: state.isRecording)
         .animation(.spring(duration: 0.35), value: state.micFailed)
+        .animation(.spring(duration: 0.35), value: state.macPillFailure)
     }
 
     private var micButton: some View {
@@ -77,7 +100,7 @@ struct SongsMacPill: View {
                     outputToggle("iPhone", systemImage: "iphone", output: .iPhone, mac: mac)
                 }
             } label: {
-                label(name: current.name, status: mac.status(of: current))
+                label(name: current.name, status: mac.status(of: current), failed: state.macPillFailure != nil)
             }
             .accessibilityLabel(current.name)
             .accessibilityValue(statusText(mac.status(of: current)))
@@ -110,7 +133,7 @@ struct SongsMacPill: View {
         }
     }
 
-    private func label(name: String, status: MacStatus) -> some View {
+    private func label(name: String, status: MacStatus, failed: Bool) -> some View {
         HStack(spacing: 7) {
             Circle().fill(dot(status)).frame(width: 8, height: 8)
             Text(name).font(Theme.font(15, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
@@ -122,7 +145,7 @@ struct SongsMacPill: View {
         .padding(.trailing, 13)
         .frame(height: 44)
         .contentShape(.capsule)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .glassEffect(failed ? .regular.tint(Theme.failed.opacity(0.3)).interactive() : .regular.interactive(), in: .capsule)
     }
 
     private func dot(_ status: MacStatus) -> Color {
