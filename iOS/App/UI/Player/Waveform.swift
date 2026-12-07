@@ -402,11 +402,13 @@ struct WaveformView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.self) private var environment
     let wave: WaveModel
+    /// A thin strip, under the full screen lyrics.
+    var compact = false
 
     var body: some View {
         let player = model.player
         let rows = max(1, wave.lanes.count)
-        let height: CGFloat = rows >= 3 ? 124 : rows == 2 ? 96 : 64
+        let height: CGFloat = compact ? 26 : rows >= 3 ? 124 : rows == 2 ? 96 : 64
         let touched = wave.scrub != nil || wave.selection != nil || wave.movingEnd != nil || wave.animating
         let moving = player.isPlaying || touched
         // The glow behind the playhead moves with the song's loudness, which needs about 30 frames a second while the

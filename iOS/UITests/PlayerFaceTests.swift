@@ -322,6 +322,36 @@ final class PlayerFaceTests: XCTestCase {
         waitFor { self.value("dockHandle") == "Open" }
     }
 
+    func testDragOnTheDockBackgroundOpensAndClosesIt() {
+        launch()
+        let play = element("playButton")
+        XCTAssertTrue(play.waitForExistence(timeout: 4))
+        waitFor { self.value("dockHandle") == "Closed" }
+        // Over the middle of the clocks, just above the play button, where nothing is a control.
+        let clocks = play.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -0.25))
+        clocks.press(forDuration: 0.05, thenDragTo: clocks.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: .default, thenHoldForDuration: 0.1)
+        waitFor { self.value("dockHandle") == "Open" }
+        // A tap there does nothing to the dock.
+        let open = play.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -0.25))
+        open.tap()
+        XCTAssertEqual(value("dockHandle"), "Open")
+        // The strip across the top of the dock, far from the handle in its middle, drags it closed.
+        let strip = element("dockHandle").coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5))
+        strip.press(forDuration: 0.05, thenDragTo: strip.withOffset(CGVector(dx: 0, dy: 300)), withVelocity: .default, thenHoldForDuration: 0.1)
+        waitFor { self.value("dockHandle") == "Closed" }
+    }
+
+    func testThinWaveformUnderFullScreenLyrics() {
+        launch("--scenario=lyrics", "--lyrics-full")
+        let wave = element("waveform")
+        XCTAssertTrue(wave.waitForExistence(timeout: 4))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        let thin = wave.frame.height
+        element("closeLyrics").tap()
+        // The bars go from 26 points tall back to 64.
+        waitFor { wave.frame.height > thin + 30 }
+    }
+
     func testTapOnWaveformSeeks() {
         launch()
         let wave = element("waveform")

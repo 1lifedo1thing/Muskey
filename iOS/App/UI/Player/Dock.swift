@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The dock: the floating glass transport at the bottom, which its handle opens into the sheet of tempo, instruments
-/// and Transcribe. Only the handle opens and closes it, by a tap or by following a finger.
+/// and Transcribe. A tap on the handle opens or closes it, and a drag follows the finger from the handle, the strip
+/// across its top, or the room around the clocks and the buttons. The waveform and the buttons keep their own gestures.
 struct Dock: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
@@ -47,7 +48,7 @@ struct Dock: View {
             .allowsHitTesting(open > 0.5)
             .accessibilityHidden(open < 0.5)
 
-            Transport(ui: ui)
+            Transport(ui: ui, drag: backgroundDrag)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { transportHeight = $0 }
         }
         .padding(.top, 24)
@@ -64,12 +65,15 @@ struct Dock: View {
         Capsule()
             .fill(Theme.ink.opacity(0.3))
             .frame(width: 40, height: 5)
-            .frame(width: 120, height: 26)
+            .frame(height: 26)
+            // The whole strip across the top of the dock, above the waveform, takes the drag, not only the handle.
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 10)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .global)
                     .onChanged(dragChanged)
-                    .onEnded(dragEnded)
+                    .onEnded { dragEnded($0) }
             )
             .accessibilityElement()
             .accessibilityLabel("Tempo, instruments and notes")
@@ -95,11 +99,17 @@ struct Dock: View {
         withTransaction(transaction) { ui.dock = max(0, min(1, current.startOpen + travel / moreRoom)) }
     }
 
-    private func dragEnded(_ value: DragGesture.Value) {
+    /// A drag that starts on the dock's background, away from the handle: a few points of travel before it takes
+    /// over, and no tap, so the buttons and clocks around it keep their taps.
+    private var backgroundDrag: DockDrag {
+        DockDrag(changed: dragChanged, ended: { dragEnded($0, tap: false) })
+    }
+
+    private func dragEnded(_ value: DragGesture.Value, tap: Bool = true) {
         guard let current = drag else { return }
         drag = nil
         if !current.moved {
-            setOpen(!model.dockOpen)
+            if tap { setOpen(!model.dockOpen) }
             return
         }
         let open = abs(current.velocity) > 400 ? current.velocity > 0 : ui.dock > 0.5
@@ -111,6 +121,12 @@ struct Dock: View {
         model.dockOpen = open
         withAnimation(.timingCurve(0.3, 0.7, 0.2, 1, duration: 0.34)) { ui.dock = open ? 1 : 0 }
     }
+}
+
+/// What a drag on the dock's background does, handed to the transport so the room around its controls takes it.
+private struct DockDrag {
+    let changed: (DragGesture.Value) -> Void
+    let ended: (DragGesture.Value) -> Void
 }
 
 /// The open part of the dock: Tempo, Instruments and Transcribe.
@@ -141,6 +157,7 @@ struct SectionLabel: View {
 private struct Transport: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
+    let drag: DockDrag
     @State private var dismissedFailure = false
     /// How far the two skip buttons have turned, in degrees: a half turn for each flip between the pairs.
     @State private var skipTurn: Double?
@@ -149,8 +166,25 @@ private struct Transport: View {
         let player = model.player
         let wave = ui.wave
         VStack(spacing: 4) {
-            WaveformView(wave: wave)
+            // Over the full screen lyrics the waveform is a thin strip, which leaves the lyrics more of the height.
+            WaveformView(wave: wave, compact: ui.lyricsFull && model.discFace == .lyrics && ui.dock < 0.5)
                 .padding(.top, 18)
+            controls
+        }
+        .task(id: player.song?.id) { await wave.load(player: player) }
+        .task(id: laneKey) { await wave.loadLanes(player: player) }
+        .onChange(of: model.settings.skipButtons) { _, pair in
+            // A choice made in Settings turns the buttons too, unless a swipe already did.
+            guard let turn = skipTurn, SkipButton.pair(at: turn) != pair else { return }
+            withAnimation(SkipButton.flip) { skipTurn = turn + 180 }
+        }
+    }
+
+    /// The clocks and the five buttons. The room between them drags the dock open or closed.
+    private var controls: some View {
+        let player = model.player
+        let wave = ui.wave
+        return VStack(spacing: 4) {
             Clocks(wave: wave)
             HStack {
                 LoopButton(wave: wave)
@@ -179,13 +213,12 @@ private struct Transport: View {
             }
             .padding(.horizontal, 4)
         }
-        .task(id: player.song?.id) { await wave.load(player: player) }
-        .task(id: laneKey) { await wave.loadLanes(player: player) }
-        .onChange(of: model.settings.skipButtons) { _, pair in
-            // A choice made in Settings turns the buttons too, unless a swipe already did.
-            guard let turn = skipTurn, SkipButton.pair(at: turn) != pair else { return }
-            withAnimation(SkipButton.flip) { skipTurn = turn + 180 }
-        }
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                .onChanged(drag.changed)
+                .onEnded(drag.ended)
+        )
     }
 
     /// The lanes change with the stems and with the volumes of the instruments.
