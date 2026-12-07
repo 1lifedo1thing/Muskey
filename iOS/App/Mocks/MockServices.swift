@@ -8,6 +8,7 @@ enum MockServices {
         let defaults = UserDefaults(suiteName: "mock")!
         defaults.removePersistentDomain(forName: "mock")
         let model = AppModel(engine: MockEngine(), mac: MockMac(), lyrics: MockLyrics(), analyzer: nil,
+                             models: MockModels(), recorder: MockRecorder(), notes: MockNotes(),
                              settings: AppSettings(defaults: defaults),
                              memory: SongMemoryStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("mock-memory.json")))
         model.library.recentIDs = []
@@ -165,6 +166,13 @@ final class MockEngine: AudioEngine {
         seek(to: 0)
         play()
     }
+
+    func useStems(at url: URL) { stemsState = .ready; onChange?() }
+    func melodyRange() async -> (low: Double, high: Double)? { stemsState == .ready ? (52, 69) : nil }
+    func render(to url: URL, progress: @Sendable @escaping (Double) -> Void) async throws {
+        for i in 1 ... 10 { try await Task.sleep(for: .milliseconds(50)); progress(Double(i) / 10) }
+        try Data().write(to: url)
+    }
 }
 
 @MainActor
@@ -188,6 +196,52 @@ final class MockMac: MacService {
     func estimatedSeconds(forBytes bytes: Int64) -> Double { Double(bytes) / 5_000_000 }
     func download(link: URL, progress: @Sendable @escaping (Double) -> Void) async throws -> URL { URL(fileURLWithPath: "/mock/link.m4a") }
     func sync() async throws {}
+    var output: MacOutput = .iPhone
+    private(set) var sent: [RemoteCommand] = []
+    private var kept: Set<String> = []
+    func send(_ command: RemoteCommand) async { sent.append(command) }
+    func nowPlaying() async -> Song? { nil }
+    func cover(for song: Song) async -> Data? { nil }
+    func stems(for song: Song) async -> URL? { nil }
+    func keep(_ song: Song) async throws { kept.insert(song.id); onChange?() }
+    func isKept(_ song: Song) -> Bool { kept.contains(song.id) }
+    func cachedFile(for song: Song) -> URL? { nil }
+}
+
+@MainActor
+final class MockModels: ModelStore {
+    private var present: Set<ModelKind> = [.instruments, .lyricsTiming]
+    private(set) var downloading: [ModelKind: Double] = [:]
+    var onChange: (() -> Void)?
+    func url(of model: ModelKind) -> URL? { present.contains(model) ? URL(fileURLWithPath: "/mock/\(model.rawValue)") : nil }
+    func download(_ model: ModelKind) async throws {
+        for i in 0 ... 10 { downloading[model] = Double(i) / 10; onChange?(); try await Task.sleep(for: .milliseconds(80)) }
+        downloading[model] = nil
+        present.insert(model)
+        onChange?()
+    }
+
+    func remove(_ model: ModelKind) { present.remove(model); onChange?() }
+}
+
+@MainActor
+final class MockRecorder: MicRecorder {
+    private var started: Date?
+    var isRecording: Bool { started != nil }
+    var elapsed: TimeInterval { started.map { Date().timeIntervalSince($0) } ?? 0 }
+    var level: Float { isRecording ? Float(0.3 + 0.2 * sin(elapsed * 6)) : 0 }
+    func start() throws { started = Date() }
+    func stop() async throws -> URL {
+        started = nil
+        return Library.folder.appendingPathComponent("Recordings/Recording.m4a")
+    }
+}
+
+struct MockNotes: NotesTranscriber {
+    func transcribe(_ audio: URL, stem: Stem?, range: ClosedRange<TimeInterval>?, progress: @Sendable @escaping (Double) -> Void) async throws -> [Note] {
+        progress(1)
+        return (0 ..< 32).map { Note(pitch: 60 + [0, 2, 4, 5, 7, 9, 11, 12][$0 % 8], start: Double($0) * 0.5, duration: 0.45, velocity: 0.8) }
+    }
 }
 
 struct MockLyrics: LyricsService {

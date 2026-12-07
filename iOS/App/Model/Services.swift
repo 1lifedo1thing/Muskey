@@ -52,6 +52,12 @@ protocol AudioEngine: AnyObject {
     func waveform(of stem: Stem, bins: Int) async -> [Float]
     /// The rewind effect of the Mac's karaoke start-over: a backspin to 0, then play.
     func rewindToStart()
+    /// Uses stems that came from the Mac (the stems cache format of the Mac's StemsCache.swift) for the loaded song.
+    func useStems(at url: URL)
+    /// The lowest and highest sung MIDI notes of the vocals, ignoring the outer 5%, once the stems exist (My voice).
+    func melodyRange() async -> (low: Double, high: Double)?
+    /// Writes the loaded song with the current key, tempo and instrument volumes to an M4A file (Share).
+    func render(to url: URL, progress: @Sendable @escaping (Double) -> Void) async throws
     /// Called on the main actor when the song reaches its end (not called while looping or repeating).
     var onEnd: (() -> Void)? { get set }
     /// Called when anything above changes, so observers can refresh.
@@ -86,6 +92,19 @@ protocol StemSeparator: Sendable {
     func cachedStems(for song: Song) -> URL?
     func separate(_ url: URL, song: Song, progress: @Sendable @escaping (Double) -> Void) async throws -> URL
 }
+
+/// A command for a song that plays on the Mac and streams to the iPhone: the Mac changes its sound, not the iPhone.
+enum RemoteCommand: Sendable, Equatable {
+    case play, pause, fromTheStart
+    case seek(TimeInterval)
+    case semitones(Int)
+    case speed(Double)
+    case volumes([Stem: Float])
+    case loop(ClosedRange<TimeInterval>?)
+}
+
+/// Where a song that plays on the Mac is heard: the Mac's speakers, or the iPhone through the stream.
+enum MacOutput: String, Codable, Sendable { case mac, iPhone }
 
 /// A paired Mac as the songs face and Settings show it.
 struct MacInfo: Identifiable, Hashable, Codable, Sendable {
@@ -125,5 +144,82 @@ protocol MacService: AnyObject {
     func download(link: URL, progress: @Sendable @escaping (Double) -> Void) async throws -> URL
     /// Two-way sync of the Mac's Synced folder with the iPhone's Muskey folder.
     func sync() async throws
+    /// Where songs that play on the Mac are heard.
+    var output: MacOutput { get set }
+    /// Sends a change to the Mac while a song streams from it.
+    func send(_ command: RemoteCommand) async
+    /// The song that the Mac plays from another app (Spotify, Music), which can only stream.
+    func nowPlaying() async -> Song?
+    /// Cover art of a Mac song's album.
+    func cover(for song: Song) async -> Data?
+    /// Copies the stems that the Mac already separated for a song, if it has them.
+    func stems(for song: Song) async -> URL?
+    /// Keeps the cached copy of a Mac song on the iPhone (swipe left), so it never expires from the cache.
+    func keep(_ song: Song) async throws
+    func isKept(_ song: Song) -> Bool
+    /// The cached copy of a Mac song, if it was copied before.
+    func cachedFile(for song: Song) -> URL?
     var onChange: (() -> Void)? { get set }
+}
+
+/// The downloadable Core ML models.
+enum ModelKind: String, CaseIterable, Codable, Sendable, Identifiable {
+    case instruments, lyricsTiming, winds, notes
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .instruments: "Instruments"
+        case .lyricsTiming: "Lyrics timing"
+        case .winds: "Winds"
+        case .notes: "Notes"
+        }
+    }
+
+    /// Download size in bytes.
+    var size: Int64 {
+        switch self {
+        case .instruments: 335_000_000
+        case .lyricsTiming: 312_000_000
+        case .winds: 98_000_000
+        case .notes: 126_000_000
+        }
+    }
+}
+
+/// Downloads, finds and removes the models (the Mac's ModelDownload.swift, from the same hosted files).
+@MainActor
+protocol ModelStore: AnyObject {
+    /// Folder or file of a downloaded model, nil when it isn't downloaded.
+    func url(of model: ModelKind) -> URL?
+    /// Progress 0…1 of the models that download now.
+    var downloading: [ModelKind: Double] { get }
+    func download(_ model: ModelKind) async throws
+    func remove(_ model: ModelKind)
+    var onChange: (() -> Void)? { get set }
+}
+
+/// One transcribed note.
+struct Note: Hashable, Codable, Sendable {
+    /// MIDI pitch.
+    var pitch: Int
+    var start: TimeInterval
+    var duration: TimeInterval
+    var velocity: Float
+}
+
+/// Transcribes the notes of one instrument (Dettato in Core ML, as on the Mac).
+protocol NotesTranscriber: Sendable {
+    func transcribe(_ audio: URL, stem: Stem?, range: ClosedRange<TimeInterval>?, progress: @Sendable @escaping (Double) -> Void) async throws -> [Note]
+}
+
+/// Records from the microphone into the Muskey folder's Recordings, and finds the key of what was recorded.
+@MainActor
+protocol MicRecorder: AnyObject {
+    var isRecording: Bool { get }
+    var elapsed: TimeInterval { get }
+    /// Input level 0…1, for a meter.
+    var level: Float { get }
+    func start() throws
+    /// Stops and returns the recorded file in Muskey/Recordings.
+    func stop() async throws -> URL
 }

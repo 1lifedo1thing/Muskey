@@ -423,6 +423,10 @@ final class AppModel {
     let mac: MacService?
     let lyricsService: LyricsService?
     let analyzer: SongAnalyzer?
+    let models: ModelStore?
+    let recorder: MicRecorder?
+    let notes: NotesTranscriber?
+    let artwork = ArtworkStore()
 
     var face: Face = .player
     var discFace: DiscFace = .record
@@ -434,6 +438,7 @@ final class AppModel {
     var observers: [(AppModel) -> Void] = []
 
     init(engine: AudioEngine, mac: MacService?, lyrics: LyricsService?, analyzer: SongAnalyzer?,
+         models: ModelStore? = nil, recorder: MicRecorder? = nil, notes: NotesTranscriber? = nil,
          settings: AppSettings? = nil, memory: SongMemoryStore? = nil) {
         self.settings = settings ?? AppSettings()
         library = Library()
@@ -441,6 +446,10 @@ final class AppModel {
         self.mac = mac
         lyricsService = lyrics
         self.analyzer = analyzer
+        self.models = models
+        self.recorder = recorder
+        self.notes = notes
+        artwork.mac = mac
         player.model = self
     }
 

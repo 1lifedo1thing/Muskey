@@ -33,7 +33,9 @@ enum Services {
         }
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, policy: .longFormAudio)
-        AppModel.shared = AppModel(engine: LiveServices.engine(), mac: LiveServices.mac(), lyrics: LiveServices.lyrics(), analyzer: LiveServices.analyzer())
+        AppModel.shared = AppModel(engine: LiveServices.engine(), mac: LiveServices.mac(), lyrics: LiveServices.lyrics(),
+                                   analyzer: LiveServices.analyzer(), models: LiveServices.models(),
+                                   recorder: LiveServices.recorder(), notes: LiveServices.notes())
         Task { await AppModel.shared.library.scanLocal() }
     }
 }

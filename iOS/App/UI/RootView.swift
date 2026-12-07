@@ -7,10 +7,15 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Theme.background.ignoresSafeArea()
-            VStack(spacing: 12) {
-                Text(model.player.song?.title ?? "Nothing playing").font(Theme.font(22, .semibold)).foregroundStyle(Theme.ink)
-                Text(model.player.shiftedKey?.shortName ?? "").font(Theme.font(17)).foregroundStyle(Theme.honeyText)
-            }
+            PlayerFace()
+                .opacity(model.face == .player ? 1 : 0)
+                .rotation3DEffect(.degrees(model.face == .player ? 0 : -180), axis: (x: 1, y: 0, z: 0), perspective: 0.4)
+                .allowsHitTesting(model.face == .player)
+            SongsFace()
+                .opacity(model.face == .songs ? 1 : 0)
+                .rotation3DEffect(.degrees(model.face == .songs ? 0 : 180), axis: (x: 1, y: 0, z: 0), perspective: 0.4)
+                .allowsHitTesting(model.face == .songs)
         }
+        .animation(.spring(duration: 0.5, bounce: 0.15), value: model.face)
     }
 }
