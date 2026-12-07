@@ -1,0 +1,260 @@
+import SwiftUI
+
+/// The albums as vinyl sleeves in a grid that fills the width, sorted by artist. A library of more than 24 albums is
+/// split under the first letters of its artists, which the index on the right edge jumps to, and folders of songs
+/// without tags come last. A tap on a sleeve opens its songs under its row, and a long press queues the album.
+struct SongsAlbumGrid: View {
+    let state: SongsState
+    /// The width of a row of the list, which the first row measures.
+    @Binding var width: CGFloat
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let layout = SongsSleeveLayout(width: width)
+        ForEach(SongsAlbumGroup.groups(model.library.artists)) { group in
+            let rows = group.rows(of: layout.columns)
+            let open = rows.firstIndex { row in row.albums.contains { $0.id == state.expandedAlbumID } }
+            Section {
+                sleeveRows(rows.prefix(open.map { $0 + 1 } ?? rows.count), layout: layout)
+            } header: {
+                SongsHeader(group.title)
+            }
+            .sectionIndexLabel(group.indexLabel)
+            .listSectionSpacing(.compact)
+            // The open album's songs go under the row that holds its sleeve, and the rows after it follow them.
+            if let open, let album = rows[open].albums.first(where: { $0.id == state.expandedAlbumID }) {
+                Section {
+                    ForEach(album.songs) { song in
+                        SongsRow(song: song, context: .album(id: album.id), leading: .track, state: state, testID: "album")
+                            .songsSwipes(song, state: state)
+                            .listRowBackground(Theme.card)
+                    }
+                } header: {
+                    SongsHeader(album.artist) { artistPlay(album.artist) }
+                }
+                if open + 1 < rows.count {
+                    Section {
+                        sleeveRows(rows.suffix(from: open + 1), layout: layout)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The rows of one section. The list rounds the corners of a section's first and last rows, so those get more
+    /// room above or below, which keeps the sleeves and the titles clear of the rounding.
+    private func sleeveRows(_ rows: ArraySlice<SongsSleeveRowItems>, layout: SongsSleeveLayout) -> some View {
+        ForEach(rows) { row in
+            SongsSleeveRow(row: row, layout: layout, state: state, width: $width,
+                           top: row.id == rows.first?.id ? 14 : 5, bottom: row.id == rows.last?.id ? 18 : 5)
+        }
+    }
+
+    /// Plays the artist's albums one after another, from the first song of the first one.
+    private func artistPlay(_ artist: String) -> some View {
+        Button {
+            if let first = model.library.songs(ofArtist: artist).first { state.play(first, .artist(name: artist)) }
+        } label: {
+            Image(systemName: "play.fill")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(Theme.ink)
+                .frame(width: 28, height: 28)
+                .background(Theme.fill, in: .circle)
+                .contentShape(.circle.inset(by: -8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Play")
+        .accessibilityIdentifier("artist-play.\(artist)")
+    }
+}
+
+/// The albums under one heading of the grid: a letter, Untagged, or Albums for a small library.
+struct SongsAlbumGroup: Identifiable {
+    var title: String
+    var indexLabel: String?
+    var albums: [Album]
+
+    var id: String { title }
+
+    /// Up to this many albums show under one Albums heading, without letters.
+    static let unlettered = 24
+
+    static func groups(_ artists: [(name: String, albums: [Album])]) -> [SongsAlbumGroup] {
+        let albums = artists.flatMap(\.albums)
+        guard albums.count > unlettered else { return albums.isEmpty ? [] : [SongsAlbumGroup(title: "Albums", albums: albums)] }
+        var groups: [SongsAlbumGroup] = []
+        for artist in artists {
+            let untagged = artist.albums.allSatisfy(\.untagged)
+            let title = untagged ? "Untagged" : letter(of: artist.name)
+            if let last = groups.indices.last, groups[last].title == title {
+                groups[last].albums += artist.albums
+            } else {
+                groups.append(SongsAlbumGroup(title: title, indexLabel: untagged ? nil : title, albums: artist.albums))
+            }
+        }
+        return groups
+    }
+
+    /// The first letter of a name without its accent, as the index shows it: Ș is under S, and digits under #.
+    static func letter(of name: String) -> String {
+        guard let first = name.trimmingCharacters(in: .whitespaces).first else { return "#" }
+        let letter = String(first).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).uppercased()
+        return letter.first?.isLetter == true ? letter : "#"
+    }
+
+    func rows(of columns: Int) -> [SongsSleeveRowItems] {
+        stride(from: 0, to: albums.count, by: columns).map { SongsSleeveRowItems(albums: Array(albums[$0 ..< min($0 + columns, albums.count)])) }
+    }
+}
+
+/// The albums of one row of the grid.
+struct SongsSleeveRowItems: Identifiable {
+    var albums: [Album]
+    var id: String { albums.first?.id ?? "" }
+}
+
+/// The size of the sleeves: as many columns as fit, at least three, and each sleeve as wide as its column allows once
+/// the room for the record beside it is left.
+struct SongsSleeveLayout {
+    let columns: Int
+    let tile: CGFloat
+    let sleeve: CGFloat
+
+    static let gutter: CGFloat = 10
+    static let smallestTile: CGFloat = 112
+    /// The share of a sleeve's width that the record shows beside it, resting and pulled out.
+    static let restingPeek: CGFloat = 0.08
+    static let pulledPeek: CGFloat = 0.18
+
+    /// `width` is the width of a row of the list, the same as its cards, or 0 before a row measured it.
+    init(width: CGFloat) {
+        let room = width > 0 ? width : 3 * Self.smallestTile + 2 * Self.gutter
+        columns = max(3, Int((room + Self.gutter) / (Self.smallestTile + Self.gutter)))
+        tile = (room - Self.gutter * CGFloat(columns - 1)) / CGFloat(columns)
+        sleeve = tile / (1 + Self.pulledPeek)
+    }
+}
+
+/// One row of sleeves, as wide as the cards of the list, so the grid lines up with the rows above and below it.
+private struct SongsSleeveRow: View {
+    let row: SongsSleeveRowItems
+    let layout: SongsSleeveLayout
+    let state: SongsState
+    @Binding var width: CGFloat
+    var top: CGFloat = 5
+    var bottom: CGFloat = 5
+
+    var body: some View {
+        HStack(alignment: .top, spacing: SongsSleeveLayout.gutter) {
+            ForEach(row.albums) { album in
+                SongsSleeveTile(album: album, layout: layout, state: state)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measured in
+            if abs(measured - width) > 0.5 { width = measured }
+        }
+        .padding(.top, top)
+        .padding(.bottom, bottom)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+}
+
+/// An album as a record in its sleeve: the cover printed on the sleeve and the record showing at its open side. The
+/// record slides further out while the album is open or plays, and turns while it plays.
+private struct SongsSleeveTile: View {
+    let album: Album
+    let layout: SongsSleeveLayout
+    let state: SongsState
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var longPressed = false
+
+    private var expanded: Bool { state.expandedAlbumID == album.id }
+
+    var body: some View {
+        let playing = model.player.song?.albumID == album.id
+        let side = layout.sleeve
+        let record = side * 0.92
+        let peek = expanded || playing ? SongsSleeveLayout.pulledPeek : SongsSleeveLayout.restingPeek
+        Button {
+            guard !longPressed else {
+                longPressed = false
+                return
+            }
+            Haptics.tick()
+            state.expandedAlbumID = expanded ? nil : album.id
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                ZStack(alignment: .leading) {
+                    SongsRecord(song: album.coverSong, size: record, spinning: playing && model.player.isPlaying)
+                        .offset(x: side * (1 + peek) - record)
+                        .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: peek)
+                    SongsSleeve(song: album.coverSong, side: side, open: expanded)
+                }
+                .frame(width: layout.tile, height: side, alignment: .leading)
+                .padding(.bottom, 6)
+                Text(album.title)
+                    .font(Theme.font(13, .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(Theme.font(12, .medium))
+                    .foregroundStyle(Theme.muted.opacity(0.8))
+                    .lineLimit(1)
+            }
+            .frame(width: layout.tile, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(SongsPressStyle())
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+            longPressed = true
+            state.queueAlbum(album)
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                longPressed = false
+            }
+        })
+        .accessibilityLabel(album.title)
+        .accessibilityValue(subtitle)
+        .accessibilityAddTraits(expanded ? .isSelected : [])
+        .accessibilityAction(named: "Queue") { state.queueAlbum(album) }
+        .accessibilityIdentifier("album-tile.\(album.title)")
+    }
+
+    /// The artist, or for a folder of songs without tags (named after the folder, like its artist), its song count.
+    private var subtitle: String {
+        guard album.untagged else { return album.artist }
+        return album.songs.count == 1 ? "1 song" : "\(spacedCount(album.songs.count)) songs"
+    }
+}
+
+/// A record sleeve: the cover printed on thin card, with a paper edge, a soft shadow and the shade of its open side.
+private struct SongsSleeve: View {
+    let song: Song?
+    let side: CGFloat
+    let open: Bool
+
+    private static let radius: CGFloat = 3
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        SongsCover(song: song, size: side, radius: Self.radius)
+            // Card under the cover, so a sleeve without a cover hides its record like the others.
+            .background { shape.fill(Theme.card) }
+            .overlay {
+                // The light on printed card, and the shade inside the open side where the record comes out.
+                LinearGradient(stops: [.init(color: .white.opacity(0.1), location: 0), .init(color: .clear, location: 0.45),
+                                       .init(color: .clear, location: 0.93), .init(color: .black.opacity(0.16), location: 1)],
+                               startPoint: .leading, endPoint: .trailing)
+                    .clipShape(shape)
+                    .allowsHitTesting(false)
+            }
+            .overlay { shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.75) }
+            .overlay { shape.strokeBorder(SongsPalette.honey, lineWidth: open ? 3 : 0) }
+            .compositingGroup()
+            .shadow(color: Theme.shadow, radius: side * 0.035, y: side * 0.025)
+    }
+}

@@ -156,6 +156,8 @@ final class SongsFaceTests: XCTestCase {
 
     func testPlayFromArtist() {
         launch("songs")
+        // The artist's Play button heads the songs of an open album.
+        reveal(app.buttons["album-tile.Quiet Engines"]).tap()
         reveal(app.buttons["artist-play.Mira Os"]).tap()
         XCTAssertTrue(onPlayerFace())
         backToSongs()
@@ -336,6 +338,42 @@ final class SongsFaceTests: XCTestCase {
         waitForProbe("queue=Harbour Lights,Night Ferry|")
         shot("album-queued")
         XCTAssertFalse(app.buttons["album.Harbour Lights"].exists, "the long press opened the album too")
+    }
+
+    // MARK: The sleeves
+
+    func testSleevesFillARowAndOpenUnderIt() {
+        launch("songs")
+        let low = reveal(app.buttons["album-tile.Low Tide"]), quiet = app.buttons["album-tile.Quiet Engines"],
+            field = app.buttons["album-tile.Field Notes"]
+        // Three albums share one row.
+        XCTAssertEqual(low.frame.minY, quiet.frame.minY, accuracy: 1)
+        XCTAssertEqual(low.frame.minY, field.frame.minY, accuracy: 1)
+        XCTAssertEqual(field.value as? String, "The Wending")
+        quiet.tap()
+        let song = app.buttons["album.Harbour Lights"]
+        XCTAssertTrue(song.waitForExistence(timeout: 3))
+        XCTAssertGreaterThan(song.frame.minY, quiet.frame.maxY, "the songs open under the row of sleeves")
+        XCTAssertTrue(quiet.isSelected)
+        shot("sleeve-open")
+        quiet.tap()
+        XCTAssertFalse(song.waitForExistence(timeout: 1.5), "a second tap closes the album")
+    }
+
+    func testLargeLibraryIsSplitUnderLetters() {
+        launch("library", ["--albums=40"])
+        let tile = reveal(app.buttons["album-tile.Satellites"], tries: 20)
+        XCTAssertEqual(tile.value as? String, "Ivory Tide")
+        // The letter shows as a heading and in the index on the right edge.
+        XCTAssertGreaterThanOrEqual(app.staticTexts.matching(NSPredicate(format: "label == 'I'")).count, 1)
+        shot("sleeves-letters")
+        // Folders of songs without tags come last, with their song counts under them.
+        let folder = reveal(app.buttons["album-tile.Voice memos"], tries: 30)
+        XCTAssertEqual(folder.value as? String, "4 songs")
+        XCTAssertTrue(app.staticTexts["Untagged"].exists)
+        // An album opens under its row in the middle of a letter too.
+        folder.tap()
+        XCTAssertTrue(reveal(app.buttons["album.Take 1"]).exists)
     }
 
     // MARK: Turning the page

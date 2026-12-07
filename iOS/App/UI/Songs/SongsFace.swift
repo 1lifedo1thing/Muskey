@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The songs face: the Mac pill, the microphone and the gear, Search, then the Mac's song from another app, the
-/// Queue, Recents, albums under their artists and the folders. A tap on a song plays it and turns the page back.
+/// Queue, Recents, the albums as sleeves and the folders. A tap on a song plays it and turns the page back.
 struct SongsFace: View {
     @Environment(AppModel.self) private var model
     @State private var state: SongsState?
@@ -80,8 +80,15 @@ private struct SongsFaceContent: View {
 private struct SongsList: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
+    /// The width of a row of the list, which sets how many sleeves fit in a row. A row of sleeves measures it.
+    @State private var rowWidth: CGFloat = 0
 
     private var library: Library { model.library }
+
+    /// The index of letters on the right edge, while the albums are split under letters.
+    private var indexed: Bool {
+        state.query.isEmpty && library.artists.reduce(0) { $0 + $1.albums.count } > SongsAlbumGroup.unlettered
+    }
 
     var body: some View {
         List {
@@ -102,10 +109,11 @@ private struct SongsList: View {
                 nowPlayingSection
                 queueSection
                 recentsSection
-                SongsArtistSections(state: state)
+                SongsAlbumGrid(state: state, width: $rowWidth)
                 foldersSection
             }
         }
+        .listSectionIndexVisibility(indexed ? .visible : .hidden)
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .listSectionSpacing(14)
@@ -252,103 +260,6 @@ struct SongsRecentRecord: View {
         .accessibilityValue(song.artist)
         .accessibilityAction(named: "Queue") { state.enqueue([song]) }
         .accessibilityIdentifier("recent.\(song.title)")
-    }
-}
-
-/// Albums as covers under their artist's name. A tap on a cover opens its songs under the row of covers, and a long
-/// press queues the whole album.
-private struct SongsArtistSections: View {
-    let state: SongsState
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        ForEach(model.library.artists, id: \.name) { artist in
-            Section {
-                ScrollView(.horizontal) {
-                    LazyHStack(alignment: .top, spacing: 12) {
-                        ForEach(artist.albums) { album in
-                            SongsAlbumTile(album: album, state: state)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-                .contentMargins(.horizontal, 20, for: .scrollContent)
-                .scrollIndicators(.hidden)
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            } header: {
-                SongsHeader(artist.name) {
-                    Button {
-                        if let first = artist.albums.first?.songs.first { state.play(first, .artist(name: artist.name)) }
-                    } label: {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(Theme.ink)
-                            .frame(width: 28, height: 28)
-                            .background(Theme.fill, in: .circle)
-                            .contentShape(.circle.inset(by: -8))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Play")
-                    .accessibilityIdentifier("artist-play.\(artist.name)")
-                }
-            }
-            if let id = state.expandedAlbumID, let album = artist.albums.first(where: { $0.id == id }) {
-                Section {
-                    ForEach(album.songs) { song in
-                        SongsRow(song: song, context: .album(id: album.id), leading: .track, state: state, testID: "album")
-                            .songsSwipes(song, state: state)
-                            .listRowBackground(Theme.card)
-                    }
-                }
-                .listSectionSpacing(10)
-            }
-        }
-    }
-}
-
-private struct SongsAlbumTile: View {
-    let album: Album
-    let state: SongsState
-    @State private var longPressed = false
-
-    private var expanded: Bool { state.expandedAlbumID == album.id }
-
-    var body: some View {
-        Button {
-            guard !longPressed else {
-                longPressed = false
-                return
-            }
-            Haptics.tick()
-            state.expandedAlbumID = expanded ? nil : album.id
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                SongsCover(song: album.coverSong, size: 108, radius: 14)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(SongsPalette.honey, lineWidth: expanded ? 3 : 0)
-                    }
-                Text(album.title)
-                    .font(Theme.font(13, .semibold))
-                    .foregroundStyle(expanded ? Theme.ink : Theme.muted)
-                    .lineLimit(1)
-            }
-            .frame(width: 108)
-        }
-        .buttonStyle(SongsPressStyle())
-        .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
-            longPressed = true
-            state.queueAlbum(album)
-            Task {
-                try? await Task.sleep(for: .seconds(1))
-                longPressed = false
-            }
-        })
-        .accessibilityLabel(album.title)
-        .accessibilityAddTraits(expanded ? .isSelected : [])
-        .accessibilityAction(named: "Queue") { state.queueAlbum(album) }
-        .accessibilityIdentifier("album-tile.\(album.title)")
     }
 }
 

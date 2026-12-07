@@ -32,7 +32,7 @@ extension MockServices {
                  key: keys[i % keys.count], bpm: 90 + Double(i % 40))
         }
         model.library.localSongs = songs.filter(\.isLocal).map(withMelody) + loose
-        model.library.macSongs = songs.filter { !$0.isLocal }.map(withMelody)
+        model.library.macSongs = songs.filter { !$0.isLocal }.map(withMelody) + manyAlbums()
         mac?.songList = model.library.macSongs
         model.player.memory.save(SongMemory(semitones: 2), for: songs[1])
         model.player.memory.save(SongMemory(semitones: -3), for: songs[4])
@@ -44,6 +44,36 @@ extension MockServices {
         model.library.queueIDs = [songs[2].id, songs[6].id, songs[3].id]
         Task { await model.player.play(songs[4], context: .album(id: songs[4].albumID)) }
         model.face = .songs
+    }
+
+    /// With `--albums=N`, N more Mac albums of made-up artists and two folders without tags, for the grid of sleeves
+    /// under letters.
+    static func manyAlbums() -> [Song] {
+        guard let count = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--albums=") }).flatMap({ Int($0.dropFirst(9)) })
+        else { return [] }
+        let artists = ["Amber Coast", "Arlo Finch", "Bellhop", "Birch & Bone", "Cassia", "Coral Static", "Delta Nine", "Ember Lane",
+                       "Fenwick", "Glass Animals Club", "Harlow", "Ivory Tide", "Juno Reyes", "Kite Theory", "Lumen Park",
+                       "Marlowe", "Nightjar", "Orla Quinn", "Pale Harbor", "Quill", "Rosewood", "Șerban Dinu", "Tamsin",
+                       "Umber", "Velvet Moth", "Willa", "Yarrow", "Zola Blue", "4 Rooms"]
+        let words = ["Low Light", "Paper Moon", "Satellites", "Gold Hour", "Undertow", "Northern", "Field Recordings", "Slow Burn",
+                     "Afterglow", "Copper", "Driftwood", "Static", "Wildflower", "Second Wind", "Blue Room"]
+        func song(_ title: String, artist: String?, album: String?, folder: String, n: Int) -> Song {
+            let path = "Music/\(folder)/\(n) \(title).m4a"
+            return Song(id: "mac:mock:\(path)", source: .mac(macID: "mock", songID: path), title: title, artist: artist ?? folder,
+                        album: album ?? folder, trackNumber: n, discNumber: 1, duration: 200, size: 6_400_000, key: "Am", bpm: 100,
+                        untagged: artist == nil)
+        }
+        var songs: [Song] = []
+        for i in 0 ..< count {
+            let artist = artists[i % artists.count]
+            // Every title once, so a UI test can find each sleeve by its album.
+            let album = words[(i * 7) % words.count] + (i < words.count ? "" : " \(i / words.count + 1)")
+            for n in 1 ... 3 { songs.append(song("\(album) \(n)", artist: artist, album: album, folder: "\(artist)/\(album)", n: n)) }
+        }
+        for folder in ["2026-07-31_13-14-41", "Voice memos"] {
+            for n in 1 ... 4 { songs.append(song("Take \(n)", artist: nil, album: nil, folder: folder, n: n)) }
+        }
+        return songs
     }
 
     /// A cover for the Mac's albums, so the songs face shows covers next to the empty ones of iPhone songs. The hue
