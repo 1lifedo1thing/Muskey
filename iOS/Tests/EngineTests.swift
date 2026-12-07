@@ -166,6 +166,94 @@ final class EngineTests: XCTestCase {
         XCTAssertGreaterThan(quietest, level * 0.2)
     }
 
+    /// The stream of a real Mac on this computer, then its copy of the same song: Application Support/EngineTests/mac.json
+    /// holds the pairing key and the song's ID in the Mac's library, and the Mac plays the song while the test runs.
+    func testRealMacStreamThenSwitchToTheFile() async throws {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let settings = support.appendingPathComponent("EngineTests/mac.json")
+        guard let data = try? Data(contentsOf: settings), let mac = try? JSONDecoder().decode([String: String].self, from: data),
+              let key = mac["key"], let song = mac["song"] else { throw XCTSkip("No Mac to stream from") }
+        let base = URL(string: mac["url"] ?? "http://127.0.0.1:25471")!
+        func request(_ path: String, method: String = "GET", body: [String: Any]? = nil) async throws -> Data {
+            var request = URLRequest(url: URL(string: path, relativeTo: base)!)
+            request.httpMethod = method
+            request.setValue(key, forHTTPHeaderField: "X-Muskey-Key")
+            if let body {
+                request.httpBody = try JSONSerialization.data(withJSONObject: body)
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            }
+            return try await URLSession.shared.data(for: request).0
+        }
+        func state() async throws -> [String: Any] {
+            try JSONSerialization.jsonObject(with: try await request("/api/state")) as? [String: Any] ?? [:]
+        }
+
+        // The Mac plays the song, and the file of the same song comes from it, as the app copies it.
+        _ = try await request("/api/play", method: "POST", body: ["song": song])
+        var macState: [String: Any] = [:]
+        for _ in 0 ..< 100 {
+            macState = try await state()
+            if macState["song"] as? String == song, macState["playing"] as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        XCTAssertEqual(macState["song"] as? String, song)
+        let shift = macState["shift"] as? Int ?? 0, macSpeed = macState["speed"] as? Double ?? 1
+        let file = folder.appendingPathComponent("mac-song." + (mac["extension"] ?? "m4a"))
+        try await request("/api/file?song=\(song)").write(to: file)
+
+        let engine = LiveEngine(output: .manual)
+        let stream = URL(string: "/api/stream?format=aac&client=engine-test", relativeTo: base)!.absoluteURL
+        try await engine.loadStream(stream, headers: ["X-Muskey-Key": key])
+        engine.play()
+        let pump = RenderPump(core: engine.core)
+        pump.start()
+        defer { pump.stop() }
+        try await Task.sleep(for: .seconds(5))
+        let streaming = engine.core.snapshot
+        let heard = Array(pump.output.suffix(Int(rate * 2)))
+        print("stream: the Mac plays \(macState["title"] as? String ?? song) with a shift of \(shift) at \(fmt(macSpeed))x; after 5 s the phone heard \(fmt(Double(rms(heard)))) RMS in the last 2 s, \(streaming.underruns) underruns")
+        XCTAssertTrue(streaming.streaming)
+        XCTAssertGreaterThan(rms(heard), 0.01)
+
+        let position = try await state()["position"] as? Double ?? engine.currentTime
+        let switchStart = pump.rendered
+        try await engine.switchToFile(file, at: position)
+        let switchEnd = pump.rendered
+        try await Task.sleep(for: .seconds(2))
+        pump.stop()
+        _ = try? await request("/api/transport", method: "POST", body: ["action": "pause"])
+        try? FileManager.default.removeItem(at: settings)
+        XCTAssertFalse(engine.core.snapshot.streaming)
+
+        // Where each tenth of a second of the output sits in the song, before and after the switch.
+        let output = pump.output
+        let reference = await referenceAt44k(file)
+        var offsets: [(frame: Int, offset: Int)] = []
+        let piece = Int(rate * 0.2)
+        var at = max(0, switchStart - Int(rate * 2))
+        while at + piece < output.count - Int(rate * 0.2) {
+            let expected = at + (offsets.last?.offset ?? Int(position * rate) - switchStart)
+            let from = max(0, expected - Int(rate * 3)), to = min(reference.count, expected + Int(rate * 3) + piece)
+            if to - from > piece, let match = Alignment.find(Array(output[at ..< at + piece]), in: Array(reference[from ..< to]), threshold: 0.5) {
+                offsets.append((at, from + match - at))
+            }
+            at += Int(rate * 0.1)
+        }
+        let before = offsets.filter { $0.frame + piece < switchStart }.map(\.offset)
+        let later = offsets.filter { $0.frame > switchEnd + Int(rate * 0.2) }.map(\.offset)
+        print("stream: \(before.count) places of the Mac's stream and \(later.count) of the file matched in the song")
+        guard shift == 0, abs(macSpeed - 1) < 0.001 else {
+            print("stream: the Mac plays the song changed, so the stream can't be matched in the file")
+            return
+        }
+        XCTAssertFalse(before.isEmpty)
+        XCTAssertFalse(later.isEmpty)
+        guard !before.isEmpty, !later.isEmpty else { return }
+        let jump = abs(Double(median(later) - median(before))) / rate * 1000
+        print("stream: switched from the Mac's stream to the file, the sound moved \(fmt(jump)) ms, \(engine.core.snapshot.underruns) underruns")
+        XCTAssertLessThan(jump, 10)
+    }
+
     // MARK: Analysis
 
     func testKeyOfAMajorProgression() {

@@ -108,8 +108,8 @@ enum StemModelError: LocalizedError {
 }
 
 /// iOS keeps the GPU from apps in the background, and Core ML runs the model on the CPU there instead. On the CPU it
-/// takes about 5 GB (4964 MB at most in the simulator), more than iOS lets an app have on most iPhones, which would end
-/// the app and the song with it. There the separation waits until the app is in front again.
+/// takes several gigabytes, more than iOS lets an app have on most iPhones, which would end the app and the song with
+/// it. There the separation waits until the app is in front again.
 enum SeparationLimits {
     private static let lock = NSLock()
     private nonisolated(unsafe) static var inBackground = false

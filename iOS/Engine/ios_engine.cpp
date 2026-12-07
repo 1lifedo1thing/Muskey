@@ -119,8 +119,8 @@ struct Voice {
         pitch = value;
     }
 
-    // Without the start pad, Rubber Band windows away the first few thousand frames of what it is fed, which cut 40 ms
-    // from the start of every song. With it, the output lines up with the input after the start delay.
+    // Without the start pad, Rubber Band windows away the first few thousand frames of what it is fed, the start of
+    // every song. With it, the output lines up with the input after the start delay.
     void restart(float newKey, float correction, uint64_t at, float *const *scratch) {
         stretcher.reset();
         key = newKey;

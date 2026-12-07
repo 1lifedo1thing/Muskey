@@ -229,13 +229,19 @@ final class LiveEngine: AudioEngine {
         return await Task.detached {
             let reference = vDSP.add(left, right)
             let center = Int(referenceStart + expected)
-            let reach = Int(engineRate * 1.5)
+            // A Mac's stream runs behind the place that it reports, and further behind just after a song starts there.
+            let reach = Int(engineRate * 5)
             let from = max(0, center - reach), to = min(song.decoded, center + reach + length)
             guard to - from > length else { return expected }
             let region = vDSP.add(UnsafeBufferPointer(start: song.left + from, count: to - from),
                                   UnsafeBufferPointer(start: song.right + from, count: to - from))
-            guard let match = Alignment.find(reference, in: region) else { return expected }
-            return Double(from + match) - referenceStart
+            guard let match = Alignment.find(reference, in: region) else {
+                log.info("stream: the stream isn't in the song around \(time, format: .fixed(precision: 1)) s, so the song starts there")
+                return expected
+            }
+            let offset = Double(from + match) - referenceStart
+            log.info("stream: the song plays \((offset - expected) / engineRate, format: .fixed(precision: 3)) s from the place given")
+            return offset
         }.value
     }
 
