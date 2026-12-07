@@ -1,0 +1,353 @@
+import XCTest
+
+/// Every gesture of the player face, with the mock engine. The state of the player is read back from the
+/// accessibility values: the ring says the key, the waveform the position, the record the countdown and Repeat song.
+final class PlayerFaceTests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    // MARK: Record
+
+    func testTapOnRecordPausesAndPlays() {
+        launch()
+        let record = element("record")
+        waitFor { record.label == "Pause" }
+        record.tap()
+        waitFor { record.label == "Play" }
+        record.tap()
+        waitFor { record.label == "Pause" }
+    }
+
+    func testDoubleTapCountsDownThenStartsOver() {
+        launch("--seek=40")
+        waitFor { self.elapsed() >= 40 }
+        element("record").doubleTap()
+        waitFor(timeout: 2) { self.value("record") == "3" || self.value("record") == "2" }
+        // The song plays on through the countdown, then starts over.
+        XCTAssertGreaterThanOrEqual(elapsed(), 40)
+        waitFor(timeout: 6) { self.elapsed() < 5 && self.value("record").isEmpty }
+    }
+
+    func testSecondDoubleTapStopsTheCountdown() {
+        launch("--seek=40")
+        let record = element("record")
+        record.doubleTap()
+        waitFor(timeout: 2) { !self.value("record").isEmpty }
+        record.doubleTap()
+        waitFor(timeout: 2) { self.value("record").isEmpty }
+        sleep(4)
+        XCTAssertGreaterThan(elapsed(), 40)
+    }
+
+    func testLongPressOnRecordRepeatsSong() {
+        launch()
+        let record = element("record")
+        record.press(forDuration: 0.8)
+        waitFor { self.value("record") == "Repeat song" }
+        record.press(forDuration: 0.8)
+        waitFor { self.value("record").isEmpty }
+    }
+
+    func testSlideUpOnRecordTurnsThePage() {
+        launch()
+        drag(element("record"), by: CGVector(dx: 0, dy: -260))
+        XCTAssertTrue(element("record").waitForNonExistence(timeout: 3))
+    }
+
+    func testSlideDownOnRecordTurnsThePage() {
+        launch()
+        drag(element("record"), by: CGVector(dx: 0, dy: 200))
+        XCTAssertTrue(element("record").waitForNonExistence(timeout: 3))
+    }
+
+    func testSwipeOnRecordShowsLyricsAndBack() {
+        launch()
+        element("record").swipeLeft()
+        XCTAssertTrue(element("lyrics").waitForExistence(timeout: 3))
+        element("lyrics").swipeRight()
+        XCTAssertTrue(element("record").waitForExistence(timeout: 3))
+    }
+
+    // MARK: Lyrics
+
+    func testTapOnLyricSeeksToIt() {
+        launch("--scenario=lyrics")
+        let line = element("lyric-1")
+        XCTAssertTrue(line.waitForExistence(timeout: 4))
+        line.tap()
+        // The second line starts at 12.5 seconds.
+        waitFor { (12 ..< 16).contains(self.elapsed()) }
+    }
+
+    func testLyricsRetryAfterUnavailable() {
+        launch("--scenario=lyrics", "--lyrics-unavailable")
+        let retry = element("lyricsRetry")
+        XCTAssertTrue(retry.waitForExistence(timeout: 4))
+        retry.tap()
+        XCTAssertTrue(element("lyric-0").waitForExistence(timeout: 4))
+        XCTAssertTrue(element("lyricsCredit").exists)
+    }
+
+    // MARK: Song title
+
+    func testSwipeOnTitleChangesSong() {
+        launch()
+        let title = element("title")
+        waitFor { title.label.contains("Paper Lanterns") }
+        title.swipeLeft()
+        waitFor { title.label.contains("Salt and Cedar") }
+        title.swipeRight()
+        waitFor { title.label.contains("Paper Lanterns") }
+    }
+
+    func testTitleInTopRow() {
+        launch("--title=top")
+        XCTAssertTrue(element("topTitle").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("topTitle").label.contains("Paper Lanterns"))
+        XCTAssertFalse(element("title").exists)
+    }
+
+    // MARK: Ring
+
+    func testDialAlongTheRingChangesKeyBySemitones() {
+        launch()
+        let ring = element("ring")
+        waitFor { self.value("ring") == "E major, 0" }
+        // From the top slice to two slices clockwise.
+        let start = point(on: ring, slot: 0)
+        start.press(forDuration: 0.05, thenDragTo: point(on: ring, slot: 2), withVelocity: .slow, thenHoldForDuration: 0.1)
+        waitFor { self.value("ring") == "F♯ major, +2" }
+        XCTAssertTrue(element("resetKey").exists)
+    }
+
+    func testTapOnSlicePicksItsKey() {
+        launch()
+        let ring = element("ring")
+        point(on: ring, slot: 1).tap()
+        waitFor { self.value("ring").hasPrefix("B major") }
+        element("resetKey").tap()
+        waitFor { self.value("ring") == "E major, 0" }
+    }
+
+    func testFlickTurnsKeysToRelatives() {
+        launch()
+        let ring = element("ring")
+        let start = point(on: ring, slot: 0)
+        start.press(forDuration: 0.01, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -70)), withVelocity: .fast, thenHoldForDuration: 0)
+        sleep(1)
+        // A tap on the song's own slice now picks it in the other mode.
+        point(on: ring, slot: 0).tap()
+        waitFor { self.value("ring") == "C♯ minor, 0" }
+    }
+
+    // MARK: Dock
+
+    func testHandleOpensAndClosesTheDock() {
+        launch()
+        let handle = element("dockHandle")
+        waitFor { self.value("dockHandle") == "Closed" }
+        handle.tap()
+        waitFor { self.value("dockHandle") == "Open" }
+        XCTAssertTrue(element("tempo").waitForExistence(timeout: 2))
+        drag(handle, by: CGVector(dx: 0, dy: 300))
+        waitFor { self.value("dockHandle") == "Closed" }
+        drag(handle, by: CGVector(dx: 0, dy: -300))
+        waitFor { self.value("dockHandle") == "Open" }
+    }
+
+    func testTapOnWaveformSeeks() {
+        launch()
+        let wave = element("waveform")
+        XCTAssertTrue(wave.waitForExistence(timeout: 3))
+        wave.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        waitFor { (80 ..< 120).contains(self.elapsed()) }
+    }
+
+    func testHoldAndSlideOnWaveformMakesLoop() {
+        launch()
+        let wave = element("waveform")
+        XCTAssertTrue(wave.waitForExistence(timeout: 3))
+        let start = wave.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        start.press(forDuration: 0.7, thenDragTo: wave.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        waitFor { self.value("waveform").contains("loop") }
+        XCTAssertEqual(value("loopButton"), "On")
+    }
+
+    func testPinchZoomsWaveform() {
+        launch()
+        let wave = element("waveform")
+        XCTAssertTrue(wave.waitForExistence(timeout: 3))
+        wave.pinch(withScale: 3, velocity: 2)
+        waitFor { self.value("waveform").hasSuffix("x") }
+    }
+
+    func testTransportButtons() {
+        launch("--seek=30")
+        waitFor { self.elapsed() >= 30 }
+        let before = elapsed()
+        element("forward5").tap()
+        waitFor { self.elapsed() >= before + 4 }
+        element("back5").tap()
+        waitFor { self.elapsed() < before + 4 }
+        element("playButton").tap()
+        waitFor { self.element("playButton").label == "Play" }
+    }
+
+    func testLoopButtonSetsLoopAndLongPressRepeats() {
+        launch()
+        let loop = element("loopButton")
+        loop.tap()
+        waitFor { self.value("loopButton") == "Started" }
+        sleep(1)
+        loop.tap()
+        waitFor { self.value("loopButton") == "On" && self.value("waveform").contains("loop") }
+        loop.tap()
+        waitFor { !self.value("waveform").contains("loop") }
+        loop.press(forDuration: 0.8)
+        waitFor { self.value("record") == "Repeat song" }
+    }
+
+    func testVocalsButtonTurnsVocalsOff() {
+        launch("--scenario=dock")
+        element("vocalsButton").tap()
+        waitFor { self.value("stem-vocals") == "0%" }
+        element("vocalsButton").tap()
+        waitFor { self.value("stem-vocals") == "100%" }
+    }
+
+    // MARK: Tempo
+
+    func testTempoStepsSlideAndDoubleTap() {
+        launch("--scenario=dock")
+        let tempo = element("tempo")
+        XCTAssertTrue(tempo.waitForExistence(timeout: 3))
+        waitFor { self.value("tempo") == "96 BPM, 1x" }
+        element("tempo+1").tap()
+        waitFor { self.value("tempo") == "97 BPM, 1.01x" }
+        element("tempo-5").tap()
+        waitFor { self.value("tempo") == "92 BPM, 0.96x" }
+        tempo.doubleTap()
+        waitFor { self.value("tempo") == "96 BPM, 1x" }
+        drag(tempo, by: CGVector(dx: 60, dy: 0))
+        waitFor { self.speed() > 1.04 }
+        element("resetTempo").tap()
+        waitFor { self.value("tempo") == "96 BPM, 1x" }
+    }
+
+    // MARK: Instruments
+
+    func testSlideOnInstrumentSetsVolume() {
+        launch("--scenario=dock")
+        let bass = element("stem-bass")
+        XCTAssertTrue(bass.waitForExistence(timeout: 3))
+        drag(bass, by: CGVector(dx: 0, dy: -45))
+        waitFor { (self.percent("stem-bass") ?? 0) > 115 }
+        drag(bass, by: CGVector(dx: 0, dy: 120))
+        waitFor { (self.percent("stem-bass") ?? 100) < 60 }
+    }
+
+    func testTapOnInstrumentMutesAndPlays() {
+        launch("--scenario=dock")
+        let drums = element("stem-drums")
+        XCTAssertTrue(drums.waitForExistence(timeout: 3))
+        drums.tap()
+        waitFor { self.value("stem-drums") == "0%" }
+        sleep(1)
+        drums.tap()
+        waitFor { self.value("stem-drums") == "100%" }
+    }
+
+    func testLongPressSolosAndTranscribes() {
+        launch("--scenario=dock")
+        let vocals = element("stem-vocals")
+        XCTAssertTrue(vocals.waitForExistence(timeout: 3))
+        XCTAssertEqual(element("transcribe").label, "Transcribe")
+        vocals.press(forDuration: 0.9)
+        waitFor { self.value("stem-bass") == "0%" && self.value("stem-vocals") == "100%" }
+        waitFor { self.element("transcribe").label == "Transcribe vocals" }
+        element("transcribe").tap()
+        XCTAssertTrue(element("notes").waitForExistence(timeout: 4))
+        waitFor { self.value("dockHandle") == "Closed" }
+        element("closeNotes").tap()
+        XCTAssertTrue(element("record").waitForExistence(timeout: 3))
+    }
+
+    // MARK: Top row
+
+    func testShareRendersThenShowsShareSheet() {
+        launch()
+        element("shareButton").tap()
+        let sheet = app.otherElements["ActivityListView"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 6))
+    }
+
+    func testFailedActivityRetries() {
+        launch("--activity=failed")
+        let retry = element("activityRetry")
+        XCTAssertTrue(retry.waitForExistence(timeout: 3))
+        retry.tap()
+        XCTAssertTrue(element("activity").waitForNonExistence(timeout: 4))
+    }
+
+    // MARK: Helpers
+
+    private func launch(_ arguments: String...) {
+        app = XCUIApplication()
+        app.launchArguments = ["--mock"] + (arguments.contains { $0.hasPrefix("--scenario=") } ? [] : ["--scenario=playing"]) + arguments
+        app.launch()
+        XCTAssertTrue(element("waveform").waitForExistence(timeout: 6))
+    }
+
+    private func element(_ identifier: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    private func value(_ identifier: String) -> String {
+        element(identifier).value as? String ?? ""
+    }
+
+    private func waitFor(timeout: TimeInterval = 4, file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return }
+            Thread.sleep(forTimeInterval: 0.15)
+        }
+        guard !condition() else { return }
+        let state = ["record", "ring", "waveform", "dockHandle", "tempo", "loopButton"]
+            .map { "\($0)=\(element($0).exists ? "\"\(value($0))\"" : "missing")" }
+            .joined(separator: " ")
+        XCTFail("Timed out after \(timeout) s: \(state)", file: file, line: line)
+    }
+
+    /// Seconds played, from the waveform's value, like "0:12 of 3:05".
+    private func elapsed() -> Double {
+        let time = value("waveform").split(separator: " ").first.map(String.init) ?? ""
+        let parts = time.split(separator: ":").compactMap { Double($0) }
+        return parts.count == 2 ? parts[0] * 60 + parts[1] : -1
+    }
+
+    /// The tempo as a multiple, from the readout's value, like "97 BPM, 1.01x".
+    private func speed() -> Double {
+        let times = value("tempo").split(separator: " ").last.map { String($0.dropLast()) } ?? ""
+        return Double(times) ?? 0
+    }
+
+    private func percent(_ identifier: String) -> Int? {
+        Int(value(identifier).dropLast())
+    }
+
+    /// The middle of a slice of the ring: slot 0 is at the top, and each slot a twelfth of a turn clockwise.
+    private func point(on ring: XCUIElement, slot: Int) -> XCUICoordinate {
+        let angle = Double(slot) * .pi / 6
+        let radius = 132.0 / 306
+        return ring.coordinate(withNormalizedOffset: CGVector(dx: 0.5 + sin(angle) * radius, dy: 0.5 - cos(angle) * radius))
+    }
+
+    private func drag(_ element: XCUIElement, by offset: CGVector) {
+        let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(offset), withVelocity: .default, thenHoldForDuration: 0.05)
+    }
+}

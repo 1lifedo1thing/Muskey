@@ -338,6 +338,9 @@ struct ArcText: View {
                     .offset(x: cos(phi) * radius, y: sin(phi) * radius)
             }
         }
+        // A new title replaces the old one as a whole, rather than moving each letter to its new place.
+        .id(text)
+        .transition(.opacity)
         .accessibilityHidden(true)
     }
 }

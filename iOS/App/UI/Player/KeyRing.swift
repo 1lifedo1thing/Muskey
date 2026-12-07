@@ -114,7 +114,8 @@ struct KeyRing: View {
             if delta > .pi { delta -= 2 * .pi } else if delta < -.pi { delta += 2 * .pi }
             current.turned += delta
             current.lastAngle = now
-            let steps = Int((current.turned / (.pi / 6)).rounded(.towardZero))
+            // A step for each line between slices that the finger crosses, so the key changes where the slices meet.
+            let steps = Int((current.turned / (.pi / 6)).rounded())
             if steps != current.steps {
                 current.steps = steps
                 let before = player.semitones
