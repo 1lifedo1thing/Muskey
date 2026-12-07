@@ -394,6 +394,7 @@ final class SongsFaceTests: XCTestCase {
         reveal(row)
         row.buttons["Download"].tap()
         XCTAssertTrue(row.buttons["Retry"].waitForExistence(timeout: 4))
+        XCTAssertTrue(row.staticTexts["Download failed"].exists)
         shot("model-failed")
     }
 

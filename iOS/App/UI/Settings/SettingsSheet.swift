@@ -255,7 +255,7 @@ private struct SettingsModelRow: View {
                 .animation(.linear(duration: 0.15), value: progress)
                 .accessibilityIdentifier("model-progress.\(kind.rawValue)")
             } else if state.failedModels.contains(kind) {
-                Pill(text: "Download", tint: Theme.redTint, textColor: Theme.redText)
+                Pill(text: "Download failed", tint: Theme.redTint, textColor: Theme.redText)
                 SongsCapsuleButton(title: "Retry", tint: Theme.fill, textColor: Theme.ink) { download(store) }
                 SongsDismissButton { state.failedModels.remove(kind) }
             } else if store.url(of: kind) != nil {
