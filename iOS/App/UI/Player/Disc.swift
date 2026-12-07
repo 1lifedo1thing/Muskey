@@ -9,6 +9,8 @@ struct Disc: View {
 
     var body: some View {
         let unit = size / 306
+        // How far a pinch out on the lyrics went: the ring grows and fades away as the lyrics grow.
+        let grow = model.discFace == .lyrics ? max(0, ui.pinch - 1) : 0
         ZStack {
             Glow(colors: ui.glow, size: size)
             ZStack {
@@ -24,9 +26,18 @@ struct Disc: View {
             }
             .frame(width: size, height: size)
             KeyRing(ui: ui, size: size)
+                .scaleEffect(1 + grow * 0.5)
+                .opacity(1 - min(1, grow * 3))
         }
         .frame(width: size, height: size)
         .animation(.spring(duration: 0.45, bounce: 0.1), value: model.discFace)
+        // The pinch is caught on the whole disc, so fingers that land on the ring count too; the ring ignores them.
+        .simultaneousGesture(
+            MagnifyGesture(minimumScaleDelta: 0.04)
+                .onChanged { ui.pinchChanged($0.magnification) }
+                .onEnded { ui.pinchEnded($0.magnification, velocity: $0.velocity) },
+            isEnabled: model.discFace == .lyrics
+        )
     }
 }
 

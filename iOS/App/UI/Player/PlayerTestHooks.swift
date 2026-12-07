@@ -7,7 +7,7 @@ import UIKit
 ///     --title=below|cover|top|grooves   --seek=40   --shift=2   --relatives   --suggest=3   --loop=10-20
 ///     --repeat   --speed=0.9   --mute=vocals,drums   --solo=vocals   --volume=bass:0.8   --paused   --hot
 ///     --share=0.6   --share-failed   --countdown=2   --activity=copying|failed   --notes   --transcribing=0.4
-///     --transcribe-failed   --zoom=3   --lyrics-unavailable   --no-cover   --dock
+///     --transcribe-failed   --zoom=3   --lyrics-unavailable   --lyrics-full   --pinch=1.2   --no-cover   --dock
 @MainActor
 enum PlayerTestHooks {
     private static let arguments = ProcessInfo.processInfo.arguments
@@ -75,6 +75,11 @@ enum PlayerTestHooks {
             ui.wave.setZoom(zoom, animated: false)
         }
         if flag("dock") { model.dockOpen = true }
+        if let scale = value("pinch").flatMap(Double.init) { ui.pinch = scale }
+        if flag("lyrics-full") {
+            model.discFace = .lyrics
+            ui.lyricsFull = true
+        }
         if flag("lyrics-unavailable") {
             // Mock lyrics answer 200 ms after the song opens, and a busy launch can open it late, so the state is set
             // once they did, within 5 seconds.

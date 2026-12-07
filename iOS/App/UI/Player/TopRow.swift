@@ -8,6 +8,8 @@ struct TopRow: View {
     @Environment(\.turnPage) private var turnPage
     let ui: PlayerUI
 
+    private var full: Bool { ui.lyricsFull && model.discFace == .lyrics }
+
     var body: some View {
         HStack(spacing: 10) {
             if ui.notes != nil {
@@ -15,6 +17,9 @@ struct TopRow: View {
                     withAnimation(.snappy(duration: 0.3)) { ui.notes = nil }
                 }
                 .accessibilityIdentifier("closeNotes")
+            } else if full {
+                GlassRoundButton(systemImage: "xmark", label: "Close full screen") { ui.setLyricsFull(false) }
+                    .accessibilityIdentifier("closeLyrics")
             } else {
                 GlassRoundButton(systemImage: "music.note.list", label: "Songs") { turnPage(.up) }
                     .accessibilityIdentifier("songsButton")
@@ -23,9 +28,11 @@ struct TopRow: View {
             // title sits there, so it never covers the ring.
             ZStack {
                 let busy = model.player.activity != nil
+                // The full screen lyrics hide the record and what is under it, so the title moves up here.
+                let shown = model.settings.songTitle == .top || full
                 SongTitle(place: .top)
-                    .opacity(model.settings.songTitle == .top && !busy ? 1 : 0)
-                    .accessibilityHidden(model.settings.songTitle != .top || busy)
+                    .opacity(shown && !busy ? 1 : 0)
+                    .accessibilityHidden(!shown || busy)
                 ActivityPill()
             }
             .frame(maxWidth: .infinity)

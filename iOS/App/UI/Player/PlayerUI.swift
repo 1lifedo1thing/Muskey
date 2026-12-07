@@ -30,8 +30,48 @@ final class PlayerUI {
     var glow: (vivid: Color, average: Color)?
     /// The side that the record left from, for the slide to the lyrics and back: -1 left, 1 right.
     var slide: CGFloat = -1
+    /// The lyrics fill the room of the disc in a rectangle, without the ring, after a pinch out on the lyrics face.
+    var lyricsFull = false
+    /// The scale of a pinch on the lyrics while it lasts: above 1 the lyrics on the disc grow towards the full screen,
+    /// below 1 the full screen lyrics shrink back towards the disc.
+    var pinch: CGFloat = 1
+    /// When a pinch last moved, so that the ring and the swipe on the lyrics ignore the fingers of a pinch.
+    @ObservationIgnored var lastPinch: Date?
     /// Settings that screenshots and UI tests freeze in place (see PlayerTestHooks).
     @ObservationIgnored var frozenShare = false
+
+    // MARK: Full screen lyrics
+
+    /// A finger of a pinch is down, or was lifted a moment ago.
+    var pinching: Bool { lastPinch.map { Date().timeIntervalSince($0) < 0.6 } ?? false }
+
+    /// Follows a pinch on the lyrics, without animation, as the fingers move.
+    func pinchChanged(_ scale: CGFloat) {
+        lastPinch = .now
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { pinch = scale }
+    }
+
+    /// Ends a pinch: far or fast enough, it opens or closes the full screen lyrics, and otherwise they spring back.
+    func pinchEnded(_ scale: CGFloat, velocity: CGFloat) {
+        lastPinch = .now
+        let opening = !lyricsFull && (scale > 1.15 || (scale > 1.03 && velocity > 0.8))
+        let closing = lyricsFull && (scale < 0.88 || (scale < 0.97 && velocity < -0.8))
+        if opening || closing {
+            setLyricsFull(opening)
+        } else {
+            withAnimation(.spring(duration: 0.35, bounce: 0.15)) { pinch = 1 }
+        }
+    }
+
+    func setLyricsFull(_ full: Bool) {
+        Haptics.flip()
+        withAnimation(.spring(duration: 0.42, bounce: 0.12)) {
+            lyricsFull = full
+            pinch = 1
+        }
+    }
 
     // MARK: From the start
 

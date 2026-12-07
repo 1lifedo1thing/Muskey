@@ -1,25 +1,66 @@
 import SwiftUI
 
 /// The lyrics in the record's place inside the ring: the current line in honey and larger, the lines before and after
-/// it dimmed, scrolling smoothly as the song plays. A tap on a line moves the song there, and a swipe left or right
-/// brings the record back. The source's credit sits at the bottom, and "Lyrics unavailable" offers Retry.
+/// it dimmed, scrolling smoothly as the song plays. A tap on a line moves the song there, a swipe left or right
+/// brings the record back, and a pinch out (on the disc, which holds the pinch) fills the screen with them.
 struct LyricsDisc: View {
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
     let ui: PlayerUI
     let size: CGFloat
+
+    var body: some View {
+        LyricsContent(width: size, height: size)
+            .frame(width: size, height: size)
+            .contentShape(.circle)
+            // A pinch out grows the lyrics a little while the fingers move, towards the full screen.
+            .scaleEffect(min(1.4, max(0.92, ui.pinch)))
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24)
+                    .onEnded { value in
+                        guard !ui.pinching else { return }
+                        let dx = value.translation.width, dy = value.translation.height
+                        // Without lines to scroll, a swipe up or down turns the page, as it does on the record.
+                        if abs(dy) > abs(dx) * 1.3, !hasLines, abs(dy) > 50 || abs(value.predictedEndTranslation.height) > 120 {
+                            turnPage(dy < 0 ? .up : .down)
+                            return
+                        }
+                        guard abs(dx) > abs(dy) * 1.3, abs(dx) > 50 || abs(value.predictedEndTranslation.width) > 120 else { return }
+                        Haptics.tick()
+                        model.discFace = .record
+                    }
+            )
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("lyrics")
+            .accessibilityAction(named: "Fill screen") { ui.setLyricsFull(true) }
+            .accessibilityAction(named: "Record") { model.discFace = .record }
+    }
+
+    private var hasLines: Bool {
+        if case .ready = model.lyrics { return true }
+        return false
+    }
+}
+
+/// What the lyrics show, on the disc or over the full screen: the lines with the source's credit at the bottom,
+/// "Lyrics unavailable" with Retry, or a spinner while they load.
+struct LyricsContent: View {
+    @Environment(AppModel.self) private var model
+    let width: CGFloat
+    let height: CGFloat
+    var full = false
     @State private var retrying = false
 
     var body: some View {
         ZStack {
             switch model.lyrics {
             case let .ready(lines, credit, _):
-                LyricsLines(lines: lines, size: size, credited: credit != nil)
+                LyricsLines(lines: lines, width: width, height: height, full: full, credited: credit != nil)
                 if let credit {
                     VStack {
                         Spacer()
                         CreditPill(credit: credit)
-                            .padding(.bottom, size * 0.07)
+                            .padding(.bottom, full ? 14 : width * 0.07)
                     }
                 }
             case .unavailable, .none:
@@ -47,30 +88,7 @@ struct LyricsDisc: View {
                     .tint(Theme.muted)
             }
         }
-        .frame(width: size, height: size)
-        .contentShape(.circle)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 24)
-                .onEnded { value in
-                    let dx = value.translation.width, dy = value.translation.height
-                    // Without lines to scroll, a swipe up or down turns the page, as it does on the record.
-                    if abs(dy) > abs(dx) * 1.3, !hasLines, abs(dy) > 50 || abs(value.predictedEndTranslation.height) > 120 {
-                        turnPage(dy < 0 ? .up : .down)
-                        return
-                    }
-                    guard abs(dx) > abs(dy) * 1.3, abs(dx) > 50 || abs(value.predictedEndTranslation.width) > 120 else { return }
-                    Haptics.tick()
-                    model.discFace = .record
-                }
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("lyrics")
-        .accessibilityAction(named: "Lyrics") { model.discFace = .record }
-    }
-
-    private var hasLines: Bool {
-        if case .ready = model.lyrics { return true }
-        return false
+        .frame(width: width, height: height)
     }
 
     /// Asks the lyrics sources again for the song that plays.
@@ -92,27 +110,30 @@ struct LyricsDisc: View {
     }
 }
 
-/// The lines, scrolled so that the current one sits in the middle of the disc.
+/// The lines, scrolled so that the current one sits in the middle: inside the disc's circle, or larger over the full
+/// screen.
 private struct LyricsLines: View {
     @Environment(AppModel.self) private var model
     let lines: [LyricLine]
-    let size: CGFloat
-    /// The credit pill sits at the bottom of the disc, so the lines fade out above it instead of running under it.
+    let width: CGFloat
+    let height: CGFloat
+    var full = false
+    /// The credit pill sits at the bottom, so the lines fade out above it instead of running under it.
     var credited = false
 
     var body: some View {
         let current = model.currentLyric.index
         ScrollViewReader { reader in
             ScrollView(.vertical) {
-                VStack(spacing: 10) {
+                VStack(spacing: full ? 16 : 10) {
                     ForEach(lines.indices, id: \.self) { i in
                         let isCurrent = i == current
                         Text(lines[i].text)
-                            .font(Theme.font(isCurrent ? 19 : 15, isCurrent ? .heavy : .semibold))
+                            .font(Theme.font(isCurrent ? (full ? 27 : 19) : (full ? 20 : 15), isCurrent ? .heavy : .semibold))
                             .foregroundStyle(isCurrent ? Theme.honeyText : Theme.ink.opacity(0.38))
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity)
-                            .padding(.horizontal, size * 0.1)
+                            .padding(.horizontal, full ? 22 : width * 0.1)
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 model.player.seek(to: lines[i].time)
@@ -123,7 +144,7 @@ private struct LyricsLines: View {
                             .accessibilityIdentifier("lyric-\(i)")
                     }
                 }
-                .padding(.vertical, size * 0.42)
+                .padding(.vertical, height * (full ? 0.4 : 0.42))
                 .animation(.snappy(duration: 0.3), value: current)
             }
             .scrollIndicators(.hidden)
@@ -132,15 +153,20 @@ private struct LyricsLines: View {
             }
         }
         .mask {
-            // The lines fade out towards the top and the bottom of the disc.
-            LinearGradient(stops: [
+            // The lines fade out towards the top and the bottom.
+            LinearGradient(stops: full ? [
+                .init(color: .clear, location: 0.02),
+                .init(color: .black, location: 0.16),
+                .init(color: .black, location: credited ? 0.78 : 0.86),
+                .init(color: .clear, location: credited ? 0.9 : 0.99),
+            ] : [
                 .init(color: .clear, location: 0.12),
                 .init(color: .black, location: 0.36),
                 .init(color: .black, location: credited ? 0.62 : 0.7),
                 .init(color: .clear, location: credited ? 0.82 : 0.96),
             ], startPoint: .top, endPoint: .bottom)
         }
-        .clipShape(.circle)
+        .clipShape(full ? AnyShape(.rect) : AnyShape(.circle))
     }
 }
 

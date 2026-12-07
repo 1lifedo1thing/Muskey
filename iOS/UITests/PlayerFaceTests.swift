@@ -100,6 +100,57 @@ final class PlayerFaceTests: XCTestCase {
         XCTAssertTrue(element("lyricsCredit").exists)
     }
 
+    func testPinchOutOnLyricsFillsTheScreen() {
+        launch("--scenario=lyrics")
+        let lyrics = element("lyrics")
+        XCTAssertTrue(lyrics.waitForExistence(timeout: 4))
+        lyrics.pinch(withScale: 2.5, velocity: 2)
+        XCTAssertTrue(element("lyricsFull").waitForExistence(timeout: 3))
+        waitFor { !self.element("ring").exists }
+        XCTAssertTrue(element("lyric-1").exists)
+        let close = element("closeLyrics")
+        XCTAssertTrue(close.exists)
+        close.tap()
+        XCTAssertTrue(element("ring").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("lyrics").exists)
+        XCTAssertTrue(element("songsButton").exists)
+    }
+
+    func testPinchInClosesFullScreenLyrics() {
+        launch("--scenario=lyrics", "--lyrics-full")
+        let full = element("lyricsFull")
+        XCTAssertTrue(full.waitForExistence(timeout: 4))
+        XCTAssertFalse(element("ring").exists)
+        full.pinch(withScale: 0.4, velocity: -2)
+        XCTAssertTrue(element("ring").waitForExistence(timeout: 3))
+        waitFor { !self.element("lyricsFull").exists }
+    }
+
+    func testKeyButtonsUnderFullScreenLyrics() {
+        launch("--scenario=lyrics", "--lyrics-full")
+        let up = element("keyUp")
+        XCTAssertTrue(up.waitForExistence(timeout: 4))
+        up.tap()
+        up.tap()
+        waitFor { self.element("keyPill").label.contains("+2") }
+        element("keyDown").tap()
+        waitFor { self.element("keyPill").label.contains("+1") }
+        XCTAssertTrue(element("resetKey").exists)
+    }
+
+    func testSwipeOnRecordClosesFullScreenLyricsForNextTime() {
+        launch("--scenario=lyrics", "--lyrics-full")
+        XCTAssertTrue(element("lyricsFull").waitForExistence(timeout: 4))
+        element("closeLyrics").tap()
+        let lyrics = element("lyrics")
+        XCTAssertTrue(lyrics.waitForExistence(timeout: 3))
+        lyrics.swipeRight()
+        XCTAssertTrue(element("record").waitForExistence(timeout: 3))
+        element("record").swipeLeft()
+        XCTAssertTrue(element("lyrics").waitForExistence(timeout: 3))
+        XCTAssertFalse(element("lyricsFull").exists)
+    }
+
     // MARK: Song title
 
     func testSwipeOnTitleChangesSong() {

@@ -20,6 +20,10 @@ struct PlayerFace: View {
                             NotesRoll(sheet: notes)
                                 .padding(.top, 8)
                                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                        } else if ui.lyricsFull, model.discFace == .lyrics {
+                            FullLyrics(ui: ui)
+                                .padding(.top, 8)
+                                .transition(.scale(scale: 0.62).combined(with: .opacity))
                         } else {
                             Stage(ui: ui, fullWidth: space.size.width)
                                 .transition(.opacity)
@@ -52,6 +56,10 @@ struct PlayerFace: View {
         .task(id: model.player.song?.id) { await songChanged() }
         .onChange(of: model.player.isPlaying, initial: true) { syncSpin() }
         .onChange(of: model.player.speed) { syncSpin() }
+        .onChange(of: model.discFace) {
+            // The record coming back ends the full screen lyrics, so the lyrics face opens on the disc next time.
+            if model.discFace == .record, ui.lyricsFull { ui.lyricsFull = false }
+        }
         .onChange(of: model.dockOpen, initial: true) {
             withAnimation(.timingCurve(0.3, 0.7, 0.2, 1, duration: 0.34)) { ui.dock = model.dockOpen ? 1 : 0 }
         }

@@ -87,6 +87,11 @@ struct KeyRing: View {
 
     private func changed(_ value: DragGesture.Value) {
         let player = model.player
+        // A finger of a pinch on the lyrics never turns the ring.
+        if ui.pinching {
+            drag?.mode = .idle
+            return
+        }
         if drag == nil {
             drag = RingDrag(start: value.startLocation, pressed: slot(at: value.startLocation),
                             lastAngle: angle(of: value.startLocation), startShift: player.semitones)
@@ -128,7 +133,7 @@ struct KeyRing: View {
 
     private func ended(_ value: DragGesture.Value) {
         defer { drag = nil }
-        guard let current = drag, current.mode == .pending else { return }
+        guard let current = drag, current.mode == .pending, !ui.pinching else { return }
         select(slot(at: current.start))
     }
 
