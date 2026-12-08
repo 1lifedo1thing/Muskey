@@ -230,8 +230,10 @@ protocol MacService: AnyObject {
     func stream(_ song: Song) async throws -> (url: URL, headers: [String: String])
     /// Seconds that a copy of `bytes` should take, from the speed of the last transfers.
     func estimatedSeconds(forBytes bytes: Int64) -> Double
-    /// Sends a link to the Mac, which downloads it with yt-dlp and returns the file.
-    func download(link: URL, progress: @Sendable @escaping (Double) -> Void) async throws -> URL
+    /// What a link holds, read by the Mac: a song, or the songs of a playlist or an album.
+    func linkDetails(_ link: URL) async throws -> MacWire.LinkDetails
+    /// Sends a link to the Mac, which downloads it with yt-dlp and returns the file, tagged with `names` when given.
+    func download(link: URL, names: MacWire.LinkNames?, progress: @Sendable @escaping (Double) -> Void) async throws -> URL
     /// Two-way sync of the Mac's Synced folder with the iPhone's Muskey folder.
     func sync() async throws
     /// Where songs that play on the Mac are heard.
@@ -250,6 +252,12 @@ protocol MacService: AnyObject {
     /// The cached copy of a Mac song, if it was copied before.
     func cachedFile(for song: Song) -> URL?
     var onChange: (() -> Void)? { get set }
+}
+
+extension MacService {
+    func download(link: URL, progress: @Sendable @escaping (Double) -> Void) async throws -> URL {
+        try await download(link: link, names: nil, progress: progress)
+    }
 }
 
 /// The downloadable Core ML models.

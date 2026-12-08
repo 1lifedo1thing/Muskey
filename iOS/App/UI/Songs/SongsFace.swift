@@ -70,6 +70,7 @@ private struct SongsFaceContent: View {
             PairingSheet(state: state).environment(model)
         }
         .task(id: macID) { await state.loadMacSongs() }
+        .task(id: state.linkInQuery) { await state.readLink() }
         .task(id: model.face) {
             guard model.face == .songs else { return }
             // Saved shifts and kept songs may have changed while the record was up.
@@ -289,17 +290,15 @@ struct SongsRecentRecord: View {
     }
 }
 
-/// Search results, and a row that downloads a pasted link through the Mac.
+/// Search results, or what a pasted link holds, which the Mac downloads.
 private struct SongsSearchSections: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let link = state.linkInQuery
-        if let link, let mac = model.mac, let current = mac.current {
-            Section {
-                SongsLinkRow(url: link, macName: current.name, state: state)
-            }
+        if let link {
+            SongsLinkSections(url: link, state: state)
         }
         let results = link == nil ? model.library.search(state.query) : []
         if results.isEmpty {
@@ -324,69 +323,6 @@ private struct SongsSearchSections: View {
                 SongsHeader("Songs")
             }
         }
-    }
-}
-
-/// "Download on Studio Mac": the Mac downloads the pasted link, sends the file back, and it plays. The progress fills the
-/// row, as the web remote's `.working`; a failure turns the row red with Retry and an ✕.
-private struct SongsLinkRow: View {
-    let url: URL
-    let macName: String
-    let state: SongsState
-
-    var body: some View {
-        let job = state.link?.url == url ? state.link : nil
-        let failed = job?.failed == true
-        HStack(spacing: 8) {
-            Button { state.download(url) } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "arrow.down.circle.fill")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(failed ? Theme.failedText : Theme.honeyText)
-                        .frame(width: 24)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Download on \(macName)")
-                            .font(Theme.font(16, .semibold))
-                            .foregroundStyle(failed ? Theme.failedText : Theme.ink)
-                            .lineLimit(2)
-                        // The red pill takes the site's place, so the title keeps its width beside Retry and the ✕.
-                        if failed {
-                            Pill(text: SongsFailure.downloadFailed.text, tint: Theme.redTint, textColor: Theme.redText)
-                                .accessibilityIdentifier("link-failure")
-                        } else {
-                            Text(url.host() ?? url.absoluteString)
-                                .font(Theme.font(14))
-                                .foregroundStyle(Theme.muted.opacity(0.8))
-                                .lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 6)
-                    if let progress = job?.progress {
-                        Pill(text: "\(Int((progress * 100).rounded()))%", tint: Theme.honeyTint, textColor: Theme.honeyText)
-                            .accessibilityIdentifier("link-progress")
-                    }
-                }
-                .frame(minHeight: 48)
-            }
-            .buttonStyle(SongsPressStyle())
-            .disabled(job != nil)
-            .accessibilityIdentifier("link-row")
-            if failed {
-                SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { state.download(url) }
-                SongsDismissButton { state.link = nil }
-            }
-        }
-        .listRowBackground(
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    failed ? Theme.redTint.opacity(0.4) : Theme.card
-                    if let progress = job?.progress {
-                        Theme.honeyTint.frame(width: proxy.size.width * progress)
-                            .animation(.linear(duration: 0.2), value: progress)
-                    }
-                }
-            }
-        )
     }
 }
 

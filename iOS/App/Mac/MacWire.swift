@@ -94,6 +94,69 @@ enum MacWire {
         }
     }
 
+    /// `POST /api/link`: what a link holds, read by the Mac before anything downloads. A song has its own `link`; a
+    /// playlist or an album lists its songs in `entries`, each with the link that downloads it.
+    struct LinkDetails: Codable, Equatable, Sendable {
+        enum Kind: String, Codable, Sendable { case song, list }
+
+        struct Entry: Codable, Equatable, Sendable, Identifiable {
+            var title: String
+            var artist: String?
+            /// Seconds.
+            var duration: Double?
+            var cover: String?
+            /// The page of the song, or for a Spotify song a YouTube search that the Mac downloads the first result of.
+            var link: String
+            /// A Spotify song's URI. Its download is named as on Spotify, not as the video it comes from.
+            var uri: String?
+
+            var id: String { link }
+        }
+
+        var kind: Kind
+        /// The site's name: YouTube, Spotify, SoundCloud.
+        var site: String
+        var title: String
+        /// The artist of a song, or the owner of a list.
+        var artist: String?
+        var duration: Double?
+        var cover: String?
+        var link: String?
+        var uri: String?
+        /// How many songs the site says the list holds, which can be more than `entries`.
+        var count: Int?
+        var entries: [Entry]?
+
+        /// The song itself as an entry, for a song link.
+        var song: Entry? {
+            guard kind == .song else { return nil }
+            return Entry(title: title, artist: artist, duration: duration, cover: cover, link: link ?? "", uri: uri)
+        }
+    }
+
+    /// The answer of `/api/link`.
+    struct LinkAnswer: Codable, Equatable, Sendable {
+        var details: LinkDetails?
+        var error: String?
+        /// `yt-dlp` when the Mac needs yt-dlp to read the link.
+        var needs: String?
+    }
+
+    /// The names that a Spotify song's download is tagged with on the Mac.
+    struct LinkNames: Equatable, Sendable {
+        var title: String?
+        var artist: String?
+        var album: String?
+        var cover: String?
+
+        /// A Spotify song keeps the names that Spotify gives it, and the cover of its album.
+        static func of(_ entry: LinkDetails.Entry, in details: LinkDetails) -> LinkNames? {
+            guard entry.uri != nil else { return nil }
+            let album = details.uri?.hasPrefix("spotify:album:") == true ? details.title : nil
+            return LinkNames(title: entry.title, artist: entry.artist, album: album, cover: entry.cover)
+        }
+    }
+
     /// A job of the Mac, like a play or a download, which is asked about until it is done.
     struct Job: Codable, Sendable {
         var error: String?

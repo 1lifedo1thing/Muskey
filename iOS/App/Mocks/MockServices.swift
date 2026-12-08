@@ -260,7 +260,11 @@ final class MockMac: MacService {
     var nowPlayingSong: Song?
     var cached: Set<String> = []
 
-    init() { current = macs.first }
+    /// `--no-mac` stands for an iPhone that no Mac was paired with.
+    init() {
+        if ProcessInfo.processInfo.arguments.contains("--no-mac") { macs = [] }
+        current = macs.first
+    }
 
     func status(of mac: MacInfo) -> MacStatus { statuses[mac.id] ?? .connected }
     func pair(with url: URL) async throws -> MacInfo {
@@ -297,11 +301,25 @@ final class MockMac: MacService {
         throw MacLink.Failure.gone
     }
     func estimatedSeconds(forBytes bytes: Int64) -> Double { Double(bytes) / 5_000_000 }
-    func download(link: URL, progress: @Sendable @escaping (Double) -> Void) async throws -> URL {
+    /// `--fail=details` stands for a link that the Mac finds nothing at, and `--fail=yt-dlp` for a Mac without yt-dlp.
+    func linkDetails(_ link: URL) async throws -> MacWire.LinkDetails {
+        try await Task.sleep(for: .milliseconds(MockLinks.holdsReading ? 600_000 : 700))
+        if MockServices.failing.contains("details") { throw MacLink.Failure.mac("the link has no song") }
+        if MockServices.failing.contains("yt-dlp") { throw MacLink.Failure.needsDownloader }
+        return MockLinks.details(for: link)
+    }
+
+    /// The names of the downloads, for UI tests to read in the probe.
+    private(set) var downloadedNames: [MacWire.LinkNames?] = []
+
+    func download(link: URL, names: MacWire.LinkNames?, progress: @Sendable @escaping (Double) -> Void) async throws -> URL {
+        downloadedNames.append(names)
         // Slow enough for a UI test to see the progress.
         for i in 1 ... 8 { try await Task.sleep(for: .milliseconds(400)); progress(Double(i) / 8) }
         if MockServices.failing.contains("download") { throw URLError(.cannotConnectToHost) }
-        return URL(fileURLWithPath: "/mock/link.m4a")
+        // `--fail=later-downloads` fails every download after the first, as a playlist whose later songs can't be found.
+        if MockServices.failing.contains("later-downloads"), downloadedNames.count > 1 { throw URLError(.cannotConnectToHost) }
+        return URL(fileURLWithPath: "/mock/\(names?.title ?? MockLinks.title(for: link) ?? "link").m4a")
     }
     func sync() async throws {}
     var output: MacOutput = .iPhone

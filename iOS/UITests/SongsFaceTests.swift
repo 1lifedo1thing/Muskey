@@ -591,33 +591,136 @@ final class SongsFaceTests: XCTestCase {
 
     // MARK: Link, microphone
 
-    func testPastedLinkDownloadsThroughTheMac() {
-        launch("songs")
+    /// Types a link into the search bar.
+    private func paste(_ text: String) {
         let search = app.textFields["search"]
         search.tap()
-        search.typeText("https://www.youtube.com/watch?v=abc")
-        let row = app.buttons["link-row"]
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["Download on Studio Mac"].exists)
-        row.tap()
+        search.typeText(text)
+    }
+
+    func testPastedSongLinkShowsItsDetailsAndPlays() {
+        launch("songs")
+        paste("https://www.youtube.com/watch?v=abc")
+        let song = app.buttons["link-song"]
+        XCTAssertTrue(song.waitForExistence(timeout: 5))
+        XCTAssertTrue(song.label.contains("Lighthouse Keeper"), song.label)
+        XCTAssertTrue(song.label.contains("Ferris Lane"), song.label)
+        XCTAssertTrue(song.label.contains("3:33"), song.label)
+        XCTAssertTrue(app.staticTexts["YouTube"].exists)
+        shot("link-song")
+        song.tap()
         XCTAssertTrue(app.descendants(matching: .any)["link-progress"].waitForExistence(timeout: 3))
-        shot("link-progress")
+        shot("link-song-progress")
         XCTAssertTrue(onPlayerFace())
         backToSongs()
-        waitForProbe("song=link|context=single")
+        waitForProbe("song=Lighthouse Keeper|context=single")
+        // The search bar is empty once the song plays.
+        XCTAssertFalse(app.buttons["link-song"].exists)
+    }
+
+    func testLinkDownloadsWhileTheMacReadsIt() {
+        launch("songs", ["--link-reading"])
+        paste("https://www.youtube.com/watch?v=abc")
+        let row = app.buttons["link-row"]
+        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(row.label.contains("Download on Studio Mac"), row.label)
+        XCTAssertTrue(app.descendants(matching: .any)["link-reading"].waitForExistence(timeout: 3))
+        shot("link-reading")
+        row.tap()
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Lighthouse Keeper|context=single")
+    }
+
+    func testSpotifyLinkWaitsForTheRead() {
+        launch("songs", ["--link-reading"])
+        paste("https://open.spotify.com/track/abc")
+        let row = app.buttons["link-row"]
+        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertFalse(row.isEnabled)
+    }
+
+    func testPastedPlaylistPlaysAllAndQueuesTheRest() {
+        launch("songs")
+        paste("https://www.youtube.com/playlist?list=PLmock")
+        let head = app.descendants(matching: .any)["link-list"]
+        XCTAssertTrue(head.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["Night Drive"].exists)
+        XCTAssertTrue(app.staticTexts["Coastal Radio"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["link-count"].label.contains("6 songs"))
+        XCTAssertTrue(app.buttons["link-entry.Slow Signal"].exists)
+        XCTAssertTrue(app.buttons["link-entry.Tail Lights"].label.contains("4:05"), app.buttons["link-entry.Tail Lights"].label)
+        shot("link-playlist")
+        app.buttons["link-play-all"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["link-progress"].waitForExistence(timeout: 3))
+        shot("link-playlist-progress")
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Slow Signal|context=single")
+        // The next two songs download while the first plays, and wait in the Queue.
+        waitForProbe("queue=Tail Lights,Midnight Static", timeout: 12)
+        XCTAssertFalse(probe.contains("Motorway Hymn"), probe)
+    }
+
+    func testPlaylistRowPlaysThatSong() {
+        launch("songs")
+        paste("https://www.youtube.com/playlist?list=PLmock")
+        let row = app.buttons["link-entry.Motorway Hymn"]
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        row.tap()
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Motorway Hymn|context=single")
+    }
+
+    func testLinkInsideTextIsFound() {
+        launch("songs")
+        paste("Listen to this: youtu.be/abc ")
+        XCTAssertTrue(app.buttons["link-song"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.staticTexts["No songs match"].exists)
+    }
+
+    func testUnreadableLinkShowsRetry() {
+        launch("songs", ["--fail=details"])
+        paste("https://example.com/page")
+        XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 6))
+        XCTAssertTrue(waitForLabel(app.buttons["link-row"], "No songs found"), app.buttons["link-row"].label)
+        shot("link-unreadable")
+        // The ✕ leaves the row that downloads the link as it is.
+        app.buttons["Dismiss"].tap()
+        XCTAssertFalse(app.buttons["Retry"].exists)
+        XCTAssertTrue(app.buttons["link-row"].isEnabled)
+    }
+
+    func testLinkWithoutYtDlp() {
+        launch("songs", ["--fail=yt-dlp"])
+        paste("https://www.youtube.com/watch?v=abc")
+        XCTAssertTrue(waitForLabel(app.buttons["link-row"], "Needs yt-dlp"), app.buttons["link-row"].label)
+        XCTAssertTrue(app.buttons["Retry"].exists)
     }
 
     func testFailedLinkShowsRetry() {
         launch("songs", ["--fail=download"])
-        let search = app.textFields["search"]
-        search.tap()
-        search.typeText("https://www.youtube.com/watch?v=abc")
-        app.buttons["link-row"].tap()
-        XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 4))
-        XCTAssertTrue(waitForLabel(app.buttons["link-row"], "Download failed"), app.buttons["link-row"].label)
+        paste("https://www.youtube.com/watch?v=abc")
+        let song = app.buttons["link-song"]
+        XCTAssertTrue(song.waitForExistence(timeout: 6))
+        song.tap()
+        XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 6))
+        XCTAssertTrue(waitForLabel(song, "Download failed"), song.label)
         shot("link-failed")
         app.buttons["Dismiss"].tap()
         XCTAssertFalse(app.buttons["Retry"].exists)
+    }
+
+    func testLinkWithoutAPairedMac() {
+        launch("songs", ["--no-mac"])
+        paste("https://www.youtube.com/watch?v=abc")
+        let pair = app.buttons["link-pair"]
+        XCTAssertTrue(pair.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["www.youtube.com"].exists)
+        shot("link-no-mac")
+        pair.tap()
+        XCTAssertTrue(app.navigationBars["Pair a Mac"].waitForExistence(timeout: 4))
     }
 
     func testMicrophoneRecordsAndStops() {

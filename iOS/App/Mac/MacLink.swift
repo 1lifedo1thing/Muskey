@@ -18,6 +18,8 @@ final class MacLink: MacService {
         case notAMacSong
         /// The Mac doesn't list the song anymore: its file was moved, renamed or deleted there.
         case gone
+        /// The Mac needs yt-dlp to read a link, which Install yt-dlp in its HUD puts there.
+        case needsDownloader
         case mac(String)
 
         var errorDescription: String? {
@@ -28,6 +30,7 @@ final class MacLink: MacService {
             case .noSyncedFolder: "The Mac has no synced folder"
             case .notAMacSong: "That song isn't on a Mac"
             case .gone: "The Mac doesn't list this song anymore"
+            case .needsDownloader: "The Mac needs yt-dlp to read the link"
             case let .mac(text): text
             }
         }
@@ -947,9 +950,27 @@ final class MacLink: MacService {
 
     // MARK: Links
 
-    func download(link: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+    /// Reads a link on the Mac. yt-dlp reads a long playlist page by page, which takes longer than the usual 20 seconds
+    /// that a request waits, and the Mac ends it after 40.
+    func linkDetails(_ link: URL) async throws -> MacWire.LinkDetails {
         guard let mac = current else { throw Failure.noMac }
-        var job: MacWire.Job = try await post("/api/open", ["link": link.absoluteString, "mode": "file"], mac: mac)
+        let (data, _) = try await call("/api/link", method: "POST", json: ["link": link.absoluteString], mac: mac, timeout: 50)
+        let answer = try JSONDecoder().decode(MacWire.LinkAnswer.self, from: data)
+        if let details = answer.details { return details }
+        if answer.needs == "yt-dlp" { throw Failure.needsDownloader }
+        throw Failure.mac(answer.error ?? "The Mac couldn't read the link")
+    }
+
+    func download(link: URL, names: MacWire.LinkNames?, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        guard let mac = current else { throw Failure.noMac }
+        var body: [String: Any] = ["link": link.absoluteString, "mode": "file"]
+        if let names {
+            body["title"] = names.title
+            body["artist"] = names.artist
+            body["album"] = names.album
+            body["cover"] = names.cover
+        }
+        var job: MacWire.Job = try await post("/api/open", body, mac: mac)
         guard let id = job.job else { throw Failure.mac(job.error ?? "The Mac couldn't download the link") }
         progress(0)
         let deadline = Date().addingTimeInterval(15 * 60)

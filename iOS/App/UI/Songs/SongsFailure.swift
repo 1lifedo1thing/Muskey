@@ -9,6 +9,10 @@ enum SongsFailure: Equatable {
     case notOnMac
     case downloadFailed
     case didntStart
+    /// The Mac needs yt-dlp to read a pasted link.
+    case needsDownloader
+    /// The Mac read the pasted link, and nothing at it plays.
+    case noSongs
 
     var text: String {
         switch self {
@@ -18,6 +22,8 @@ enum SongsFailure: Equatable {
         case .notOnMac: "Not on the Mac"
         case .downloadFailed: "Download failed"
         case .didntStart: "Didn't start"
+        case .needsDownloader: "Needs yt-dlp"
+        case .noSongs: "No songs found"
         }
     }
 
@@ -29,6 +35,7 @@ enum SongsFailure: Equatable {
             case .refused: return .pairAgain
             case .unreachable, .noMac: return .notReachable
             case .gone: return .notOnMac
+            case .needsDownloader: return .needsDownloader
             case .noSyncedFolder, .notAMacSong, .mac: return nil
             }
         }

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Steps of an end-to-end test against a real Mac, one per launch: `--mac-selftest=<step>` with `--mac-pair=<link>`
-/// for `pair` and `--mac-link=<url>` for `download`. Each step writes what it saw to Library/Caches/mac-selftest.log
+/// for `pair` and `--mac-link=<url>` for `download` and `linkdetails`. Each step writes what it saw to Library/Caches/mac-selftest.log
 /// and ends with a `DONE <step>` line. The Mac's side is checked from outside, between the steps.
 @MainActor
 enum MacSelfTest {
@@ -277,6 +277,16 @@ enum MacSelfTest {
             }
             let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             log("downloaded \(file.lastPathComponent) \(size) bytes, in the library \(model.library.localSongs.contains { $0.source.path == file.lastPathComponent })")
+
+        case "linkdetails":
+            guard let text = value("--mac-link="), let url = URL(string: text) else { throw MacLink.Failure.mac("no --mac-link") }
+            let started = Date()
+            let details = try await link.linkDetails(url)
+            log(String(format: "link %@ %@ in %.1fs: %@ by %@, %d songs", details.kind.rawValue, details.site, Date().timeIntervalSince(started),
+                       details.title, details.artist ?? "-", details.entries?.count ?? 1))
+            for entry in (details.entries ?? details.song.map { [$0] } ?? []).prefix(5) {
+                log("song \(entry.artist ?? "-") / \(entry.title) \(timeText(entry.duration ?? 0)) \(entry.link)")
+            }
 
         case "sync":
             try await link.sync()

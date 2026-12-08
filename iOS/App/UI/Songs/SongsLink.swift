@@ -1,0 +1,375 @@
+import SwiftUI
+import UIKit
+
+/// Finds a link in the search bar's text, also with words or spaces around it, as a link shared from another app
+/// often comes with its title.
+enum LinkFinder {
+    static func find(in text: String) -> URL? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= 4 else { return nil }
+        // A Spotify URI, as Spotify's Copy Song URI gives it.
+        if let range = text.range(of: #"spotify:(track|album|playlist|artist):[A-Za-z0-9]+"#, options: .regularExpression) {
+            let parts = text[range].split(separator: ":")
+            return URL(string: "https://open.spotify.com/\(parts[1])/\(parts[2])")
+        }
+        guard text.contains("."), let detector else { return nil }
+        for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let url = match.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                  let host = url.host(), host.contains(".") else { continue }
+            let written = (text as NSString).substring(with: match.range)
+            if written.lowercased().hasPrefix("http://") || written.lowercased().hasPrefix("https://") { return url }
+            // Without its scheme, a link counts only with a path, like `youtu.be/…`: a title with a dot in it, like
+            // `Radio.fm`, would read as a link too.
+            guard url.path().count > 1, let secure = URL(string: "https://" + written) else { continue }
+            return secure
+        }
+        return nil
+    }
+
+    /// Matching doesn't change the detector, which is safe to share.
+    nonisolated(unsafe) private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    /// A Spotify link downloads only from the YouTube search that the Mac finds for it, so it waits until it is read.
+    static func isSpotify(_ url: URL) -> Bool {
+        url.host()?.lowercased().hasSuffix("spotify.com") == true
+    }
+}
+
+/// The covers of links' songs and lists, loaded from their addresses once and kept while the app runs.
+@MainActor
+final class LinkCovers {
+    static let shared = LinkCovers()
+    private let cache = NSCache<NSString, UIImage>()
+    private let session: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 15
+        configuration.timeoutIntervalForResource = 20
+        return URLSession(configuration: configuration)
+    }()
+
+    func image(_ address: String?) async -> UIImage? {
+        guard let address, let url = URL(string: address) else { return nil }
+        if let kept = cache.object(forKey: address as NSString) { return kept }
+        guard let (data, _) = try? await session.data(from: url), data.count < 10_000_000, let image = UIImage(data: data) else { return nil }
+        let thumbnail = await image.byPreparingThumbnail(ofSize: CGSize(width: 240, height: 240 * image.size.height / max(1, image.size.width))) ?? image
+        cache.setObject(thumbnail, forKey: address as NSString)
+        return thumbnail
+    }
+
+    func cached(_ address: String?) -> UIImage? {
+        address.flatMap { cache.object(forKey: $0 as NSString) }
+    }
+}
+
+/// The cover of a link's song or list, or the empty cover of the library's songs while it loads or when it has none.
+struct SongsLinkCover: View {
+    let address: String?
+    var size: CGFloat = 44
+    var radius: CGFloat = 10
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image = image ?? LinkCovers.shared.cached(address) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Theme.fill
+                Image(systemName: "music.note")
+                    .font(.system(size: size * 0.42, weight: .semibold))
+                    .foregroundStyle(Theme.muted.opacity(0.55))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(.rect(cornerRadius: radius, style: .continuous))
+        .task(id: address) { image = await LinkCovers.shared.image(address) }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The rows of a link in the search bar: the link row while the Mac reads it or after a failed read, then the song,
+/// or the list with Play all and its songs. Without a paired Mac, the link row pairs one.
+struct SongsLinkSections: View {
+    let url: URL
+    let state: SongsState
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let _ = state.version
+        if let mac = model.mac, let current = mac.current {
+            switch state.lookup {
+            case let .ready(details):
+                Section {
+                    if let song = details.song {
+                        SongsLinkEntryRow(entry: song, details: details, pasted: url, state: state)
+                    } else {
+                        SongsLinkListHeader(url: url, details: details, state: state)
+                        ForEach(Array((details.entries ?? []).enumerated()), id: \.offset) { index, entry in
+                            SongsLinkEntryRow(entry: entry, details: details, number: index + 1, state: state)
+                        }
+                    }
+                } header: {
+                    SongsHeader(details.site)
+                }
+            case let read:
+                Section {
+                    SongsLinkRow(url: url, macName: current.name, read: read, state: state)
+                }
+            }
+        } else if model.mac != nil {
+            Section {
+                SongsLinkPairRow(url: url, state: state)
+            }
+        }
+    }
+}
+
+/// A row's fill while its song downloads, as the web remote's `.working`, and its red tint after a failure.
+private struct SongsLinkFill: View {
+    let progress: Double?
+    let failed: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                failed ? Theme.redTint.opacity(0.4) : Theme.card
+                if let progress {
+                    Theme.honeyTint.frame(width: proxy.size.width * progress)
+                        .animation(.linear(duration: 0.2), value: progress)
+                }
+            }
+        }
+    }
+}
+
+/// The percent of a download, in place of a row's length or button.
+private struct SongsLinkProgress: View {
+    let progress: Double
+
+    var body: some View {
+        Pill(text: "\(Int((progress * 100).rounded()))%", tint: Theme.honeyTint, textColor: Theme.honeyText)
+            .accessibilityIdentifier("link-progress")
+    }
+}
+
+/// "Download on Studio Mac", while the Mac reads the link and after a read that failed: the Mac downloads the link as
+/// it is, sends the file back, and it plays. A failed read or download turns the row red, with Retry and an ✕.
+private struct SongsLinkRow: View {
+    let url: URL
+    let macName: String
+    let read: LinkLookup?
+    let state: SongsState
+
+    var body: some View {
+        let job = state.link?.url == url ? state.link : nil
+        let downloadFailed = job?.failed == true
+        let readFailure: SongsFailure? = if case let .failed(failure) = read { failure } else { nil }
+        let failure = downloadFailed ? SongsFailure.downloadFailed : readFailure
+        let reading = read == nil || read == .reading
+        HStack(spacing: 8) {
+            Button { state.download(url) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(failure != nil ? Theme.failedText : Theme.honeyText)
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Download on \(macName)")
+                            .font(Theme.font(16, .semibold))
+                            .foregroundStyle(failure != nil ? Theme.failedText : Theme.ink)
+                            .lineLimit(2)
+                        // The red pill takes the site's place, so the title keeps its width beside Retry and the ✕.
+                        if let failure {
+                            Pill(text: failure.text, tint: Theme.redTint, textColor: Theme.redText)
+                                .accessibilityIdentifier("link-failure")
+                        } else {
+                            Text(url.host() ?? url.absoluteString)
+                                .font(Theme.font(14))
+                                .foregroundStyle(Theme.muted.opacity(0.8))
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 6)
+                    if let progress = job?.progress {
+                        SongsLinkProgress(progress: progress)
+                    } else if reading, failure == nil {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityLabel("Reading")
+                            .accessibilityIdentifier("link-reading")
+                    }
+                }
+                .frame(minHeight: 48)
+            }
+            .buttonStyle(SongsPressStyle())
+            // A Spotify link downloads from the YouTube search that the Mac finds for it, once the link is read.
+            .disabled(job != nil || failure != nil || (reading && LinkFinder.isSpotify(url)))
+            .accessibilityIdentifier("link-row")
+            if let failure {
+                if failure != .pairAgain {
+                    SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) {
+                        if downloadFailed { state.download(url) } else { state.retryLink() }
+                    }
+                }
+                SongsDismissButton {
+                    if downloadFailed { state.link = nil } else { state.dismissLinkFailure() }
+                }
+            }
+        }
+        .listRowBackground(SongsLinkFill(progress: job?.progress, failed: failure != nil))
+    }
+}
+
+/// A song of a link: its cover, or its number in a list, its title, artist and length. A tap downloads it through the
+/// Mac and plays it, with the progress as a fill of the row.
+private struct SongsLinkEntryRow: View {
+    let entry: MacWire.LinkDetails.Entry
+    let details: MacWire.LinkDetails
+    var number: Int?
+    /// The link in the search bar, for a song link: a download started from the link row before the Mac read the
+    /// link goes on here, and the song's own link can differ from it, like a short `youtu.be` link.
+    var pasted: URL?
+    let state: SongsState
+
+    var body: some View {
+        let url = URL(string: entry.link)
+        let job = state.link.flatMap { $0.url == url || $0.url == pasted ? $0 : nil }
+        let failed = job?.failed == true
+        HStack(spacing: 8) {
+            Button { download() } label: {
+                HStack(spacing: 12) {
+                    if let number {
+                        Text("\(number)")
+                            .font(Theme.font(15, .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.muted.opacity(0.6))
+                            .frame(minWidth: 24)
+                    } else {
+                        SongsLinkCover(address: entry.cover)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.title)
+                            .font(Theme.font(16, .semibold))
+                            .foregroundStyle(failed ? Theme.failedText : Theme.ink)
+                            .lineLimit(number == nil ? 2 : 1)
+                        if failed {
+                            Pill(text: SongsFailure.downloadFailed.text, tint: Theme.redTint, textColor: Theme.redText)
+                                .accessibilityIdentifier("link-failure")
+                        } else if let artist = entry.artist, !artist.isEmpty {
+                            Text(artist)
+                                .font(Theme.font(14))
+                                .foregroundStyle(Theme.muted.opacity(0.8))
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 6)
+                    if let progress = job?.progress {
+                        SongsLinkProgress(progress: progress)
+                    } else if !failed, let duration = entry.duration, duration > 0 {
+                        Pill(text: timeText(duration))
+                    }
+                }
+                .frame(minHeight: number == nil ? 52 : 44)
+            }
+            .buttonStyle(SongsPressStyle())
+            .disabled(job != nil)
+            .accessibilityIdentifier(number == nil ? "link-song" : "link-entry.\(entry.title)")
+            if failed {
+                SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { download() }
+                SongsDismissButton { state.link = nil }
+            }
+        }
+        .listRowBackground(SongsLinkFill(progress: job?.progress, failed: failed))
+    }
+
+    private func download() {
+        guard let url = URL(string: entry.link) else { return }
+        state.download(url, names: .of(entry, in: details))
+    }
+}
+
+/// The head of a pasted playlist or album: its cover, name, owner and count, and Play all, which plays its first song
+/// once it downloads and queues the rest.
+private struct SongsLinkListHeader: View {
+    let url: URL
+    let details: MacWire.LinkDetails
+    let state: SongsState
+
+    var body: some View {
+        let job = state.playingAll?.url == url ? state.playingAll : nil
+        let failed = job?.failed == true
+        HStack(spacing: 12) {
+            SongsLinkCover(address: details.cover, size: 64, radius: 12)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(details.title)
+                    .font(Theme.font(17, .bold))
+                    .foregroundStyle(failed ? Theme.failedText : Theme.ink)
+                    .lineLimit(2)
+                if failed {
+                    Pill(text: SongsFailure.downloadFailed.text, tint: Theme.redTint, textColor: Theme.redText)
+                        .accessibilityIdentifier("link-failure")
+                } else if let artist = details.artist, !artist.isEmpty {
+                    Text(artist)
+                        .font(Theme.font(14))
+                        .foregroundStyle(Theme.muted.opacity(0.8))
+                        .lineLimit(1)
+                }
+                Pill(text: count).accessibilityIdentifier("link-count")
+            }
+            Spacer(minLength: 6)
+            if failed {
+                SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { state.playAll(details, from: url) }
+                SongsDismissButton { state.playingAll = nil }
+            } else if let progress = job?.progress {
+                SongsLinkProgress(progress: progress)
+            } else {
+                SongsCapsuleButton(title: "Play all", systemImage: "play.fill", tint: Theme.honeyTint, textColor: Theme.honeyText) {
+                    state.playAll(details, from: url)
+                }
+                .accessibilityIdentifier("link-play-all")
+            }
+        }
+        .padding(.vertical, 6)
+        .listRowBackground(SongsLinkFill(progress: job?.progress, failed: failed))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("link-list")
+    }
+
+    /// `13 songs`, or `100 of 150 songs` when the site lists only part of the list.
+    private var count: String {
+        let listed = details.entries?.count ?? 0
+        let total = max(details.count ?? listed, listed)
+        if total > listed { return "\(spacedCount(listed)) of \(spacedCount(total)) songs" }
+        return listed == 1 ? "1 song" : "\(spacedCount(listed)) songs"
+    }
+}
+
+/// A link in the search bar of an iPhone that no Mac was paired with, which only a Mac downloads.
+private struct SongsLinkPairRow: View {
+    let url: URL
+    let state: SongsState
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "link")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.muted.opacity(0.7))
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(url.host() ?? url.absoluteString)
+                    .font(Theme.font(16, .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                Text(url.absoluteString)
+                    .font(Theme.font(14))
+                    .foregroundStyle(Theme.muted.opacity(0.8))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 6)
+            SongsCapsuleButton(title: "Pair a Mac", tint: Theme.honeyTint, textColor: Theme.honeyText) { state.showPairing = true }
+                .accessibilityIdentifier("link-pair")
+        }
+        .frame(minHeight: 48)
+        .listRowBackground(Theme.card)
+    }
+}
