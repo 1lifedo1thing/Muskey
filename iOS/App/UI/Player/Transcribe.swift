@@ -164,7 +164,7 @@ struct TranscribeButton: View {
         case .modelMissing, .downloadFailed:
             download(then: target)
         case .notSeparated:
-            model.player.engine.separateStems()
+            model.player.separateStems()
             if let target { start(target) } else { ui.transcribe = .idle }
         case .notCopied, .other:
             if let target { start(target) } else { ui.transcribe = .idle }
@@ -214,7 +214,7 @@ struct TranscribeButton: View {
                         ui.transcribe = .separating(progress)
                     case .none where !askedForStems:
                         askedForStems = true
-                        model.player.engine.separateStems()
+                        model.player.separateStems()
                         ui.transcribe = .separating(0)
                     case .failed:
                         return fail(.notSeparated, stem: stem, error: NotesError.notSeparated)

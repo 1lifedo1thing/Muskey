@@ -87,7 +87,7 @@ extension AppModel {
         player.engine.setSemitones(Double(player.semitones))
         player.engine.setSpeed(player.speed)
         if player.volumes.values.contains(where: { abs($0 - 1) > 0.001 }) {
-            if let stems = macLink?.cache.stems(for: song) { player.engine.useStems(at: stems) } else { player.engine.separateStems() }
+            if let stems = macLink?.cache.stems(for: song) { player.engine.useStems(at: stems) } else { player.separateStems() }
             player.engine.setStemVolumes(player.volumes)
         }
         if let loop = player.loop { player.engine.setLoop(loop) }

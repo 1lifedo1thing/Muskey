@@ -393,12 +393,18 @@ final class LiveEngine: AudioEngine {
     }
 
     func separateStems() {
+        // A separation that failed is tried again, with the instruments at the volumes that they had.
+        if stems?.failure != nil || stemsFailure != nil, stemsTask == nil {
+            retireStems()
+            me_stems_enable(core.pointer, volumes.contains { abs($0 - 1) > 0.001 } ? 1 : 0)
+        }
         guard stems == nil, stemsTask == nil, let song else { return }
         stemsFailure = nil
         let current = generation
         let key = stemsKey()
         let instruments = modelLocation(.instruments), winds = modelLocation(.winds)
         let playhead = playhead
+        let asked = Date()
         stemsTask = Task { @MainActor [weak self] in
             await song.waitUntilFinished()
             let result = await Task.detached { () -> Result<StemsController, Error> in
@@ -410,12 +416,14 @@ final class LiveEngine: AudioEngine {
                     }
                     guard try StemModelFiles.compiled(.instruments, from: instruments) != nil else { throw StemModelError.missing }
                     let file = try StemsCacheFile(creating: url, frames: frames)
-                    return .success(StemsController(separating: song, into: file, playhead: playhead, instruments: instruments, winds: winds))
+                    return .success(StemsController(separating: song, into: file, playhead: playhead, instruments: instruments, winds: winds,
+                                                    asked: asked))
                 } catch {
                     return .failure(error)
                 }
             }.value
-            guard let self, current == self.generation, self.song === song else {
+            // Stems from the Mac that arrived meanwhile cancel this task, and stay.
+            guard let self, current == self.generation, self.song === song, !Task.isCancelled else {
                 if case let .success(controller) = result { controller.stop() }
                 return
             }
@@ -464,6 +472,21 @@ final class LiveEngine: AudioEngine {
         me_stems_enable(core.pointer, enabled ? 1 : 0)
         publish()
     }
+
+    func stemsOnDisk() async -> Bool {
+        guard let song else { return false }
+        if let stems, stems.complete { return true }
+        // The file of the stems is named by the song's length, which is known once the song is decoded. A song
+        // that takes longer than two seconds counts as one without stems.
+        let key = stemsKey()
+        for _ in 0 ..< 40 where !song.finished { try? await Task.sleep(for: .milliseconds(50)) }
+        guard song.finished, song.error == nil else { return false }
+        if StemsIndex.find(song.url) != nil { return true }
+        let url = StemsCacheFile.url(key: key ?? Self.fileKey(song.url), frames: song.frames)
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+
+    var songFile: URL? { song?.url }
 
     var stemsState: StemsState {
         if let stemsFailure { return .failed(stemsFailure) }

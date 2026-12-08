@@ -232,6 +232,45 @@ enum MacSelfTest {
             log("route \(route?.base.absoluteString ?? "-") local \(route?.local ?? false)")
             log("songs \(try await link.songs().count)")
 
+        case "stems":
+            // A Mac song named by `--mac-song=`, copied and played on the iPhone, then Vocals off: where the planner
+            // separates it, and how long the stems take to play.
+            // `--local-song=<file>` plays a song of the iPhone's Muskey folder instead, which the Mac may have to receive.
+            let picked: Song
+            if let name = value("--local-song=") {
+                await model.library.scanLocal()
+                guard let local = model.library.localSongs.first(where: { $0.source.path == name }) else { throw MacLink.Failure.mac("no local \(name)") }
+                picked = local
+            } else {
+                guard let title = value("--mac-song=") else { throw MacLink.Failure.mac("no --mac-song") }
+                picked = try await song(title, model, link)
+                _ = try await link.copy(picked) { _ in }
+            }
+            guard let mac = link.current else { throw MacLink.Failure.noMac }
+            _ = await link.probe(mac)
+            if model.library.macSongs.isEmpty { await link.refreshSongs() }
+            await model.player.play(picked, context: .single)
+            log("playing \(model.player.isPlaying) streaming \(model.player.streaming) file \(model.player.engine.songFile?.lastPathComponent ?? "-")")
+            let start = Date()
+            model.player.setVolume(0, of: .vocals)
+            var fromMac = false
+            var shown = -1
+            let ready = await waitUntil(900) {
+                if model.player.macStems != nil { fromMac = true }
+                let second = Int(Date().timeIntervalSince(start))
+                if second % 5 == 0, second != shown {
+                    shown = second
+                    log("\(second) s: \(model.player.stemsState) from the Mac \(model.player.macStems != nil)")
+                }
+                return model.player.stemsState == .ready
+            }
+            log("plan \(AppModel.lastStemsPlan ?? "-")")
+            log("stems ready \(ready) after " + String(format: "%.1f s", Date().timeIntervalSince(start)) + " from the Mac \(fromMac) state \(model.player.stemsState)")
+            let speeds = PhoneStemsSpeed.load()
+            log("iPhone speeds gpu \(speeds.gpu) cpu \(speeds.cpu) first stems \(speeds.firstStems)")
+            log("stems on the iPhone now \(await model.player.engine.stemsOnDisk())")
+            model.player.setVolume(1, of: .vocals)
+
         default:
             throw MacLink.Failure.mac("no step named \(step)")
         }

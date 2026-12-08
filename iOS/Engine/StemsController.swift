@@ -218,6 +218,12 @@ final class StemsController: @unchecked Sendable {
     private var _secondsPerWindow = 0.0
     private var _windows = 0
     private var _separationSeconds = 0.0
+    /// The windows after the first, which also loads the models, and the seconds that they took, on one processor.
+    private var steady = (windows: 0, seconds: 0.0, onCPU: false)
+    private var firstWindowAt: Date?
+    /// The separation waited for the app to come back to the front before its first window, which isn't the
+    /// iPhone's speed.
+    private var waitedInBackground = false
     private var prefetch: DispatchSourceTimer?
 
     var failure: String? { lock.withLock { _failure } }
@@ -237,12 +243,16 @@ final class StemsController: @unchecked Sendable {
         startPrefetch()
     }
 
-    /// Separates `song` into a new file, with the models at the given places.
-    init(separating song: SongBuffer, into file: StemsCacheFile, playhead: Playhead, instruments: URL?, winds: URL?) {
+    /// Separates `song` into a new file, with the models at the given places. `asked` is when the stems were asked
+    /// for, which times the wait for the first stems.
+    init(separating song: SongBuffer, into file: StemsCacheFile, playhead: Playhead, instruments: URL?, winds: URL?, asked: Date = Date()) {
         self.file = file
         self.playhead = playhead
         pointer = me_stems_create(file.planes, UInt64(file.frames), file.scale)
-        let thread = Thread { [self] in separate(song, instruments: instruments, winds: winds) }
+        let thread = Thread { [self] in
+            separate(song, instruments: instruments, winds: winds)
+            learnSpeed(asked: asked)
+        }
         thread.qualityOfService = .userInitiated
         thread.name = "Muskey stems"
         thread.stackSize = 4 << 20
@@ -272,6 +282,18 @@ final class StemsController: @unchecked Sendable {
         }
         timer.resume()
         prefetch = timer
+    }
+
+    /// Keeps how fast this run separated, which the choice between the iPhone and a Mac reads. A run of fewer than four
+    /// windows doesn't say how fast the iPhone separates, only how long the first stems took.
+    private func learnSpeed(asked: Date) {
+        let (steady, first, waited, failed) = lock.withLock { (steady, firstWindowAt, waitedInBackground, _failure != nil) }
+        guard !failed, first != nil || steady.windows >= 3 else { return }
+        let step = Double(StemModelRunner.chunk - 86 * StemSpectrogram.hop) / engineRate
+        let speed = steady.windows >= 3 ? step / (steady.seconds / Double(steady.windows)) : 0
+        let firstStems = waited ? nil : first.map { $0.timeIntervalSince(asked) }
+        PhoneStemsSpeed.record(speed: speed, onCPU: steady.onCPU, firstStems: firstStems)
+        log.info("stems: \(String(format: "%.2f", speed), privacy: .public) s of song a second on the \(steady.onCPU ? "CPU" : "GPU", privacy: .public) over \(steady.windows) windows, first stems after \(firstStems.map { String(format: "%.1f s", $0) } ?? "a wait", privacy: .public)")
     }
 
     private func fail(_ message: String) {
@@ -337,6 +359,7 @@ final class StemsController: @unchecked Sendable {
             }
             guard var current = run else { break }
             if SeparationLimits.mustWait {
+                lock.withLock { waitedInBackground = true }
                 Thread.sleep(forTimeInterval: 1)
                 continue
             }
@@ -350,7 +373,10 @@ final class StemsController: @unchecked Sendable {
             } catch {
                 // A GPU that can't be used, as in the background: the window waits for the app to come back when the
                 // CPU doesn't have the memory for the model, and the rest runs on the CPU when it does.
-                if SeparationLimits.mustWait { continue }
+                if SeparationLimits.mustWait {
+                    lock.withLock { waitedInBackground = true }
+                    continue
+                }
                 guard !onCPU, SeparationLimits.cpuFits, let cpu = try? StemWindowSeparator(cpuFrom: separator) else {
                     fail(error.localizedDescription)
                     break
@@ -404,6 +430,14 @@ final class StemsController: @unchecked Sendable {
                 _secondsPerWindow = _windows == 0 ? seconds : _secondsPerWindow * 0.7 + seconds * 0.3
                 _windows += 1
                 _separationSeconds += seconds
+                // The window that moved to the CPU also tried the GPU, so the CPU's speed starts with the next one.
+                if steady.onCPU != onCPU {
+                    steady = (0, 0, onCPU)
+                } else if firstWindowAt != nil {
+                    steady.windows += 1
+                    steady.seconds += seconds
+                }
+                if firstWindowAt == nil { firstWindowAt = Date() }
             }
             if junction < min(frames, w + step) || w + step >= frames {
                 run = nil

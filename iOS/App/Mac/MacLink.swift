@@ -71,6 +71,8 @@ final class MacLink: MacService {
     let discovery = MacDiscovery()
     /// `--mac-only-names` reaches Macs only by name, which tests the way over Tailscale from the same network.
     private let onlyNames = ProcessInfo.processInfo.arguments.contains("--mac-only-names")
+    /// `--mac-no-sync` leaves the Synced folder alone, for a test against a Mac whose folder is large.
+    private let noSync = ProcessInfo.processInfo.arguments.contains("--mac-no-sync")
     private let session: URLSession
     private var routes: [String: Route] = [:]
     private var statuses: [String: MacStatus] = [:]
@@ -80,6 +82,10 @@ final class MacLink: MacService {
     private var copies: [String: Task<URL, Error>] = [:]
     private var copyProgress: [String: [@Sendable (Double) -> Void]] = [:]
     private var stemCopies: [String: Task<URL?, Never>] = [:]
+    /// What each Mac said about its separation speed in its last hello, by the Mac's id.
+    private var computes: [String: MacWire.Compute]
+    /// The songs that the iPhone sent to a Mac for a separation, as "Mac id|content hash", which the Mac keeps for a week.
+    private var sentForStems: [String]
     private var streaming: (mac: MacInfo, song: String?, seen: Bool, ended: Bool)?
     private var poller: Task<Void, Never>?
     private var pendingLive: (key: Int?, speed: Double?) = (nil, nil)
@@ -104,6 +110,8 @@ final class MacLink: MacService {
         }
         output = MacOutput(rawValue: UserDefaults.standard.string(forKey: "macOutput") ?? "") ?? .iPhone
         speeds = (UserDefaults.standard.data(forKey: "macSpeeds")).flatMap { try? JSONDecoder().decode(TransferSpeeds.self, from: $0) } ?? TransferSpeeds()
+        computes = (UserDefaults.standard.data(forKey: "macComputes")).flatMap { try? JSONDecoder().decode([String: MacWire.Compute].self, from: $0) } ?? [:]
+        sentForStems = UserDefaults.standard.stringArray(forKey: "macSentForStems") ?? []
         hasSyncedFolder = UserDefaults.standard.bool(forKey: "macHasSyncedFolder")
         if let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--mac-copy-delay=") }) {
             copyDelay = Double(arg.dropFirst("--mac-copy-delay=".count)) ?? 0
@@ -294,6 +302,10 @@ final class MacLink: MacService {
 
     private func update(_ mac: MacInfo, with hello: MacWire.Hello) {
         guard let index = macs.firstIndex(where: { $0.id == mac.id }) else { return }
+        if computes[hello.id] != hello.compute {
+            computes[hello.id] = hello.compute
+            defaults.set(try? JSONEncoder().encode(computes), forKey: "macComputes")
+        }
         let updated = Self.adopting(hello, into: macs[index])
         guard updated != macs[index] else { return }
         if updated.id != mac.id {
@@ -559,6 +571,112 @@ final class MacLink: MacService {
         }
         stemCopies[song.id] = task
         return await task.value
+    }
+
+    // MARK: Separating on a Mac
+
+    /// A paired Mac as the stems planner sees it, with the song's entry in the Mac's folders when the Mac has it.
+    struct StemsCandidate {
+        var mac: MacInfo
+        var entry: MacWire.LibrarySong?
+        /// The content hash of the iPhone's file, which names the song for a Mac that has to receive it.
+        var hash: String?
+        var planner: StemsPlanner.Mac
+    }
+
+    /// The Macs that can separate the song now: paired, reached at their last address and new enough to separate for
+    /// the iPhone. A Mac that can't be reached or refused the pairing key is left out.
+    func stemsCandidates(for song: Song, hash: String?) -> [StemsCandidate] {
+        macs.compactMap { mac in
+            guard let route = routes[mac.id], statuses[mac.id] != .refused, let compute = computes[mac.id] else { return nil }
+            let entry = libraryEntry(of: song, on: mac.id, hash: hash)
+            let sent = hash.map { sentForStems.contains("\(mac.id)|\($0)") } ?? false
+            let startup = compute.warm == true ? StemsPlanner.macOverhead : StemsPlanner.macOverhead + (compute.startup ?? StemsPlanner.defaultMacColdStartup)
+            let planner = StemsPlanner.Mac(id: mac.id, speed: compute.stems ?? StemsPlanner.defaultMacSpeed, busy: compute.busy,
+                                           hasStems: entry?.stems ?? false, hasSong: entry != nil || sent,
+                                           download: speeds.bytesPerSecond(local: route.local), upload: speeds.uploadBytesPerSecond(local: route.local),
+                                           latency: TransferSpeeds.latency, startup: startup)
+            return StemsCandidate(mac: mac, entry: entry, hash: hash, planner: planner)
+        }
+    }
+
+    /// The Mac's entry of a song: the song itself for a song of that Mac, or a file with the same content, or with
+    /// the same name and size while the Mac hasn't hashed it yet.
+    private func libraryEntry(of song: Song, on macID: String, hash: String?) -> MacWire.LibrarySong? {
+        let songs = listings[macID]?.songs ?? []
+        if case let .mac(id, path) = song.source, id == macID { return songs.first { $0.path == path } }
+        if let hash = hash ?? song.contentHash, let found = songs.first(where: { $0.hash == hash }) { return found }
+        guard song.size > 0, let name = song.source.path.map({ ($0 as NSString).lastPathComponent }) else { return nil }
+        return songs.first { $0.size == song.size && ($0.path as NSString).lastPathComponent == name }
+    }
+
+    enum StemsStep: Sendable {
+        case upload, separation, download
+    }
+
+    /// Has a Mac separate the song's instruments and downloads the stems to `target`. A song that the Mac doesn't have
+    /// is sent from `file` first. The Mac's job is stopped when the task is cancelled, and given up when its progress
+    /// doesn't move for `stall` seconds.
+    func separateStems(of song: Song, file: URL?, with candidate: StemsCandidate, to target: URL, stall: TimeInterval = 30,
+                       progress: @escaping @MainActor (StemsStep, Double) -> Void) async throws -> URL {
+        let mac = candidate.mac
+        var job: MacWire.Job
+        if let entry = candidate.entry {
+            job = try await post("/api/separate", ["song": entry.id], mac: mac)
+        } else {
+            guard let hash = candidate.hash, let file else { throw Failure.notAMacSong }
+            do {
+                job = try await post("/api/separate", ["hash": hash], mac: mac)
+            } catch Failure.mac("Send the song") {
+                job = try await sendForStems(file, hash: hash, mac: mac) { value in Task { @MainActor in progress(.upload, value) } }
+            }
+        }
+        if let error = job.error { throw Failure.mac(error) }
+        guard let id = job.job else { throw Failure.mac("The Mac didn't start separating the song") }
+        progress(.separation, job.progress ?? 0)
+        do {
+            var moved = (value: job.progress ?? 0, at: Date())
+            while !job.done {
+                try await Task.sleep(for: .seconds(StemsPlanner.poll))
+                job = try await get("/api/job/\(id)", mac: mac)
+                let value = job.progress ?? 0
+                if value > moved.value + 0.0001 {
+                    moved = (value, Date())
+                } else if Date().timeIntervalSince(moved.at) > stall {
+                    throw Failure.mac("The Mac stopped separating the song")
+                }
+                progress(.separation, value)
+            }
+        } catch {
+            Task { _ = try? await call("/api/cancel/\(id)", method: "POST", mac: mac) }
+            throw error
+        }
+        if let error = job.error { throw Failure.mac(error) }
+        guard let path = job.file else { throw Failure.mac("The Mac has no stems for the song") }
+        let (result, route) = try await transfer(mac) { [self] route in
+            try await MacTransfer.download(makeRequest(path, mac: mac, route: route), to: target) { value in
+                Task { @MainActor in progress(.download, value) }
+            }
+        }
+        speeds.add(bytes: result.bytes, seconds: result.seconds, local: route.local)
+        defaults.set(try? JSONEncoder().encode(speeds), forKey: "macSpeeds")
+        return target
+    }
+
+    /// Sends a song of the iPhone to a Mac that separates it, which keeps it apart from its folders.
+    private func sendForStems(_ file: URL, hash: String, mac: MacInfo, progress: @escaping @Sendable (Double) -> Void) async throws -> MacWire.Job {
+        let name = file.lastPathComponent
+        let (result, route) = try await transfer(mac) { [self] route in
+            var request = makeRequest("/api/separate/upload", method: "PUT", mac: mac, route: route)
+            request.setValue(hash, forHTTPHeaderField: "X-Content-Hash")
+            request.setValue(name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "song", forHTTPHeaderField: "X-File-Name")
+            return try await MacTransfer.upload(request, from: file, progress: progress)
+        }
+        speeds.addUpload(bytes: result.bytes, seconds: result.seconds, local: route.local)
+        defaults.set(try? JSONEncoder().encode(speeds), forKey: "macSpeeds")
+        sentForStems = Array((sentForStems.filter { $0 != "\(mac.id)|\(hash)" } + ["\(mac.id)|\(hash)"]).suffix(200))
+        defaults.set(sentForStems, forKey: "macSentForStems")
+        return try JSONDecoder().decode(MacWire.Job.self, from: result.body)
     }
 
     func keep(_ song: Song) async throws {
@@ -960,7 +1078,7 @@ final class MacLink: MacService {
     }
 
     private func syncIfDue(after seconds: TimeInterval) {
-        guard current != nil, syncTask == nil, Date().timeIntervalSince(lastSync ?? .distantPast) > seconds else { return }
+        guard current != nil, !noSync, syncTask == nil, Date().timeIntervalSince(lastSync ?? .distantPast) > seconds else { return }
         lastSync = Date()
         Task { try? await sync() }
     }

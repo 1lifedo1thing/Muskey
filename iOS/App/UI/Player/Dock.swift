@@ -436,7 +436,7 @@ struct VocalsButton: View {
             Button {
                 if failed {
                     dismissedFailure = false
-                    player.engine.separateStems()
+                    player.separateStems()
                 } else {
                     player.toggleVocals()
                 }

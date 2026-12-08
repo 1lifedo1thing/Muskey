@@ -188,6 +188,27 @@ struct TransferSpeeds: Codable, Equatable, Sendable {
     func seconds(forBytes bytes: Int64, local isLocal: Bool) -> Double {
         Self.latency + Double(max(0, bytes)) / max(1, bytesPerSecond(local: isLocal))
     }
+
+    /// Bytes per second of the last songs sent to a Mac, the newest last. Optional, since speeds kept by older builds
+    /// don't have them.
+    var uploadLocal: [Double]?
+    var uploadRemote: [Double]?
+
+    /// Before the first upload: as fast as a download on the same network, and half of that from afar, where the
+    /// iPhone's connection sends slower than it receives.
+    static let defaultUploadRemote = 500_000.0
+
+    mutating func addUpload(bytes: Int64, seconds: Double, local isLocal: Bool) {
+        guard bytes >= 256 * 1024, seconds > 0.01 else { return }
+        let speed = Double(bytes) / seconds
+        if isLocal { uploadLocal = Array(((uploadLocal ?? []) + [speed]).suffix(8)) } else { uploadRemote = Array(((uploadRemote ?? []) + [speed]).suffix(8)) }
+    }
+
+    func uploadBytesPerSecond(local isLocal: Bool) -> Double {
+        let speeds = (isLocal ? uploadLocal : uploadRemote) ?? []
+        guard !speeds.isEmpty else { return isLocal ? Self.defaultLocal : Self.defaultUploadRemote }
+        return speeds.sorted()[speeds.count / 2]
+    }
 }
 
 /// Decides how a Mac song starts: a copy first when it is small and arrives fast, otherwise the Mac plays it and streams

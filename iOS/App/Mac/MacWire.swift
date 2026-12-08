@@ -13,6 +13,20 @@ enum MacWire {
         var tailscale: String?
         var https: Bool
         var syncFolder: String?
+        /// Missing on Macs that can't separate songs for the iPhone.
+        var compute: Compute?
+    }
+
+    /// How fast the Mac separates a song, and whether it separates one now.
+    struct Compute: Codable, Equatable, Sendable {
+        /// Seconds of song separated in each second, learned from the Mac's last whole songs. Nil before the first.
+        var stems: Double?
+        var runs: Int
+        var busy: Bool
+        /// The models are loaded, so a separation starts at once.
+        var warm: Bool?
+        /// Seconds that loading the models took before a separation, when they weren't loaded.
+        var startup: Double?
     }
 
     /// `GET /api/library`: the songs of the Mac's music folders with their tags.

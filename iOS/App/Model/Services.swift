@@ -56,6 +56,10 @@ protocol AudioEngine: AnyObject {
     func setOutputVolume(_ volume: Float)
     /// Uses stems that came from the Mac (the stems cache format of the Mac's StemsCache.swift) for the loaded song.
     func useStems(at url: URL)
+    /// The loaded song's stems are on the iPhone, separated here before or copied from a Mac.
+    func stemsOnDisk() async -> Bool
+    /// The loaded song's file, which goes to a Mac that separates it.
+    var songFile: URL? { get }
     /// The lowest and highest sung MIDI notes of the vocals, ignoring the outer 5%, once the stems exist (My voice).
     func melodyRange() async -> (low: Double, high: Double)?
     /// Writes the loaded song with the current key, tempo and instrument volumes to an M4A file (Share).

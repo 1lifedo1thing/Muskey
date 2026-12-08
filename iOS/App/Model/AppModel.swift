@@ -330,6 +330,9 @@ final class Player {
     private(set) var speed: Double = 1
     private(set) var volumes: [Stem: Float] = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, 1) })
     private(set) var stemsState: StemsState = .none
+    /// How far a Mac got with separating the song's instruments for the iPhone, from 0 to 1, while the iPhone has no
+    /// stems of its own. It shows as `stemsState`'s progress.
+    private(set) var macStems: Double?
     private(set) var loop: ClosedRange<TimeInterval>?
     var repeatSong = false
     /// From the start is fading the song out or holding it silent at its start, before it plays again.
@@ -382,6 +385,8 @@ final class Player {
         model?.voice.songChanged(song)
         library.addRecent(song)
         loop = nil
+        model?.stopMacStems()
+        macStems = nil
         stemsState = .none
         let remembered = memory[song] ?? SongMemory()
         semitones = remembered.semitones
@@ -399,7 +404,7 @@ final class Player {
             engine.setSemitones(Double(semitones))
             engine.setSpeed(speed)
             if volumes.values.contains(where: { abs($0 - 1) > 0.001 }) {
-                engine.separateStems()
+                separateStems()
                 engine.setStemVolumes(volumes)
             }
             engine.play()
@@ -539,7 +544,7 @@ final class Player {
     }
 
     func setVolume(_ volume: Float, of stem: Stem) {
-        if stemsState == .none, !streaming { engine.separateStems() }
+        if stemsState == .none, !streaming { separateStems() }
         volumes[stem] = max(0, min(1.5, volume))
         if streaming { model?.sendToMac(.volumes(volumes)) } else { engine.setStemVolumes(volumes) }
         remember()
@@ -553,10 +558,27 @@ final class Player {
     /// Solo one instrument, or bring them all back if it already plays alone.
     func solo(_ stem: Stem) {
         let alone = Stem.allCases.allSatisfy { $0 == stem ? (volumes[$0] ?? 1) > 0.01 : (volumes[$0] ?? 1) < 0.01 }
-        if stemsState == .none, !streaming { engine.separateStems() }
+        if stemsState == .none, !streaming { separateStems() }
         for s in Stem.allCases { volumes[s] = alone ? 1 : (s == stem ? max(volumes[s] ?? 1, 1) : 0) }
         if streaming { model?.sendToMac(.volumes(volumes)) } else { engine.setStemVolumes(volumes) }
         remember()
+    }
+
+    /// Separates the song's instruments where the stems play soonest: on the iPhone, or on a paired Mac. After a
+    /// failure, it tries again.
+    func separateStems() {
+        guard !streaming else { return }
+        switch stemsState {
+        case .none, .failed: break
+        case .separating, .ready: return
+        }
+        if let model { model.separateStems(on: self) } else { engine.separateStems() }
+    }
+
+    /// While a Mac separates the instruments: its progress, or nil once its stems arrived or it gave up.
+    func setMacStems(_ progress: Double?) {
+        macStems = progress
+        refresh()
     }
 
     func resetKey() { setSemitones(0) }
@@ -672,6 +694,7 @@ final class Player {
             duration = engine.duration
         }
         stemsState = engine.stemsState
+        if stemsState == .none, let macStems { stemsState = .separating(progress: macStems) }
         if separated, let song { model?.voice.stemsReady(for: song) }
         model?.playerChanged()
     }
@@ -719,6 +742,8 @@ final class AppModel {
     let voice: MyVoice
     /// Called after every change of the player, for CarPlay and the Live Activity.
     var observers: [(AppModel) -> Void] = []
+    /// A Mac that separates the song's instruments for the iPhone (AppModel+Stems.swift).
+    @ObservationIgnored var macStemsTask: Task<Void, Never>?
 
     init(engine: AudioEngine, mac: MacService?, lyrics: LyricsService?, analyzer: SongAnalyzer?,
          models: ModelStore? = nil, recorder: MicRecorder? = nil, notes: NotesTranscriber? = nil,

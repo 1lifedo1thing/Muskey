@@ -85,6 +85,7 @@ final class MockEngine: AudioEngine {
     func load(_ url: URL) async throws -> TimeInterval {
         pause()
         offset = 0
+        songFile = url
         duration = MockServices.songs.first { url.path.hasSuffix(($0.source.path ?? "")) }?.duration ?? 200
         stemsState = .none
         return duration
@@ -191,6 +192,8 @@ final class MockEngine: AudioEngine {
     func setOutputVolume(_ volume: Float) { outputVolume = volume }
 
     func useStems(at url: URL) { stemsState = .ready; onChange?() }
+    func stemsOnDisk() async -> Bool { stemsState == .ready }
+    private(set) var songFile: URL?
     func melodyRange() async -> (low: Double, high: Double)? { stemsState == .ready ? (52, 69) : nil }
     func render(to url: URL, progress: @Sendable @escaping (Double) -> Void) async throws {
         for i in 1 ... 10 { try await Task.sleep(for: .milliseconds(50)); progress(Double(i) / 10) }
