@@ -194,7 +194,7 @@ struct PhoneStemsSpeed: Codable, Equatable, Sendable {
 
     /// The middle value, and of an even count the lower one for a speed and the higher one for a delay, so that a song
     /// with long silences, which separates much faster, doesn't make the iPhone look faster than it is.
-    private static func median(_ values: [Double], upper: Bool = false) -> Double? {
+    static func median(_ values: [Double], upper: Bool = false) -> Double? {
         guard !values.isEmpty else { return nil }
         return values.sorted()[upper ? values.count / 2 : (values.count - 1) / 2]
     }

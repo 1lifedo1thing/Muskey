@@ -271,6 +271,65 @@ enum MacSelfTest {
             log("stems on the iPhone now \(await model.player.engine.stemsOnDisk())")
             model.player.setVolume(1, of: .vocals)
 
+        case "notes", "lyrics":
+            // The same song choice as `stems`, then the notes of `--notes-stem=` (bass by default, of the loop from
+            // `--notes-from=` to `--notes-to=` when given), or the lyrics timed by a Mac when the planner picks one.
+            // Synced lyrics are made to wait for a timing for the test, and their times are the reference.
+            let picked: Song
+            if let name = value("--local-song=") {
+                await model.library.scanLocal()
+                guard let local = model.library.localSongs.first(where: { $0.source.path == name }) else { throw MacLink.Failure.mac("no local \(name)") }
+                picked = local
+            } else {
+                guard let title = value("--mac-song=") else { throw MacLink.Failure.mac("no --mac-song") }
+                picked = try await song(title, model, link)
+                _ = try await link.copy(picked) { _ in }
+            }
+            guard let mac = link.current else { throw MacLink.Failure.noMac }
+            _ = await link.probe(mac)
+            if model.library.macSongs.isEmpty { await link.refreshSongs() }
+            await model.player.play(picked, context: .single)
+            guard let audio = model.player.engine.songFile else { throw MacLink.Failure.mac("no file for \(picked.title)") }
+            log("playing \(picked.title) file \(audio.lastPathComponent) \(String(format: "%.1f s", picked.duration))")
+            let start = Date()
+            if step == "notes" {
+                let stem = value("--notes-stem=").flatMap { name in Stem.allCases.first { $0.name.lowercased() == name } } ?? .bass
+                let range = value("--notes-from=").flatMap(Double.init).flatMap { from in value("--notes-to=").flatMap(Double.init).map { from ... $0 } }
+                var shown = -1
+                let notes = await model.notesFromMac(picked, stem: stem, range: range, audio: audio) { progress in
+                    let second = Int(Date().timeIntervalSince(start))
+                    if second % 5 == 0, second != shown {
+                        shown = second
+                        log("\(second) s: " + String(format: "%.2f", progress))
+                    }
+                }
+                log("plan \(AppModel.lastNotesPlan ?? "-")")
+                log("notes from the Mac \(notes != nil) after " + String(format: "%.1f s", Date().timeIntervalSince(start)) + ": \(notes?.count ?? 0) notes, first "
+                    + (notes?.prefix(4).map { String(format: "%d@%.2f", $0.pitch, $0.start) }.joined(separator: " ") ?? "-"))
+            } else {
+                guard let service = model.lyricsService as? LiveLyricsService else { throw MacLink.Failure.mac("no lyrics service") }
+                let state = await service.lyrics(for: picked, audio: audio)
+                guard case let .ready(lines, credit, estimated) = state else { throw MacLink.Failure.mac("no lyrics for \(picked.title)") }
+                let key = LyricsCache.key(LiveLyricsService.query(picked))
+                let saved = service.cache[key]
+                log("lyrics \(lines.count) lines from \(credit ?? "-") estimated \(estimated)")
+                service.cache.update(key) { entry in
+                    entry.synced = false
+                    entry.timed = nil
+                    entry.tried = []
+                }
+                defer { service.cache[key] = saved }
+                let timed = await model.timeLyricsOnMac(picked, audio: audio)
+                log("plan \(AppModel.lastLyricsPlan ?? "-")")
+                log("lyrics from the Mac \(timed != nil) after " + String(format: "%.1f s", Date().timeIntervalSince(start)) + " by \(service.cache[key]?.timedBy ?? "-")")
+                if !estimated, case let .ready(found, _, _)? = timed, found.count == lines.count {
+                    // How far the fitted times are from the synced ones, over the lines with words.
+                    let gaps = zip(found, lines).filter { !$1.text.trimmingCharacters(in: .whitespaces).isEmpty }.map { abs($0.time - $1.time) }.sorted()
+                    let median = gaps.isEmpty ? 0 : gaps[gaps.count / 2]
+                    log("against the synced times: median " + String(format: "%.2f s", median) + ", \(gaps.filter { $0 < 1 }.count) of \(gaps.count) lines within 1 s")
+                }
+            }
+
         default:
             throw MacLink.Failure.mac("no step named \(step)")
         }

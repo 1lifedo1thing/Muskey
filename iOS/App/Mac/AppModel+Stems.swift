@@ -52,14 +52,7 @@ extension AppModel {
         let bytes = file.flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize }.map(Int64.init) ?? song.size
         let job = StemsPlanner.Job(duration: player.duration > 0 ? player.duration : song.duration, position: player.time, speed: player.speed,
                                    bytes: bytes)
-        let background = UIApplication.shared.applicationState == .background
-        var phone = PhoneStemsSpeed.load().phone(inBackground: background, cpuFits: SeparationLimits.cpuFits, hasStems: onDisk)
-        // Without the instruments model, the iPhone can't separate until the model is downloaded, but a Mac can.
-        let instruments = models?.url(of: .instruments)
-        if !onDisk, (try? StemModelFiles.compiled(.instruments, from: instruments)) == nil {
-            phone.speed = 0
-            phone.firstStems = .infinity
-        }
+        let phone = stemsPhone(hasStems: onDisk)
         let candidates = link.stemsCandidates(for: song, hash: hash)
         var plan = StemsPlanner.plan(job, phone: phone, macs: candidates.map(\.planner))
         log.info("stems: \(Self.describe(plan), privacy: .public)")
@@ -77,6 +70,18 @@ extension AppModel {
             guard let candidate = candidates.first(where: { $0.mac.id == id }) else { return }
             await separateOnMac(song, file: file, candidate: candidate, estimate: plan.estimate(.mac(id)), on: player, backup: false)
         }
+    }
+
+    /// How the iPhone can separate now, as the planners see it.
+    func stemsPhone(hasStems: Bool) -> StemsPlanner.Phone {
+        let background = UIApplication.shared.applicationState == .background
+        var phone = PhoneStemsSpeed.load().phone(inBackground: background, cpuFits: SeparationLimits.cpuFits, hasStems: hasStems)
+        // Without the instruments model, the iPhone can't separate until the model is downloaded, but a Mac can.
+        if !hasStems, (try? StemModelFiles.compiled(.instruments, from: models?.url(of: .instruments))) == nil {
+            phone.speed = 0
+            phone.firstStems = .infinity
+        }
+        return phone
     }
 
     /// Has a Mac separate the song, and plays its stems once they arrive. As a backup, the iPhone separates the song

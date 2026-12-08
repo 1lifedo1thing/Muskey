@@ -94,10 +94,36 @@ protocol LyricsService: Sendable {
     /// Times lyrics that `lyrics(for:audio:)` gave as estimated by ear, which takes from seconds to a minute, so the
     /// estimate shows meanwhile. Nil when they can't be timed better.
     func timed(for song: Song, audio: URL?) async -> LyricsState?
+    /// Lyrics that wait to be timed by ear, for a Mac that times them. Nil when they don't wait.
+    func untimed(for song: Song) -> UntimedLyrics?
+    /// Times the lyrics by the lines that a Mac's lyrics timing model found in the vocals. Nil when it found too few.
+    func timed(for song: Song, fitted: FittedLyrics) -> LyricsState?
 }
 
 extension LyricsService {
     func timed(for song: Song, audio: URL?) async -> LyricsState? { nil }
+    func untimed(for song: Song) -> UntimedLyrics? { nil }
+    func timed(for song: Song, fitted: FittedLyrics) -> LyricsState? { nil }
+}
+
+/// The lines of lyrics that wait to be timed by ear, and the ways of timing them that were tried (`fit-vocals`,
+/// `heard-song` and the others of `LyricsCache.Entry.timedBy`).
+struct UntimedLyrics: Equatable, Sendable {
+    var lines: [String]
+    var tried: [String]
+}
+
+/// Where a Mac's lyrics timing model found lines in the vocals.
+struct FittedLyrics: Decodable, Equatable, Sendable {
+    /// The index of each line that was found, and the second at which its first word is sung.
+    var lines: [Int]
+    var starts: [Double]
+    /// Lines with words to sing.
+    var sung: Int
+    /// Enough lines were found to time the others by.
+    var usable: Bool
+
+    var fitted: [Int: Double] { Dictionary(zip(lines, starts), uniquingKeysWith: { first, _ in first }) }
 }
 
 /// Separates whole songs into stems with the Core ML models, in the Mac's stems cache format.

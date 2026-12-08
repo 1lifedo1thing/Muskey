@@ -71,6 +71,7 @@ final class LiveLyricsService: LyricsService, @unchecked Sendable {
                 }
             }.value
             tried.append("fit-\(on)")
+            if case .success = fitted { PhoneWorkSpeed.record(.fit, audio: song.duration, seconds: Date().timeIntervalSince(started)) }
             switch fitted {
             case let .success(outcome?) where outcome.usable:
                 let times = aligner.times(aligner.alignment(fitted: outcome.starts))
@@ -92,6 +93,7 @@ final class LiveLyricsService: LyricsService, @unchecked Sendable {
             // A word heard alone can be chance, so a line or two that match aren't enough to time the rest by.
             if let heard {
                 tried.append("heard-\(on)")
+                PhoneWorkSpeed.record(.heard, audio: song.duration, seconds: Date().timeIntervalSince(started))
                 let alignment = aligner.align(heard)
                 if alignment.anchored >= 2 {
                     log.notice("lyrics: \(alignment.anchored) lines timed by \(heard.count) heard words in \(String(format: "%.1f", Date().timeIntervalSince(started)), privacy: .public) s")
@@ -102,6 +104,30 @@ final class LiveLyricsService: LyricsService, @unchecked Sendable {
             cache.update(key) { $0.tried = tried }
         }
         return nil
+    }
+
+    func untimed(for song: Song) -> UntimedLyrics? {
+        let key = LyricsCache.key(Self.query(song))
+        guard let entry = cache[key], entry.kind == .lyrics, !entry.synced, entry.timed == nil else { return nil }
+        return UntimedLyrics(lines: entry.lines.map(\.text), tried: entry.tried ?? [])
+    }
+
+    func timed(for song: Song, fitted: FittedLyrics) -> LyricsState? {
+        let key = LyricsCache.key(Self.query(song))
+        guard let entry = cache[key], entry.kind == .lyrics, !entry.synced, entry.timed == nil else { return nil }
+        // The same model on the same vocals finds the same lines, so the iPhone doesn't fit them again.
+        var tried = entry.tried ?? []
+        if !tried.contains("fit-vocals") { tried.append("fit-vocals") }
+        let starts = fitted.fitted.filter { $0.key >= 0 && $0.key < entry.lines.count && $0.value.isFinite }
+        guard fitted.usable, !starts.isEmpty else {
+            log.notice("lyrics: the Mac's fit found \(starts.count) of \(fitted.sung) lines, too few to time them by")
+            cache.update(key) { $0.tried = tried }
+            return nil
+        }
+        let lyrics = entry.lyrics
+        let aligner = LyricsAligner(texts: lyrics.lines.map(\.text), estimate: lyrics.lines.map(\.time), keepsSpacing: lyrics.otherVersion)
+        log.notice("lyrics: \(starts.count) of \(fitted.sung) lines timed on the vocals by a Mac")
+        return save(aligner.times(aligner.alignment(fitted: starts)), by: "fit-vocals", tried: tried, key: key)
     }
 
     private func save(_ times: [Double], by method: String, tried: [String], key: String) -> LyricsState? {

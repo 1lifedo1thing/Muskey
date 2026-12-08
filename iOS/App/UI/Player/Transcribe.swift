@@ -188,6 +188,23 @@ struct TranscribeButton: View {
         ui.transcribe = .working(0)
         Haptics.tap()
         ui.transcribeTask = Task { @MainActor in
+            @MainActor func show(_ notes: [Note]) {
+                guard !Task.isCancelled, model.player.song?.id == song.id else { return }
+                ui.transcribeTask = nil
+                ui.transcribe = .idle
+                withAnimation(.snappy(duration: 0.3)) { ui.notes = NotesSheet(stem: stem, notes: notes) }
+                model.dockOpen = false
+                Haptics.flip()
+            }
+            // A paired Mac transcribes the notes when it gives them sooner, with its progress across the upload, the
+            // separation and the transcription. When it fails, the iPhone transcribes them.
+            if let notes = await model.notesFromMac(song, stem: stem, range: range, audio: audio, progress: { progress in
+                if ui.transcribe.busy { ui.transcribe = .working(progress) }
+            }) {
+                return show(notes)
+            }
+            guard !Task.isCancelled else { return }
+            if ui.transcribe.busy { ui.transcribe = .working(0) }
             var askedForStems = false
             var stalled = 0
             while !Task.isCancelled {
@@ -197,13 +214,7 @@ struct TranscribeButton: View {
                             if ui.transcribe.busy { ui.transcribe = .working(progress) }
                         }
                     }
-                    guard !Task.isCancelled, model.player.song?.id == song.id else { return }
-                    ui.transcribeTask = nil
-                    ui.transcribe = .idle
-                    withAnimation(.snappy(duration: 0.3)) { ui.notes = NotesSheet(stem: stem, notes: notes) }
-                    model.dockOpen = false
-                    Haptics.flip()
-                    return
+                    return show(notes)
                 } catch NotesError.notSeparated {
                     // The instrument isn't separated for what Transcribe hears yet: wait while the separation runs (a loop
                     // is heard as soon as its part is there), and start it when nothing asked for it.

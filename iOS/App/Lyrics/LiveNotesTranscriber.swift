@@ -16,7 +16,7 @@ struct LiveNotesTranscriber: NotesTranscriber {
         if stem == .drums { return [] }
         let heard = range.map { max(0, $0.lowerBound - Self.context) ... $0.upperBound + Self.context }
         let started = Date()
-        let found = try await Task.detached(priority: .userInitiated) { () throws -> [TranscribedNote] in
+        let (found, length) = try await Task.detached(priority: .userInitiated) { () throws -> ([TranscribedNote], TimeInterval) in
             let samples: [Float]
             if let stem {
                 // A loop is heard from the stems as soon as its part of the song is separated.
@@ -27,11 +27,14 @@ struct LiveNotesTranscriber: NotesTranscriber {
                 samples = try SongAudio.mono(audio, rate: Dettato.rate, range: heard)
             }
             try Task.checkCancellation()
-            return try Dettato.transcribe(samples, program: stem?.program ?? 0, progress: progress)
+            return try (Dettato.transcribe(samples, program: stem?.program ?? 0, progress: progress), Double(samples.count) / Dettato.rate)
         }.value
         let offset = heard?.lowerBound ?? 0
         let notes = Self.notes(found, offset: offset, in: range)
-        log.notice("notes: \(notes.count) of the \(stem?.name ?? "song", privacy: .public) in \(String(format: "%.1f", Date().timeIntervalSince(started)), privacy: .public) s")
+        let seconds = Date().timeIntervalSince(started)
+        // The planner weighs this speed against a Mac's.
+        PhoneWorkSpeed.record(.notes, audio: length, seconds: seconds)
+        log.notice("notes: \(notes.count) of the \(stem?.name ?? "song", privacy: .public) in \(String(format: "%.1f", seconds), privacy: .public) s")
         return notes
     }
 

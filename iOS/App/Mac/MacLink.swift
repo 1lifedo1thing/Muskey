@@ -176,7 +176,7 @@ final class MacLink: MacService {
         saveMacs()
         current = mac
         onChange?()
-        Task { try? await sync() }
+        if !noSync { Task { try? await sync() } }
         return mac
     }
 
@@ -620,38 +620,10 @@ final class MacLink: MacService {
     func separateStems(of song: Song, file: URL?, with candidate: StemsCandidate, to target: URL, stall: TimeInterval = 30,
                        progress: @escaping @MainActor (StemsStep, Double) -> Void) async throws -> URL {
         let mac = candidate.mac
-        var job: MacWire.Job
-        if let entry = candidate.entry {
-            job = try await post("/api/separate", ["song": entry.id], mac: mac)
-        } else {
-            guard let hash = candidate.hash, let file else { throw Failure.notAMacSong }
-            do {
-                job = try await post("/api/separate", ["hash": hash], mac: mac)
-            } catch Failure.mac("Send the song") {
-                job = try await sendForStems(file, hash: hash, mac: mac) { value in Task { @MainActor in progress(.upload, value) } }
-            }
+        let started = try await startJob("/api/separate", [:], entry: candidate.entry, hash: candidate.hash, file: file, mac: mac) { value in
+            Task { @MainActor in progress(.upload, value) }
         }
-        if let error = job.error { throw Failure.mac(error) }
-        guard let id = job.job else { throw Failure.mac("The Mac didn't start separating the song") }
-        progress(.separation, job.progress ?? 0)
-        do {
-            var moved = (value: job.progress ?? 0, at: Date())
-            while !job.done {
-                try await Task.sleep(for: .seconds(StemsPlanner.poll))
-                job = try await get("/api/job/\(id)", mac: mac)
-                let value = job.progress ?? 0
-                if value > moved.value + 0.0001 {
-                    moved = (value, Date())
-                } else if Date().timeIntervalSince(moved.at) > stall {
-                    throw Failure.mac("The Mac stopped separating the song")
-                }
-                progress(.separation, value)
-            }
-        } catch {
-            Task { _ = try? await call("/api/cancel/\(id)", method: "POST", mac: mac) }
-            throw error
-        }
-        if let error = job.error { throw Failure.mac(error) }
+        let job = try await watch(started, mac: mac, stall: stall) { job in progress(.separation, job.progress ?? 0) }
         guard let path = job.file else { throw Failure.mac("The Mac has no stems for the song") }
         let (result, route) = try await transfer(mac) { [self] route in
             try await MacTransfer.download(makeRequest(path, mac: mac, route: route), to: target) { value in
@@ -661,6 +633,106 @@ final class MacLink: MacService {
         speeds.add(bytes: result.bytes, seconds: result.seconds, local: route.local)
         defaults.set(try? JSONEncoder().encode(speeds), forKey: "macSpeeds")
         return target
+    }
+
+    struct WorkCandidate {
+        var mac: MacInfo
+        var entry: MacWire.LibrarySong?
+        /// The content hash of the iPhone's file, which names the song for a Mac that has to receive it.
+        var hash: String?
+        var planner: WorkPlanner.Mac
+    }
+
+    /// The Macs that can transcribe the song's notes or time its lyrics now: reached at their last address, with the
+    /// model for the work, and with the song's stems or the model that separates them.
+    func workCandidates(for song: Song, hash: String?, kind: WorkPlanner.Kind) -> [WorkCandidate] {
+        macs.compactMap { mac in
+            guard let route = routes[mac.id], statuses[mac.id] != .refused, let compute = computes[mac.id] else { return nil }
+            guard (kind == .notes ? compute.notesModel : compute.lyricsModel) == true else { return nil }
+            let entry = libraryEntry(of: song, on: mac.id, hash: hash)
+            let hasStems = entry?.stems ?? false
+            guard hasStems || compute.stemsModel == true else { return nil }
+            let sent = hash.map { sentForStems.contains("\(mac.id)|\($0)") } ?? false
+            let startup = compute.warm == true ? StemsPlanner.macOverhead : StemsPlanner.macOverhead + (compute.startup ?? StemsPlanner.defaultMacColdStartup)
+            let speed = kind == .notes ? compute.notes ?? WorkPlanner.defaultMacNotesSpeed : compute.lyrics ?? WorkPlanner.defaultMacLyricsSpeed
+            let planner = WorkPlanner.Mac(id: mac.id, speed: speed, stemsSpeed: compute.stems ?? StemsPlanner.defaultMacSpeed, startup: startup,
+                                          busy: compute.busy, working: compute.working ?? false, hasStems: hasStems, hasSong: entry != nil || sent,
+                                          download: speeds.bytesPerSecond(local: route.local), upload: speeds.uploadBytesPerSecond(local: route.local),
+                                          latency: TransferSpeeds.latency)
+            return WorkCandidate(mac: mac, entry: entry, hash: hash, planner: planner)
+        }
+    }
+
+    enum WorkStep: Sendable {
+        case upload, separation, work, download
+    }
+
+    /// Has a Mac transcribe notes (`/api/notes`) or time lyrics (`/api/lyrics`) for a song, and gives the result as
+    /// JSON. A song that the Mac doesn't have is sent from `file` first. The Mac's job is stopped when the task is
+    /// cancelled, and given up when it doesn't move for `stall` seconds, or for `quiet` seconds in a step without
+    /// progress, such as the lyrics fit.
+    func work(_ path: String, _ body: [String: Any], with candidate: WorkCandidate, file: URL?, stall: TimeInterval = 30, quiet: TimeInterval = 60,
+              progress: @escaping @MainActor (WorkStep, Double) -> Void) async throws -> Data {
+        let mac = candidate.mac
+        let started = try await startJob(path, body, entry: candidate.entry, hash: candidate.hash, file: file, mac: mac) { value in
+            Task { @MainActor in progress(.upload, value) }
+        }
+        let job = try await watch(started, mac: mac, stall: stall, quiet: quiet) { job in
+            // The Mac separates the song first when it has no stems for it.
+            if job.step?.hasPrefix("Separating") == true { progress(.separation, job.progress ?? 0) } else { progress(.work, job.progress ?? 0) }
+        }
+        guard let result = job.file else { throw Failure.mac("The Mac has no result") }
+        let (data, _) = try await call(result, mac: mac, timeout: 30)
+        progress(.download, 1)
+        return data
+    }
+
+    /// Starts a job for a song on a Mac: by its id on that Mac, or by the hash of the iPhone's file, which is sent
+    /// first when the Mac doesn't have it.
+    private func startJob(_ path: String, _ body: [String: Any], entry: MacWire.LibrarySong?, hash: String?, file: URL?, mac: MacInfo,
+                          uploading: @escaping @Sendable (Double) -> Void) async throws -> MacWire.Job {
+        var body = body
+        if let entry {
+            body["song"] = entry.id
+            return try await post(path, body, mac: mac)
+        }
+        guard let hash, let file else { throw Failure.notAMacSong }
+        body["hash"] = hash
+        do {
+            return try await post(path, body, mac: mac)
+        } catch Failure.mac("Send the song") {
+            // Sending the song starts its separation, which a notes or lyrics job then joins.
+            let separation = try await sendForStems(file, hash: hash, mac: mac, progress: uploading)
+            return path == "/api/separate" ? separation : try await post(path, body, mac: mac)
+        }
+    }
+
+    /// Asks how a Mac's job goes until it's done, and stops the job when the task is cancelled or the job stops moving.
+    private func watch(_ started: MacWire.Job, mac: MacInfo, stall: TimeInterval, quiet: TimeInterval = 0,
+                       progress: @MainActor (MacWire.Job) -> Void) async throws -> MacWire.Job {
+        var job = started
+        if let error = job.error { throw Failure.mac(error) }
+        guard let id = job.job else { throw Failure.mac("The Mac didn't start the job") }
+        progress(job)
+        do {
+            var moved = (step: job.step, value: job.progress ?? 0, at: Date())
+            while !job.done {
+                try await Task.sleep(for: .seconds(StemsPlanner.poll))
+                job = try await get("/api/job/\(id)", mac: mac)
+                let value = job.progress ?? 0
+                if job.step != moved.step || value > moved.value + 0.0001 {
+                    moved = (job.step, value, Date())
+                } else if Date().timeIntervalSince(moved.at) > (job.progress == nil ? max(stall, quiet) : stall) {
+                    throw Failure.mac("The Mac's job stopped moving")
+                }
+                progress(job)
+            }
+        } catch {
+            Task { _ = try? await call("/api/cancel/\(id)", method: "POST", mac: mac) }
+            throw error
+        }
+        if let error = job.error { throw Failure.mac(error) }
+        return job
     }
 
     /// Sends a song of the iPhone to a Mac that separates it, which keeps it apart from its folders.
