@@ -4356,7 +4356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // mouse, and then names a window below it, which doesn't count.
             let hit = moved ? NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) : panel.windowNumber
             // Windows of the window server itself and the ones at the level of the screen saver and above, like the
-            // cursor and screen overlays, cover nothing (one at level 2147483646 sat over the whole HUD on gray).
+            // cursor and screen overlays, cover nothing (a window at level 2147483646 can sit over the whole HUD).
             let top = Int(CGWindowLevelForKey(.screenSaverWindow))
             let cover = hit == panel.windowNumber ? nil : Self.otherAppWindow(hit).flatMap {
                 $0.layer >= panel.level.rawValue && $0.layer < top && $0.owner != "Window Server" ? $0 : nil
