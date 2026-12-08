@@ -4,9 +4,23 @@ import AVFoundation
 /// The tempo of a song, from a listen or from Noiseblend, for the pill under the key.
 struct SongTempo: Equatable {
     let song: [String?]?
-    let bpm: Double
+    /// The tempo that a listen or Noiseblend found.
+    let read: Double
     /// Noiseblend's tempo, which no listen found yet.
     var online = false
+    /// Half or double the tempo that was read, as a swipe on the phone's BPM set it for a tempo read at the wrong
+    /// octave: 0.5, 2, 4… Only the tempo shown changes, never the one that plays.
+    var scale: Double = 1
+
+    init(song: [String?]?, bpm: Double, online: Bool = false, scale: Double = 1) {
+        self.song = song
+        read = bpm
+        self.online = online
+        self.scale = scale
+    }
+
+    /// The tempo shown, with the half or double that was chosen for the song.
+    var bpm: Double { read * scale }
 
     /// `128 BPM`: tempos are whole numbers on every DJ app and in Spotify's data.
     var text: String { "\(Int(bpm.rounded())) BPM" }

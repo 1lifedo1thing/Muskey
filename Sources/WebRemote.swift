@@ -52,6 +52,9 @@ struct WebNotes: Encodable {
     var volume: (Stem, Double) -> Void = { _, _ in }
     /// The phone changes the instruments, before the change itself: the steps back of their stems fade.
     var phoneStems: () -> Void = {}
+    /// A swipe up or down on the phone's BPM doubles or halves the tempo shown for the song that plays. Answers the
+    /// tempo shown from then on, or nil without a tempo.
+    var scaleBPM: (Bool) -> Double? = { _ in nil }
     /// The waveform of the song that plays, as the HUD draws it.
     var waveform: () -> SongWaveform? = { nil }
     /// The instruments that get a waveform each on the phone, from the rows of the waveform's stems.
@@ -595,6 +598,12 @@ struct WebNotes: Encodable {
                 shared.volume(stem, body.volume)
             }
             return WebResponse(status: 204)
+        case "api/bpm" where request.method == "POST" && parts.count == 2:
+            guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let way = body["scale"], way == "up" || way == "down" else {
+                return .text("Unreadable request", status: 400)
+            }
+            guard let bpm = await MainActor.run(body: { shared.scaleBPM(way == "up") }) else { return .text("The song has no tempo", status: 409) }
+            return json(["bpm": bpm])
         case "api/waveform" where reads && parts.count == 2:
             // The levels as the HUD keeps them, 50 a second and one byte each, 0 for a moment that wasn't heard yet.
             // While some instruments are muted, up to three of those that play get their own row, with the levels

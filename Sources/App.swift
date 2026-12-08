@@ -2335,8 +2335,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showTempo() {
         let song = model.track?.song
         guard model.tempo?.song != song || model.tempo == nil else { return }
-        let known = song.flatMap(knownTempo)
+        let known = scaledTempo(song.flatMap(knownTempo))
         if model.tempo != known { model.tempo = known }
+    }
+
+    /// Half or double the tempo read for a song, by `KeyCache.id`, as a swipe up or down on the phone's BPM chose it.
+    private var bpmScales: [String: Double] {
+        get { UserDefaults.standard.dictionary(forKey: "bpmScales") as? [String: Double] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "bpmScales") }
+    }
+
+    /// The tempo with the half or double that was chosen for its song.
+    private func scaledTempo(_ tempo: SongTempo?) -> SongTempo? {
+        guard var tempo, let id = tempo.song.flatMap(KeyCache.id) else { return tempo }
+        tempo.scale = bpmScales[id] ?? 1
+        return tempo
+    }
+
+    /// A swipe up on the phone's BPM doubles the tempo shown for the song that plays, and a swipe down halves it, for a
+    /// tempo that was read at the wrong octave. Kept for the song, so the HUD and the phone show the same; the tempo
+    /// that plays stays. Answers the tempo shown from then on, or nil without one.
+    @MainActor private func remoteScaleBPM(up: Bool) -> Double? {
+        guard let tempo = model.tempo else { return nil }
+        let scale = tempo.scale * (up ? 2 : 0.5)
+        guard (20 ... 500).contains(tempo.read * scale), let id = tempo.song.flatMap(KeyCache.id) else { return tempo.bpm }
+        var scales = bpmScales
+        scales[id] = scale == 1 ? nil : scale
+        bpmScales = scales
+        model.tempo?.scale = scale
+        log(String(format: "tempo: %.1f BPM shown for the %.1f BPM that was read", tempo.read * scale, tempo.read))
+        return tempo.read * scale
     }
 
     /// A listen heard `tempo` in `song`. Noiseblend's tempo picks the level at which the beats are counted, and the
@@ -2347,7 +2375,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let shown = TempoDetector.reconcile(heard: tempo.bpm, online: online)
         log(String(format: "tempo: heard %.1f BPM, confidence %.2f, Noiseblend %@, shown %.1f", tempo.bpm, tempo.confidence,
                    online.map { String(format: "%.1f", $0) } ?? "none", shown))
-        if model.track?.song == song { model.tempo = SongTempo(song: song, bpm: shown) }
+        if model.track?.song == song { model.tempo = scaledTempo(SongTempo(song: song, bpm: shown)) }
         return shown
     }
 
@@ -3403,6 +3431,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WebRemote.shared.mic = { [weak self] in self?.remoteMic($0) }
         WebRemote.shared.volume = { [weak self] stem, volume in self?.setStemVolume(stem, (volume * 100).rounded() / 100) }
         WebRemote.shared.phoneStems = { [weak self] in self?.fadeForPhone = true }
+        WebRemote.shared.scaleBPM = { [weak self] in self?.remoteScaleBPM(up: $0) }
         WebRemote.shared.waveform = { [weak self] in self?.model.wave.waveform }
         WebRemote.shared.waveLanes = { [weak self] in self?.remoteLanes($0) ?? [] }
         WebRemote.shared.known = { [weak self] songs in songs.map { self?.knownSong($0) } }

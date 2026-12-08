@@ -361,6 +361,7 @@
             } else if (tapped && next.playing === tapped.playing) {
                 tapped = null;
             }
+            if (asked < bpmAt && state && next.title === state.title) next.bpm = state.bpm;
             state = next;
             if (output === "phone" && state.recordingDenied) {
                 // The Mac can't hear its own sound, so the phone would play silence.
@@ -713,6 +714,7 @@
         // The notes need the song's file, which links and files have, and other players' songs don't.
         $("notes-section").hidden = !state.song;
         if ((state.separating ?? null) !== drawnSeparating) drawStems();
+        if ((state.bpm ?? null) !== drawnBPM) drawSpeed();
         drawSaveAndNotes();
         drawTransport();
         drawOutput();
@@ -1043,9 +1045,13 @@
     /** A speed as a multiple of the song's tempo: 0.9x, 1x, 1.25x. */
     const times = (value) => `${Number(value.toFixed(2))}x`;
 
+    /** The song's tempo that the stepper shows. */
+    let drawnBPM = null;
+
     /** The tempo in BPM inside the stepper, or the speed when the song's BPM isn't known, and the speed above it. */
     function drawSpeed() {
         const bpm = state?.bpm;
+        drawnBPM = bpm ?? null;
         const tone = speed < 0.999 ? "blue" : speed > 1.001 ? "honey" : "";
         $("speed-reset").hidden = Math.abs(speed - 1) < 0.001;
         const speedPill = $("speed-pill");
@@ -1060,6 +1066,40 @@
         for (const button of $("wide-step").querySelectorAll("button[data-step]")) {
             button.disabled = Number(button.dataset.step) < 0 ? speed <= 0.5 + 0.001 : speed >= fastest() - 0.001;
         }
+    }
+
+    /** When the BPM was last doubled or halved here: an answer about the Mac's state asked before that doesn't know. */
+    let bpmAt = 0;
+
+    /** Doubles or halves the tempo shown for the song (160 → 320 or 80). The Mac keeps it for the song, so the HUD and the
+     * phone show the same number from then on. */
+    async function scaleBPM(up) {
+        const bpm = state?.bpm;
+        if (!bpm) return;
+        const next = bpm * (up ? 2 : 0.5);
+        const number = $("bpm-value");
+        if (next < 20 || next > 500) {
+            number.animate?.([{ translate: "0 0" }, { translate: `0 ${up ? -4 : 4}px` }, { translate: "0 0" }], { duration: 220, easing: "ease-out" });
+            return;
+        }
+        bpmAt = performance.now();
+        state.bpm = next;
+        drawSpeed();
+        drawNow();
+        number.animate?.([{ translate: `0 ${up ? 14 : -14}px`, opacity: 0 }, { translate: "0 0", opacity: 1 }], { duration: 250, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)" });
+        navigator.vibrate?.(10);
+        try {
+            const answer = await api("/api/bpm", { scale: up ? "up" : "down" });
+            bpmAt = performance.now();
+            if (state && answer?.bpm) state.bpm = answer.bpm;
+        } catch (error) {
+            if (state) state.bpm = bpm;
+            $("song-error").textContent = error.message;
+            $("song-error").hidden = false;
+            setTimeout(() => { if (!offlineSince) $("song-error").hidden = true; }, 6000);
+        }
+        drawSpeed();
+        drawNow();
     }
 
     function setSpeed(value) {
@@ -1211,7 +1251,11 @@
         return true;
     }
 
-    /** A slide left or right on the BPM changes the tempo by 1% every 6 points, and a double tap sets it back to 100%. */
+    /**
+     * A slide left or right on the BPM changes the tempo by 1% every 6 points, and a double tap sets it back to 100%. A
+     * swipe up on the BPM doubles the number and a swipe down halves it, for a tempo that was read at the wrong octave;
+     * the tempo that plays stays. The way the finger goes first decides between the two.
+     */
     function tempoSlider() {
         const value = $("speed-value");
         let slide = null;
@@ -1219,21 +1263,35 @@
         value.addEventListener("pointerdown", (event) => {
             if (event.button > 0) return;
             value.setPointerCapture(event.pointerId);
-            slide = { x: event.clientX, speed, moved: false };
+            slide = { x: event.clientX, y: event.clientY, speed, moved: false, vertical: false, at: event.timeStamp };
             value.classList.add("sliding");
         });
         value.addEventListener("pointermove", (event) => {
-            if (!slide) return;
-            if (Math.abs(event.clientX - slide.x) > 6) slide.moved = true;
-            if (slide.moved) setSpeed(slide.speed + (event.clientX - slide.x) / 600);
+            if (!slide || slide.vertical) return;
+            const dx = event.clientX - slide.x, dy = event.clientY - slide.y;
+            if (!slide.moved && Math.hypot(dx, dy) > 6) {
+                if (state?.bpm && Math.abs(dy) > Math.abs(dx)) {
+                    slide.vertical = true;
+                    return;
+                }
+                slide.moved = true;
+            }
+            if (slide.moved) setSpeed(slide.speed + dx / 600);
         });
         const end = () => {
             slide = null;
             value.classList.remove("sliding");
         };
         value.addEventListener("pointerup", (event) => {
-            const tapped = slide && !slide.moved;
+            const ended = slide;
+            const tapped = slide && !slide.moved && !slide.vertical;
             end();
+            if (ended?.vertical) {
+                // A short flick counts as well as a longer swipe.
+                const dy = event.clientY - ended.y, fast = Math.abs(dy) / Math.max(1, event.timeStamp - ended.at) > 0.3;
+                if (Math.abs(dy) > 20 || (fast && Math.abs(dy) > 8)) scaleBPM(dy < 0);
+                return;
+            }
             if (!tapped) return;
             if (event.timeStamp - lastTap < 350) {
                 lastTap = 0;
