@@ -538,15 +538,18 @@ extension WebRemote {
         let warm: Bool
         /// Seconds that loading the models took before a separation, when they weren't loaded. Nil before the first.
         let startup: Double?
-        /// Seconds of audio heard in each second of work for the iPhone's notes and lyrics timing, learned from the last
-        /// jobs. Nil before the first.
+        /// Seconds of audio heard in each second of work for the iPhone's notes, lyrics timing and lyrics written by
+        /// Whisper, learned from the last jobs. Nil before the first.
         let notes: Double?
         let lyrics: Double?
+        let writing: Double?
         /// The models are on the Mac: the separation, the notes and the lyrics timing.
         let stemsModel: Bool
         let notesModel: Bool
         let lyricsModel: Bool
-        /// The Mac transcribes notes or fits lyrics for an iPhone now.
+        /// Whisper and the separation model are on the Mac, so it writes the lyrics of a song that no source has.
+        let whisper: Bool
+        /// The Mac transcribes notes, fits lyrics or writes lyrics for an iPhone now.
         let working: Bool
     }
 
@@ -559,7 +562,7 @@ extension WebRemote {
                      addresses: addresses.map(\.address), tailscale: tailscale, https: tailscale != nil, syncFolder: WebSync.folder?.lastPathComponent,
                      compute: Compute(stems: learned?.speed, runs: learned?.runs ?? 0, busy: StemsSpeed.busy, warm: StemsSpeed.warm,
                                       startup: StemsSpeed.coldStartup, notes: WorkSpeed.learned(.notes), lyrics: WorkSpeed.learned(.lyrics),
-                                      stemsModel: StemModel.installed, notesModel: Dettato.installed, lyricsModel: AlignerModel.installed,
-                                      working: WorkSpeed.working))
+                                      writing: WorkSpeed.learned(.write), stemsModel: StemModel.installed, notesModel: Dettato.installed,
+                                      lyricsModel: AlignerModel.installed, whisper: PhoneWork.write.installed, working: WorkSpeed.working))
     }
 }

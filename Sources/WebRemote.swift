@@ -666,8 +666,9 @@ struct WebNotes: Encodable {
                 return .text(error.localizedDescription, status: 409)
             }
         case "api/notes", "api/lyrics":
-            // The iPhone app has the Mac transcribe an instrument of a song, or find the lines of its lyrics in the
-            // vocals, for a song of the folders or one that the iPhone sent before. The result is the job's file.
+            // The iPhone app has the Mac transcribe an instrument of a song, find the lines of its lyrics in the vocals,
+            // or write the lyrics that Whisper hears in the vocals (`"write": true`, for a song that no lyrics source
+            // has), for a song of the folders or one that the iPhone sent before. The result is the job's file.
             guard request.method == "POST", parts.count == 2 else { return .notFound }
             guard let body = try? JSONDecoder().decode(WebWork.self, from: request.body) else { return .text("Unreadable request", status: 400) }
             let work: PhoneWork
@@ -675,6 +676,8 @@ struct WebNotes: Encodable {
                 guard let stem = Stem.allCases.first(where: { $0.name.lowercased() == body.stem }) else { return .text("No instrument", status: 400) }
                 if let from = body.from, let to = body.to, !(from.isFinite && to.isFinite && from >= 0 && to > from) { return .text("No part", status: 400) }
                 work = .notes(stem, body.from.flatMap { from in body.to.map { from ... $0 } })
+            } else if body.write == true {
+                work = .write
             } else {
                 guard let lines = body.lines, !lines.isEmpty, lines.count < 2000 else { return .text("No lyrics", status: 400) }
                 work = .lyrics(lines)
@@ -891,7 +894,7 @@ struct WebNotes: Encodable {
 
     /// A job as the page reads it: the file is named by the job, never by its path.
     /// `POST /api/notes` and `/api/lyrics`: the song by its id or by the hash of a song that the iPhone sent, and the
-    /// instrument and part, or the lines of lyrics.
+    /// instrument and part, the lines of lyrics, or `write` for lyrics written by Whisper.
     struct WebWork: Decodable {
         let song: String?
         let hash: String?
@@ -899,6 +902,7 @@ struct WebNotes: Encodable {
         let from: Double?
         let to: Double?
         let lines: [String]?
+        let write: Bool?
     }
 
     struct WebJob: Encodable {

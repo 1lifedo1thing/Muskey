@@ -154,9 +154,9 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
         return job.response
     }
 
-    /// Notes or a lyrics fit for the iPhone app, from the song's stems. The job's file is the result as JSON. The Mac
-    /// does one of these at a time and refuses another one meanwhile, so that the iPhone does that one itself. The
-    /// same work asked again while it runs gets the running job.
+    /// Notes, a lyrics fit or lyrics written by Whisper for the iPhone app, from the song's stems. The job's file is the
+    /// result as JSON. The Mac does one of these at a time and refuses another one meanwhile, so that the iPhone does
+    /// that one itself. The same work asked again while it runs gets the running job.
     func work(_ work: PhoneWork, path: String) -> CLIResponse {
         jobs = jobs.filter { $0.value.finishedAt.map { Date().timeIntervalSince($0) < 600 } ?? true }
         guard work.installed else { return CLIResponse(error: "The Mac doesn't have the models for this", done: true) }
@@ -246,6 +246,21 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
             let fit = PhoneLyricsFit(lines: found.map(\.key), starts: found.map(\.value), sung: outcome.sung, usable: outcome.usable)
             let out = folder.appending(path: "lyrics.json")
             try JSONEncoder().encode(fit).write(to: out)
+            return out
+        case .write:
+            guard let backend = PhoneWork.whisper() else { throw WorkFailure("The Mac has no Whisper") }
+            let vocals = await Task.detached(priority: .userInitiated) { NotesPipeline.stemSamples(cache, stem: .vocals) }.value
+            let phrases = try await PhoneWork.write(vocals, rate: StemsCache.rate, backend: backend, stop: stop) { fraction in job.progress = fraction }
+            try Task.checkCancellation()
+            let seconds = Date().timeIntervalSince(started)
+            WorkSpeed.record(.write, audio: duration, seconds: seconds)
+            let lines = HeardLyrics.lines(phrases)
+            let words = phrases.reduce(0) { $0 + $1.count }
+            let text = lines.map(\.text).joined(separator: "\n")
+            log.info("cli: \(lines.count) lines of lyrics, \(words) words, transcribed in \(String(format: "%.1f", seconds), privacy: .public) s")
+            let written = PhoneWrittenLyrics(lines: lines, words: words, language: text.isEmpty ? nil : LyricsListener.language(of: text))
+            let out = folder.appending(path: "written.json")
+            try JSONEncoder().encode(written).write(to: out)
             return out
         }
     }

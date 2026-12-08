@@ -42,6 +42,11 @@ final class LyricsListener: @unchecked Sendable {
     /// that is on the Mac already comes first, then the one for the Mac's region, then the most common one.
     static func locale(for text: String) async -> Locale? {
         guard let language = language(of: text) else { return nil }
+        return await locale(language: language)
+    }
+
+    /// One of the speech models' locales for a two-letter language, or nil when no model knows it, picked the same way.
+    static func locale(language: String) async -> Locale? {
         let region = Locale.current.region?.identifier
         let common = ["en": "US", "es": "ES", "fr": "FR", "de": "DE", "pt": "BR", "it": "IT", "zh": "CN", "ja": "JP", "ko": "KR"][language]
         let regions = [region, common].compactMap { $0 }

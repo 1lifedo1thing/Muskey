@@ -99,8 +99,14 @@ struct WhisperServer: WhisperBackend {
 }
 
 enum Whisper {
-    /// What Whisper writes on music and silence that nobody sang, and the marks it puts around sung parts.
-    private static let made = ["thank you for watching", "thanks for watching", "subtitles by", "please subscribe", "amara.org"]
+    /// What Whisper writes on music and silence that nobody sang, and the marks it puts around sung parts. A song heard
+    /// in one language gets these in that language: "Să vă mulțumim pentru vizionare!" in a Romanian song.
+    private static let made = [
+        "thank you for watching", "thanks for watching", "subtitles by", "please subscribe", "amara.org",
+        "pentru vizionare", "subtitrare", "gracias por ver", "subtítulos", "merci d'avoir regardé", "sous-titr",
+        "fürs zuschauen", "untertitel", "grazie per la visione", "sottotitoli", "obrigado por assistir",
+        "спасибо за просмотр", "субтитры",
+    ]
 
     static func clean(_ text: String) -> String {
         var text = text.replacingOccurrences(of: "♪", with: " ").replacingOccurrences(of: "♫", with: " ")
@@ -136,10 +142,16 @@ final class WhisperTranscriber: LyricsHearing, @unchecked Sendable {
     let inputRate: Double
     /// The audio fed is the vocals alone, so a pause in it is a pause in the singing.
     let vocals: Bool
-    var language: String?
+    /// The language that Whisper hears the next phrases in, or nil to let it guess for each phrase. It can be set
+    /// while the phrases are heard.
+    var language: String? {
+        get { lock.withLock { settledLanguage } }
+        set { lock.withLock { settledLanguage = newValue } }
+    }
 
     private let backend: WhisperBackend
     private let lock = NSLock()
+    private var settledLanguage: String?
     private var converter: AVAudioConverter?
     private var inputFormat: AVAudioFormat
     private let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
@@ -163,6 +175,10 @@ final class WhisperTranscriber: LyricsHearing, @unchecked Sendable {
     private var phrases: [[LyricsAligner.Heard]] = []
     private var worker: Task<Void, Never>?
     private var running = false
+    /// Phrases that Whisper answered, the ones it failed on, and the failures since its last answer.
+    private var answered = 0
+    private var failed = 0
+    private var failedInARow = 0
 
     init(backend: WhisperBackend, inputRate: Double, vocals: Bool) {
         self.backend = backend
@@ -181,6 +197,16 @@ final class WhisperTranscriber: LyricsHearing, @unchecked Sendable {
 
     /// Seconds of the audio fed where the phrases that a seek cut short start.
     var cutShortStarts: [Double] { lock.withLock { cutShort.map { Double($0) / 16000 } } }
+
+    /// Phrases cut from the audio fed that Whisper hasn't answered yet: queued, or being heard now.
+    var waiting: Int { lock.withLock { clips.count + (inFlight == nil ? 0 : 1) } }
+
+    /// The phrases heard so far with their words, in seconds of the audio fed, for a job that reads them once Whisper
+    /// is done instead of following `onPhrases`.
+    var heardPhrases: [[LyricsAligner.Heard]] { lock.withLock { phrases } }
+
+    /// Phrases that Whisper answered, the ones it failed on, and the failures since its last answer.
+    var answers: (answered: Int, failed: Int, failedInARow: Int) { lock.withLock { (answered, failed, failedInARow) } }
 
     /// Seconds of the audio fed that Whisper is done with, sung or not: everything before the first phrase that is
     /// still queued, being heard, failed or not cut yet.
@@ -317,6 +343,8 @@ final class WhisperTranscriber: LyricsHearing, @unchecked Sendable {
                 guard !Task.isCancelled else { return }
                 let (all, phrases) = lock.withLock { () -> ([LyricsAligner.Heard], [[LyricsAligner.Heard]]) in
                     if !words.isEmpty { self.phrases.append(words) }
+                    answered += 1
+                    failedInARow = 0
                     inFlight = nil
                     return (self.phrases.flatMap { $0 }, self.phrases)
                 }
@@ -328,6 +356,8 @@ final class WhisperTranscriber: LyricsHearing, @unchecked Sendable {
                 failures += 1
                 lock.withLock {
                     failedAt = min(failedAt ?? clip.start, clip.start)
+                    failed += 1
+                    failedInARow += 1
                     inFlight = nil
                 }
                 guard !Task.isCancelled else { return }
