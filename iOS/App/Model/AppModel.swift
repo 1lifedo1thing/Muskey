@@ -372,6 +372,9 @@ final class Player {
 
     func play(_ song: Song, context: PlaybackContext) async {
         endStartingOver()
+        // Another album, artist or folder starts without the songs queued before it, which would otherwise take over as
+        // soon as its first song ends. The next song of the same album keeps the Queue.
+        if context.startsAfresh, context != self.context, !library.queueIDs.isEmpty { library.queueIDs = [] }
         self.song = song
         self.context = context
         model?.voice.songChanged(song)

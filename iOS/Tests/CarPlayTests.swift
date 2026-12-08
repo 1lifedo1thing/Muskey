@@ -325,6 +325,24 @@ final class CarPlayTests: XCTestCase {
         XCTAssertTrue(navigation.topTemplate === controller.nowPlaying)
     }
 
+    /// Another album clears the Queue when it starts. The next song of the same album, and a song from search, keep it.
+    func testANewAlbumClearsTheQueue() async throws {
+        model.library.queueIDs = []
+        await model.player.play(songs[0], context: .album(id: songs[0].albumID))
+        model.library.enqueue([songs[5], songs[6]])
+        XCTAssertEqual(songs[1].albumID, songs[0].albumID)
+        await model.player.play(songs[1], context: .album(id: songs[1].albumID))
+        XCTAssertEqual(model.library.queueIDs.count, 2, "the same album keeps the Queue")
+        await model.player.play(songs[2], context: .search)
+        XCTAssertEqual(model.library.queueIDs.count, 2, "a song from search keeps the Queue")
+        XCTAssertNotEqual(songs[7].albumID, songs[0].albumID)
+        await model.player.play(songs[7], context: .album(id: songs[7].albumID))
+        XCTAssertEqual(model.library.queueIDs, [])
+        model.library.enqueue([songs[5]])
+        await model.player.play(songs[0], context: .artist(name: songs[0].artist))
+        XCTAssertEqual(model.library.queueIDs, [], "an artist clears it too")
+    }
+
     func testDepthStaysWithinFive() async throws {
         try await playPaperLanterns(at: 13)
         let row = try XCTUnwrap(controller.home.sections[0].items.first as? CPListImageRowItem)

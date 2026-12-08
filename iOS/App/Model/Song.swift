@@ -81,6 +81,14 @@ enum PlaybackContext: Hashable, Codable, Sendable {
     case queue
     case search
     case single
+
+    /// An album, an artist or a folder, which clears the Queue when it starts playing.
+    var startsAfresh: Bool {
+        switch self {
+        case .album, .artist, .folder: true
+        case .recents, .queue, .search, .single: false
+        }
+    }
 }
 
 /// The seven instruments of Muskey's stems, in the order of the Mac's stems cache planes.
