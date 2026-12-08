@@ -58,6 +58,8 @@ final class AppSettings {
     var dashboardLiveActivity: Bool { didSet { save("dashboardLiveActivity", dashboardLiveActivity) } }
     /// Path of the Mac folder that syncs with the Muskey folder, as the Mac names it.
     var syncedFolder: String? { didSet { save("syncedFolder", syncedFolder) } }
+    /// The order of the albums in CarPlay's grids, which hold fewer albums than most libraries have.
+    var carPlayAlbums: CarPlayAlbumOrder { didSet { save("carPlayAlbums", carPlayAlbums.rawValue) } }
 
     private let defaults: UserDefaults
 
@@ -70,6 +72,7 @@ final class AppSettings {
         lyricsScreen = defaults.object(forKey: "lyricsScreen") as? Bool ?? true
         dashboardLiveActivity = defaults.object(forKey: "dashboardLiveActivity") as? Bool ?? true
         syncedFolder = defaults.string(forKey: "syncedFolder")
+        carPlayAlbums = CarPlayAlbumOrder(rawValue: defaults.string(forKey: "carPlayAlbums") ?? "") ?? .smart
     }
 
     private func save(_ key: String, _ value: Any?) { defaults.set(value, forKey: key) }
@@ -124,12 +127,15 @@ final class Library {
     @ObservationIgnored private var index: [String: ScannedFile]?
     /// Ids of recently played songs, newest first.
     var recentIDs: [String] = [] { didSet { UserDefaults.standard.set(recentIDs, forKey: "recents") } }
+    /// How many songs of each album started playing, by album id, counted on this iPhone.
+    var albumPlays: [String: Int] = [:] { didSet { UserDefaults.standard.set(albumPlays, forKey: "albumPlays") } }
     /// Ids in the Queue, in play order.
     var queueIDs: [String] = [] { didSet { UserDefaults.standard.set(queueIDs, forKey: "queue") } }
     var scanning = false
 
     init() {
         recentIDs = UserDefaults.standard.stringArray(forKey: "recents") ?? []
+        albumPlays = UserDefaults.standard.dictionary(forKey: "albumPlays") as? [String: Int] ?? [:]
         queueIDs = UserDefaults.standard.stringArray(forKey: "queue") ?? []
     }
 
@@ -192,6 +198,15 @@ final class Library {
         recentIDs.removeAll { $0 == song.id }
         recentIDs.insert(song.id, at: 0)
         if recentIDs.count > 50 { recentIDs.removeLast(recentIDs.count - 50) }
+        albumPlays[song.albumID, default: 0] += 1
+    }
+
+    /// How often an album played: its counted plays, and at least one for an album with a song in Recents, which
+    /// covers the plays from before the count.
+    func plays(of album: Album) -> Int {
+        let counted = albumPlays[album.id] ?? 0
+        if counted > 0 { return counted }
+        return recents.contains { $0.albumID == album.id } ? 1 : 0
     }
 
     func enqueue(_ songs: [Song]) { queueIDs.append(contentsOf: songs.map(\.id)) }

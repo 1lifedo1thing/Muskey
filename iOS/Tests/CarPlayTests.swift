@@ -13,6 +13,8 @@ final class CarPlayTests: XCTestCase {
     override func setUp() async throws {
         model = MockServices.model(scenario: "idle")
         model.settings.lyricsScreen = true
+        // The screens' tests read the albums in A–Z; the Smart and Random tests pick their order.
+        model.settings.carPlayAlbums = .alphabetical
         // The mock memory file outlives a test and a run, and a remembered shift would start the song shifted.
         for song in songs { model.player.memory.save(SongMemory(), for: song) }
         navigation = OffscreenCarPlayNavigation()
@@ -142,6 +144,70 @@ final class CarPlayTests: XCTestCase {
         second.listImageRowHandler?(second, 0) {}
         XCTAssertTrue(navigation.topTemplate === controller.nowPlaying)
         try await waitFor("\(title) to play") { model.player.song?.album == title }
+    }
+
+    // MARK: Album order
+
+    private func manyAlbums(_ count: Int) -> [Song] {
+        (1 ... count).map { n in
+            Song(id: "local:Many/\(n).m4a", source: .local(path: "Many/\(n).m4a"), title: "Song \(n)", artist: String(format: "Artist %03d", n),
+                 album: String(format: "Album %03d", n), trackNumber: 1, discNumber: 1, duration: 200, size: 1)
+        }
+    }
+
+    /// A–Z shows a page of albums at a time, and the arrows go to the next and previous pages, round from the last.
+    func testAlphabeticalPagesThroughTheAlbums() async throws {
+        let size = controller.albumsPerGrid
+        model.library.localSongs.append(contentsOf: manyAlbums(size + 10))
+        try await waitFor("the new albums") { controller.albumPages == 2 && homeTitles(controller).joined().count == 4 + size }
+        let first = Array(homeTitles(controller).joined().dropFirst(4))
+        XCTAssertEqual(controller.home.leadingNavigationBarButtons.map(\.title), ["A–Z"])
+        XCTAssertEqual(controller.home.trailingNavigationBarButtons.count, 2, "previous and next")
+        controller.turnAlbumPage(1)
+        let second = Array(homeTitles(controller).joined().dropFirst(4))
+        XCTAssertEqual(second.count, 13, "the 3 albums and 10 more that didn't fit")
+        XCTAssertTrue(Set(second).isDisjoint(with: first))
+        controller.turnAlbumPage(1)
+        XCTAssertEqual(Array(homeTitles(controller).joined().dropFirst(4)), first)
+        controller.turnAlbumPage(-1)
+        XCTAssertEqual(Array(homeTitles(controller).joined().dropFirst(4)), second)
+    }
+
+    /// The left button goes from A–Z to Smart to Random, and the shuffle button draws another grid.
+    func testOrderButtonAndShuffle() async throws {
+        model.library.localSongs.append(contentsOf: manyAlbums(60))
+        try await waitFor("the new albums") { homeTitles(controller).joined().count == 4 + 63 }
+        controller.changeAlbumOrder()
+        XCTAssertEqual(model.settings.carPlayAlbums, .smart)
+        XCTAssertEqual(controller.home.leadingNavigationBarButtons.map(\.title), ["Smart"])
+        XCTAssertEqual(controller.home.trailingNavigationBarButtons.count, 1, "shuffle")
+        controller.changeAlbumOrder()
+        XCTAssertEqual(controller.home.leadingNavigationBarButtons.map(\.title), ["Random"])
+        let before = Array(homeTitles(controller).joined())
+        controller.drawAlbumsAgain()
+        let after = Array(homeTitles(controller).joined())
+        XCTAssertNotEqual(before, after)
+        XCTAssertEqual(Set(before), Set(after))
+        XCTAssertEqual(Array(after.prefix(4)), ["Recents", "Queue", "Artists", "Albums"])
+        controller.changeAlbumOrder()
+        XCTAssertEqual(model.settings.carPlayAlbums, .alphabetical)
+    }
+
+    /// Smart takes albums played often and albums never played in turns, and an album played much more often than
+    /// the others comes first in most draws.
+    func testSmartMixesPlayedAndNeverPlayedAlbums() {
+        let albums = (0 ..< 40).map { Album(id: "a\($0)", title: "A\($0)", artist: "X", songs: []) }
+        let plays = Dictionary(uniqueKeysWithValues: (0 ..< 10).map { ("a\($0)", $0 == 0 ? 50 : 1) })
+        var random = SplitMix(seed: 7)
+        let order = CarPlayAlbumOrder.smart(albums, plays: { plays[$0.id] ?? 0 }, using: &random)
+        XCTAssertEqual(Set(order.map(\.id)), Set(albums.map(\.id)))
+        for i in 0 ..< 20 { XCTAssertEqual(plays[order[i].id] != nil, i % 2 == 0, "turns at \(i)") }
+        XCTAssertTrue(order.dropFirst(20).allSatisfy { plays[$0.id] == nil }, "the never played fill the rest")
+        let firsts = (0 ..< 200).filter { seed in
+            var random = SplitMix(seed: UInt64(seed))
+            return CarPlayAlbumOrder.smart(albums, plays: { plays[$0.id] ?? 0 }, using: &random).first?.id == "a0"
+        }.count
+        XCTAssertGreaterThan(firsts, 140)
     }
 
     /// A cover on Home plays its album at once; a second tap on the album that plays only shows Now Playing.
@@ -590,5 +656,19 @@ final class CarPlayTests: XCTestCase {
                 }
             }
         }
+    }
+}
+
+
+/// A seeded generator, so a draw can be checked.
+struct SplitMix: RandomNumberGenerator {
+    var state: UInt64
+    init(seed: UInt64) { state = seed &+ 0x9E37_79B9_7F4A_7C15 }
+    mutating func next() -> UInt64 {
+        state = state &+ 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
     }
 }

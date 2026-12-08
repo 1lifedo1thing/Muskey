@@ -16,6 +16,7 @@ enum MockServices {
                              settings: AppSettings(defaults: defaults),
                              memory: SongMemoryStore(url: memoryFile))
         model.library.recentIDs = []
+        model.library.albumPlays = [:]
         model.library.queueIDs = []
         model.library.localSongs = songs.filter(\.isLocal)
         model.library.macSongs = songs.filter { !$0.isLocal }
