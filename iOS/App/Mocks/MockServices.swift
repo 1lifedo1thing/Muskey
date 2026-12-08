@@ -126,8 +126,13 @@ final class MockEngine: AudioEngine {
     func seek(to time: TimeInterval) {
         offset = max(0, min(time, duration))
         if start != nil { start = Date() }
+        stemsArrivedAt = nil
         onChange?()
     }
+
+    /// Stems that arrived after the song played on, at this moment of the song (set by tests). A seek ends the wait,
+    /// as in the engine.
+    var stemsArrivedAt: TimeInterval?
 
     func setSemitones(_ semitones: Double) { self.semitones = semitones; onChange?() }
     func setSpeed(_ speed: Double) { offset = currentTime; if start != nil { start = Date() }; self.speed = speed; onChange?() }
