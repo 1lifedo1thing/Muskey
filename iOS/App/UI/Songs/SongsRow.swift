@@ -40,6 +40,15 @@ struct SongsRow: View {
 
     private var isCurrent: Bool { model.player.song?.id == song.id }
 
+    /// How much a song shows while it waits for a Mac that doesn't answer and has no copy on the iPhone.
+    static let waitingOpacity = 0.4
+
+    /// The song waits for a Mac that doesn't answer: the row is dimmed, and a tap says Not reachable.
+    private var waiting: Bool {
+        _ = state.version
+        return !model.canPlay(song)
+    }
+
     /// The shift that plays now for the current song, or the one saved for it.
     private var shift: Int {
         if isCurrent { return model.player.semitones }
@@ -54,6 +63,7 @@ struct SongsRow: View {
             } label: { content }
                 .buttonStyle(SongsPressStyle())
                 .accessibilityAddTraits(selected == true ? .isSelected : [])
+                .accessibilityValue(waiting && state.rowFailures[song.id] == nil ? "Not reachable" : "")
                 .accessibilityIdentifier("\(testID).\(song.title)")
             if let failure = state.rowFailures[song.id] {
                 if let retry = failure.retry {
@@ -67,7 +77,8 @@ struct SongsRow: View {
     }
 
     private var content: some View {
-        HStack(spacing: 12) {
+        let dim = waiting ? Self.waitingOpacity : 1
+        return HStack(spacing: 12) {
             if let selected {
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 22, weight: .medium))
@@ -78,6 +89,7 @@ struct SongsRow: View {
             switch leading {
             case .cover:
                 SongsCover(song: song, size: 44, radius: 10)
+                    .opacity(dim)
             case .track:
                 Group {
                     if isCurrent {
@@ -92,6 +104,7 @@ struct SongsRow: View {
                     }
                 }
                 .frame(width: 24)
+                .opacity(dim)
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
@@ -101,6 +114,7 @@ struct SongsRow: View {
                         .lineLimit(1)
                     badge
                 }
+                .opacity(dim)
                 // The red pill takes the subtitle's place, so the title keeps its width beside Retry and the ✕.
                 if let failure = state.rowFailures[song.id]?.pill {
                     Pill(text: failure.text, tint: Theme.redTint, textColor: Theme.redText)
@@ -110,18 +124,21 @@ struct SongsRow: View {
                         .font(Theme.font(14))
                         .foregroundStyle(Theme.muted.opacity(0.8))
                         .lineLimit(1)
+                        .opacity(dim)
                 }
             }
             Spacer(minLength: 6)
-            if state.keeping.contains(song.id) {
+            if state.keeping.contains(song.id) || state.checking.contains(song.id) {
                 ProgressView().controlSize(.small)
             }
             if state.rowFailures[song.id] != nil {
                 EmptyView()
             } else if let pill {
                 Pill(text: pill, tint: Theme.blueTint, textColor: Theme.blueText)
+                    .opacity(dim)
             } else if let key = song.key.flatMap(MusicKey.init) {
                 SongsKeyPill(key: key, shift: shift)
+                    .opacity(dim)
                     .accessibilityLabel(key.transposed(shift).longName)
             }
         }

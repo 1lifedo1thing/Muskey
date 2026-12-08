@@ -217,9 +217,11 @@ private struct SongsList: View {
             .listRowBackground(Theme.card)
             if let mac = model.mac, let current = mac.current {
                 let _ = state.version
+                // The folders of a Mac that doesn't answer stay, with a muted icon: their kept and cached songs play.
+                let away = !model.macAnswers(current.id)
                 ForEach(library.macFolders(macID: current.id), id: \.root) { folder in
                     NavigationLink(value: FolderRef.mac(macID: current.id, root: folder.root)) {
-                        SongsFolderLabel(icon: "folder", name: "\(folder.root) (\(current.name))", count: folder.count)
+                        SongsFolderLabel(icon: "folder", name: "\(folder.root) (\(current.name))", count: folder.count, muted: away)
                     }
                     .accessibilityIdentifier("folder.\(folder.root)")
                     .listRowBackground(Theme.card)
@@ -236,12 +238,14 @@ struct SongsFolderLabel: View {
     let icon: String
     let name: String
     let count: Int
+    /// A folder of a Mac that doesn't answer.
+    var muted = false
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Theme.honeyText)
+                .foregroundStyle(muted ? Theme.muted.opacity(0.45) : Theme.honeyText)
                 .frame(width: 24)
             Text(name)
                 .font(Theme.font(16, .semibold))
@@ -252,6 +256,7 @@ struct SongsFolderLabel: View {
         }
         .frame(minHeight: 44)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(muted ? "Not reachable" : "")
     }
 }
 
@@ -263,15 +268,37 @@ struct SongsRecentRecord: View {
 
     var body: some View {
         let current = model.player.song?.id == song.id
+        let _ = state.version
+        let waiting = !model.canPlay(song)
         Button { state.play(song, .recents) } label: {
             VStack(spacing: 7) {
                 SongsRecord(song: song, size: 76, spinning: current && model.player.isPlaying)
                     .padding(.top, 2)
-                Text(song.title)
-                    .font(Theme.font(12, .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                    .frame(width: 84)
+                    .opacity(waiting ? SongsRow.waitingOpacity : 1)
+                    .overlay {
+                        if state.checking.contains(song.id) { ProgressView().controlSize(.small) }
+                    }
+                // A tap on a song whose Mac doesn't answer says so in place of its title; another tap tries again.
+                if let failure = state.rowFailures[song.id]?.pill {
+                    // Smaller than the rows' pills, so it fits under the record.
+                    Text(failure.text)
+                        .font(Theme.font(11, .semibold))
+                        .foregroundStyle(Theme.redText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Theme.redTint, in: .capsule)
+                        .frame(width: 84)
+                        .accessibilityIdentifier("recent-failure")
+                } else {
+                    Text(song.title)
+                        .font(Theme.font(12, .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                        .frame(width: 84)
+                        .opacity(waiting ? SongsRow.waitingOpacity : 1)
+                }
             }
         }
         .buttonStyle(SongsPressStyle())
@@ -284,7 +311,7 @@ struct SongsRecentRecord: View {
             }
         }
         .accessibilityLabel(song.title)
-        .accessibilityValue(song.artist)
+        .accessibilityValue(waiting ? "\(song.artist), Not reachable" : song.artist)
         .accessibilityAction(named: "Queue") { state.enqueue([song]) }
         .accessibilityIdentifier("recent.\(song.title)")
     }

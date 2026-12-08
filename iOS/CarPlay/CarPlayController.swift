@@ -73,12 +73,18 @@ final class CarPlayController: NSObject {
         nowPlaying.add(self)
         let library = model.library, settings = model.settings, player = model.player
         watchers = [
-            ChangeWatcher({ _ = library.localSongs; _ = library.macSongs; _ = library.recentIDs; _ = library.queueIDs }) { [weak self] in self?.scheduleRefresh() },
+            // A Mac that stops or starts answering dims or brings back its songs that have no copy on the iPhone.
+            ChangeWatcher({ [weak self] in _ = library.localSongs; _ = library.macSongs; _ = library.recentIDs; _ = library.queueIDs; _ = self?.model.macStatuses }) { [weak self] in self?.scheduleRefresh() },
             ChangeWatcher({ _ = settings.lyricsScreen }) { [weak self] in self?.lyricsSettingChanged() },
             ChangeWatcher({ [weak self] in _ = self?.model.lyrics }) { [weak self] in self?.lyricsChanged() },
             ChangeWatcher({ _ = player.repeatSong; _ = player.volumes; _ = player.stemsState; _ = player.separationProgress }) { [weak self] in self?.playerChanged() },
         ]
         playerChanged()
+        // The app may have been in the background since the Macs were last asked, so the car's screen doesn't offer
+        // songs of a Mac that went away, or hide those of one that came back.
+        if let mac = model.mac {
+            for info in mac.macs { Task { _ = await mac.check(info) } }
+        }
     }
 
     func invalidate() {
@@ -335,30 +341,35 @@ final class CarPlayController: NSObject {
         }
     }
 
-    /// Plays an album from its first song. An album that already plays only shows Now Playing, as on the iPhone.
+    /// Plays an album from its first song that can play. An album that already plays only shows Now Playing, as on the
+    /// iPhone.
     func playAlbum(_ album: Album) {
         if model.player.song?.albumID == album.id {
             showNowPlaying()
             return
         }
-        guard let first = album.songs.first else { return }
+        guard let first = album.songs.first(where: model.canPlay) else { return }
         play(first, context: .album(id: album.id))
     }
 
-    /// Plays all of an artist's albums from the first song. An artist that already plays only shows Now Playing.
+    /// Plays all of an artist's albums from the first song that can play. An artist that already plays only shows Now
+    /// Playing.
     func playArtist(_ name: String) {
         if model.player.context == .artist(name: name), model.player.song != nil {
             showNowPlaying()
             return
         }
-        guard let first = model.library.songs(ofArtist: name).first else { return }
+        guard let first = model.library.songs(ofArtist: name).first(where: model.canPlay) else { return }
         play(first, context: .artist(name: name))
     }
 
+    /// An album, or a song, that only a Mac that doesn't answer can play shows dimmed, and a tap does nothing.
     private func albumElement(_ album: Album) -> CPListImageRowItemImageGridElement {
         let size = CPListImageRowItemImageGridElement.maximumImageSize
-        return CPListImageRowItemImageGridElement(image: cover(for: album.coverSong, size: size), imageShape: .roundedRectangle,
-                                                  title: album.title, accessorySymbolName: nil)
+        let element = CPListImageRowItemImageGridElement(image: cover(for: album.coverSong, size: size), imageShape: .roundedRectangle,
+                                                         title: album.title, accessorySymbolName: nil)
+        element.isEnabled = album.songs.contains(where: model.canPlay)
+        return element
     }
 
     // MARK: Lists
@@ -383,6 +394,7 @@ final class CarPlayController: NSObject {
             let count = artist.albums.count
             let item = CPListItem(text: artist.name, detailText: count == 1 ? "1 album" : "\(count) albums",
                                   image: cover(for: artist.albums.first?.coverSong, size: size))
+            item.isEnabled = artist.albums.contains { $0.songs.contains(where: model.canPlay) }
             item.handler = { [weak self] _, done in
                 MainActor.assumeIsolated { self?.playArtist(artist.name) }
                 done()
@@ -457,7 +469,11 @@ final class CarPlayController: NSObject {
         let items = rows.prefix(Int(CPListTemplate.maximumItemCount)).map { index, song in
             let item = songItem(song, detail: song.artist, image: cover(for: song, size: size), context: .queue)
             let removing = queueRemoving
-            if removing { item.setAccessoryImage(UIImage(systemName: "minus.circle")) }
+            if removing {
+                item.setAccessoryImage(UIImage(systemName: "minus.circle"))
+                // A song that waits for its Mac can still be taken out of the Queue.
+                item.isEnabled = true
+            }
             item.handler = { [weak self] _, done in
                 MainActor.assumeIsolated {
                     if removing { self?.removeFromQueue(at: index, id: song.id) } else { self?.playFromQueue(at: index, song) }
@@ -469,10 +485,11 @@ final class CarPlayController: NSObject {
         return CPListSection(items: items)
     }
 
-    /// Plays a song of the Queue. The songs before it are skipped and leave the Queue.
+    /// Plays a song of the Queue. The songs before it are skipped and leave the Queue, except the ones that wait for a
+    /// Mac that doesn't answer.
     func playFromQueue(at index: Int, _ song: Song) {
         let library = model.library
-        if library.queueIDs.indices.contains(index), library.queueIDs[index] == song.id { library.queueIDs.removeFirst(index) }
+        if library.queueIDs.indices.contains(index), library.queueIDs[index] == song.id { model.player.dropQueue(before: index) }
         play(song, context: .queue)
     }
 
@@ -515,6 +532,7 @@ final class CarPlayController: NSObject {
     private func songItem(_ song: Song, detail: String?, image: UIImage?, context: PlaybackContext) -> CPListItem {
         let item = CPListItem(text: song.title, detailText: detail, image: image)
         item.userInfo = song.id
+        item.isEnabled = model.canPlay(song)
         item.isPlaying = song.id == model.player.song?.id
         item.playingIndicatorLocation = .trailing
         item.handler = { [weak self] _, done in
@@ -706,7 +724,8 @@ final class CarPlayController: NSObject {
                 if let image {
                     covers[job.key] = CarPlayArt.cover(image, size: job.size, scale: scale)
                     scheduleRefresh()
-                } else {
+                } else if job.song.isLocal || model.macStatuses[job.song.macID ?? ""] == .connected {
+                    // A Mac that doesn't answer wasn't asked, so its covers are asked again once it answers.
                     noCover.insert(job.song.albumID)
                 }
                 loadCovers()

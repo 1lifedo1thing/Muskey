@@ -63,6 +63,8 @@ final class SongsState {
     var isRecording = false
     var micFailed = false
     var keeping: Set<String> = []
+    /// Songs whose Mac Retry asks whether it answers again, by song id.
+    var checking: Set<String> = []
     /// Song rows whose keep or play failed, by song id.
     var rowFailures: [String: SongsRowFailure] = [:]
     /// Pair again in Settings, after a request to the Mac failed because it refused the pairing key.
@@ -93,6 +95,10 @@ final class SongsState {
                        self.dismissedUnreachable == current.id {
                         self.dismissedUnreachable = nil
                     }
+                    // Not reachable goes away from the songs whose Mac answers again.
+                    for (id, failure) in self.rowFailures where failure.pill == .notReachable {
+                        if let song = self.library.song(id: id), self.model.canPlay(song) { self.rowFailures[id] = nil }
+                    }
                     self.version += 1
                 }
             }
@@ -114,13 +120,12 @@ final class SongsState {
     /// that doesn't start leaves a red pill on its row, seen once the page turns back. The row of the song that plays
     /// only turns the page back, since a double tap on the record is what starts a song over.
     func play(_ song: Song, _ context: PlaybackContext) {
+        guard model.canPlay(song) else { return unreachable(song, context) }
         rowFailures[song.id] = nil
         model.face = .player
         if model.player.song?.id == song.id, model.player.activity?.failed != true { return }
         Task {
             let player = model.player
-            // A failure left by an earlier song would read as this one's.
-            if player.activity?.failed == true { player.setActivity(nil) }
             await player.play(song, context: context)
             guard player.song?.id == song.id, player.activity?.failed == true else { return }
             let pill = await rowPill(of: nil, for: song) ?? .didntStart
@@ -130,21 +135,57 @@ final class SongsState {
         }
     }
 
+    /// A song that needs a Mac that doesn't answer stays on the songs face: its row says Not reachable at once, and
+    /// Retry, or another tap, asks the Mac whether it answers now and plays the song if it does.
+    private func unreachable(_ song: Song, _ context: PlaybackContext) {
+        if rowFailures[song.id]?.pill == .notReachable { return retryUnreachable(song, context) }
+        Haptics.tap()
+        rowFailures[song.id] = SongsRowFailure(pill: .notReachable, retry: { [weak self] in self?.retryUnreachable(song, context) })
+    }
+
+    private func retryUnreachable(_ song: Song, _ context: PlaybackContext) {
+        guard !checking.contains(song.id) else { return }
+        Haptics.tap()
+        rowFailures[song.id] = nil
+        checking.insert(song.id)
+        Task {
+            if let mac = model.mac, let info = mac.mac(id: song.macID) { _ = await mac.check(info) }
+            model.macsChanged()
+            checking.remove(song.id)
+            if model.canPlay(song) {
+                play(song, context)
+            } else {
+                rowFailures[song.id] = SongsRowFailure(pill: .notReachable, retry: { [weak self] in self?.retryUnreachable(song, context) })
+            }
+        }
+    }
+
     /// Turns the page back to the record without changing the song, the way the page turned last.
     func flipToPlayer() {
         guard model.player.song != nil else { return }
         model.face = .player
     }
 
-    /// Plays an album from its first song, after a tap on its sleeve. An album that already plays only turns the page
-    /// back, as the row of the song that plays does.
-    func playAlbum(_ album: Album) {
+    /// Plays an album from its first song that can play, after a tap on its sleeve. An album that already plays only
+    /// turns the page back, as the row of the song that plays does. An album whose songs all wait for a Mac that
+    /// doesn't answer opens its songs under `row` instead, where each one says so on a tap.
+    func playAlbum(_ album: Album, row: String? = nil) {
         if model.player.song?.albumID == album.id, model.player.activity?.failed != true {
             flipToPlayer()
             return
         }
-        guard let first = album.songs.first else { return }
+        guard let first = album.songs.first(where: model.canPlay) else {
+            if let row, expandedAlbumID != album.id { toggleAlbum(album.id, row: row) }
+            return
+        }
         play(first, .album(id: album.id))
+    }
+
+    /// Plays every album of an artist from the first song that can play.
+    func playArtist(_ name: String) {
+        let songs = library.songs(ofArtist: name)
+        guard let first = songs.first(where: model.canPlay) ?? songs.first else { return }
+        play(first, .artist(name: name))
     }
 
     /// Opens an album's songs under its row after a long press on its sleeve, or closes them. The list scrolls the
@@ -254,11 +295,27 @@ final class SongsState {
             } catch {
                 let pill = await rowPill(of: error, for: song)
                 var retry: (@MainActor () -> Void)?
-                if pill != .notOnMac, pill != .pairAgain { retry = { [weak self] in self?.keep(song) } }
+                if pill == .notReachable {
+                    // The Mac is asked whether it answers again first, since a Mac that didn't answer isn't asked
+                    // by the keep itself.
+                    retry = { [weak self] in self?.keepAfterCheck(song) }
+                } else if pill != .notOnMac, pill != .pairAgain {
+                    retry = { [weak self] in self?.keep(song) }
+                }
                 rowFailures[song.id] = SongsRowFailure(pill: pill, retry: retry)
             }
             keeping.remove(song.id)
             version += 1
+        }
+    }
+
+    private func keepAfterCheck(_ song: Song) {
+        rowFailures[song.id] = nil
+        keeping.insert(song.id)
+        Task {
+            if let mac = model.mac, let info = mac.mac(id: song.macID) { _ = await mac.check(info) }
+            keeping.remove(song.id)
+            keep(song)
         }
     }
 
@@ -270,6 +327,7 @@ final class SongsState {
             if failure == .pairAgain { macFailure = .pairAgain }
             return failure
         }
+        if !model.canPlay(song) { return .notReachable }
         guard case .mac = song.source, let mac = model.mac, let songs = try? await mac.songs() else { return nil }
         return songs.contains(where: { $0.id == song.id }) ? nil : .notOnMac
     }
@@ -650,11 +708,14 @@ final class SongsState {
         }
     }
 
-    /// Retry beside Not reachable: asks the Mac for its songs again, which finds a route to it first.
+    /// Retry beside Not reachable: asks the Mac whether it answers now, then for its songs.
     func retryMac() {
         Haptics.tap()
         dismissedUnreachable = nil
-        Task { await loadMacSongs() }
+        Task {
+            if let mac = model.mac, let current = mac.current { _ = await mac.check(current) }
+            await loadMacSongs()
+        }
     }
 
     func dismissMacFailure() {

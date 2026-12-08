@@ -166,6 +166,8 @@ private struct SongsSleeveTile: View {
 
     var body: some View {
         let playing = model.player.song?.albumID == album.id
+        // Every song of the album waits for a Mac that doesn't answer: the sleeve is dimmed, and a tap opens its songs.
+        let waiting = !album.songs.contains(where: model.canPlay)
         let side = layout.sleeve
         let record = side * 0.92
         let peek = expanded || playing ? SongsSleeveLayout.pulledPeek : SongsSleeveLayout.restingPeek
@@ -174,7 +176,7 @@ private struct SongsSleeveTile: View {
                 longPressed = false
                 return
             }
-            state.playAlbum(album)
+            state.playAlbum(album, row: rowID)
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 ZStack(alignment: .leading) {
@@ -194,6 +196,7 @@ private struct SongsSleeveTile: View {
                     .foregroundStyle(Theme.muted.opacity(0.8))
                     .lineLimit(1)
             }
+            .opacity(waiting ? SongsRow.waitingOpacity : 1)
             .frame(width: layout.tile, alignment: .leading)
             .contentShape(Rectangle())
         }
@@ -208,7 +211,7 @@ private struct SongsSleeveTile: View {
             }
         })
         .accessibilityLabel(album.title)
-        .accessibilityValue(subtitle)
+        .accessibilityValue(waiting ? "\(subtitle), Not reachable" : subtitle)
         .accessibilityAddTraits(expanded ? .isSelected : [])
         .accessibilityAction(named: expanded ? "Close songs" : "Songs") { state.toggleAlbum(album.id, row: rowID) }
         .accessibilityAction(named: "Queue") { state.queueAlbum(album) }
@@ -260,7 +263,7 @@ private struct SongsOpenAlbumHeader: View {
     var body: some View {
         HStack(spacing: 8) {
             Button {
-                if let first = model.library.songs(ofArtist: album.artist).first { state.play(first, .artist(name: album.artist)) }
+                state.playArtist(album.artist)
             } label: {
                 HStack(spacing: 6) {
                     Text(album.artist)

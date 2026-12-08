@@ -34,7 +34,7 @@ struct SongsCover: View {
         }
         .frame(width: size, height: size)
         .clipShape(.rect(cornerRadius: radius, style: .continuous))
-        .task(id: song?.albumID) {
+        .task(id: model.coverRequest(song)) {
             guard let song else { return }
             image = await model.artwork.thumbnail(for: song)
         }
@@ -68,7 +68,7 @@ struct SongsRecord: View {
         }
         .frame(width: size, height: size)
         .shadow(color: Theme.shadow, radius: size * 0.06, y: size * 0.04)
-        .task(id: song?.albumID) {
+        .task(id: model.coverRequest(song)) {
             guard let song else { return }
             image = model.artwork.cachedThumbnail(song)
             if image == nil { image = await model.artwork.thumbnail(for: song) }
