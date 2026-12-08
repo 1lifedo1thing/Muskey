@@ -95,9 +95,16 @@ struct SongsLinkSections: View {
 
     var body: some View {
         let _ = state.version
-        if let mac = model.mac, let current = mac.current {
+        let current = model.mac?.current
+        // A Spotify link is read through Noiseblend, so its songs show without a Mac too.
+        if current != nil || LinkFinder.isSpotify(url) {
             switch state.lookup {
             case let .ready(details):
+                if current == nil, model.mac != nil {
+                    Section {
+                        SongsLinkPairRow(url: url, state: state)
+                    }
+                }
                 Section {
                     if let song = details.song {
                         SongsLinkEntryRow(entry: song, details: details, pasted: url, state: state)
@@ -112,7 +119,7 @@ struct SongsLinkSections: View {
                 }
             case let read:
                 Section {
-                    SongsLinkRow(url: url, macName: current.name, read: read, state: state)
+                    SongsLinkRow(url: url, macName: current?.name, read: read, state: state)
                 }
             }
         } else if model.mac != nil {
@@ -155,7 +162,8 @@ private struct SongsLinkProgress: View {
 /// it is, sends the file back, and it plays. A failed read or download turns the row red, with Retry and an ✕.
 private struct SongsLinkRow: View {
     let url: URL
-    let macName: String
+    /// The Mac that downloads the link, or nil for a Spotify link read without a Mac.
+    let macName: String?
     let read: LinkLookup?
     let state: SongsState
 
@@ -173,7 +181,7 @@ private struct SongsLinkRow: View {
                         .foregroundStyle(failure != nil ? Theme.failedText : Theme.honeyText)
                         .frame(width: 24)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Download on \(macName)")
+                        Text(macName.map { "Download on \($0)" } ?? "Spotify")
                             .font(Theme.font(16, .semibold))
                             .foregroundStyle(failure != nil ? Theme.failedText : Theme.ink)
                             .lineLimit(2)
@@ -202,7 +210,7 @@ private struct SongsLinkRow: View {
             }
             .buttonStyle(SongsPressStyle())
             // A Spotify link downloads from the YouTube search that the Mac finds for it, once the link is read.
-            .disabled(job != nil || failure != nil || (reading && LinkFinder.isSpotify(url)))
+            .disabled(macName == nil || job != nil || failure != nil || (reading && LinkFinder.isSpotify(url)))
             .accessibilityIdentifier("link-row")
             if let failure {
                 if failure != .pairAgain {
@@ -234,8 +242,13 @@ private struct SongsLinkEntryRow: View {
         let url = URL(string: entry.link)
         let job = state.link.flatMap { $0.url == url || $0.url == pasted ? $0 : nil }
         let failed = job?.failed == true
+        let inLibrary = state.librarySong(for: entry)
+        // Without a Mac, only the songs that are in the library can play.
+        let blocked = !state.canPlay(entry)
         HStack(spacing: 8) {
-            Button { download() } label: {
+            Button {
+                if let inLibrary { state.playFromLibrary(inLibrary) } else { download() }
+            } label: {
                 HStack(spacing: 12) {
                     if let number {
                         Text("\(number)")
@@ -264,14 +277,17 @@ private struct SongsLinkEntryRow: View {
                     Spacer(minLength: 6)
                     if let progress = job?.progress {
                         SongsLinkProgress(progress: progress)
+                    } else if !failed, inLibrary != nil {
+                        Pill(text: "In library").accessibilityIdentifier("link-in-library")
                     } else if !failed, let duration = entry.duration, duration > 0 {
                         Pill(text: timeText(duration))
                     }
                 }
                 .frame(minHeight: number == nil ? 52 : 44)
+                .opacity(blocked ? 0.45 : 1)
             }
             .buttonStyle(SongsPressStyle())
-            .disabled(job != nil)
+            .disabled(job != nil || blocked)
             .accessibilityIdentifier(number == nil ? "link-song" : "link-entry.\(entry.title)")
             if failed {
                 SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { download() }
@@ -325,6 +341,7 @@ private struct SongsLinkListHeader: View {
                 SongsCapsuleButton(title: "Play all", systemImage: "play.fill", tint: Theme.honeyTint, textColor: Theme.honeyText) {
                     state.playAll(details, from: url)
                 }
+                .disabled(!(details.entries ?? []).contains(where: state.canPlay))
                 .accessibilityIdentifier("link-play-all")
             }
         }

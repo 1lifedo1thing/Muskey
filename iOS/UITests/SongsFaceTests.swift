@@ -723,6 +723,31 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Pair a Mac"].waitForExistence(timeout: 4))
     }
 
+    func testSpotifyPlaylistWithoutAMac() {
+        launch("songs", ["--no-mac"])
+        paste("https://open.spotify.com/playlist/abc")
+        let head = app.descendants(matching: .any)["link-list"]
+        XCTAssertTrue(head.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["link-pair"].exists)
+        // Only the song that is in the library can play without a Mac.
+        XCTAssertFalse(app.buttons["link-entry.Slow Signal"].isEnabled)
+        XCTAssertTrue(app.buttons["link-play-all"].isEnabled)
+        shot("link-spotify-no-mac")
+        // The library's song is the last of the list, under the keyboard.
+        let inLibrary = app.buttons["link-entry.Salt and Cedar"]
+        for _ in 0 ..< 4 where !inLibrary.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(inLibrary.exists)
+        XCTAssertTrue(inLibrary.isEnabled)
+        XCTAssertTrue(inLibrary.label.contains("In library"), inLibrary.label)
+        shot("link-spotify-no-mac-library")
+        inLibrary.tap()
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Salt and Cedar|context=single")
+    }
+
     func testMicrophoneRecordsAndStops() {
         launch("songs")
         waitForProbe("local=6")

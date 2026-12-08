@@ -39,6 +39,10 @@ enum SongsFailure: Equatable {
             case .noSyncedFolder, .notAMacSong, .mac: return nil
             }
         }
+        if let failure = error as? SpotifyLinks.Failure {
+            if case .notFound = failure { return .noSongs }
+            return .notReachable
+        }
         if error is URLError { return .notReachable }
         return nil
     }

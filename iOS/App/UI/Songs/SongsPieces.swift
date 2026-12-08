@@ -201,6 +201,7 @@ struct SongsCapsuleButton: View {
     var textColor: Color = Theme.ink
     var height: CGFloat = 30
     let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         Button(action: action) {
@@ -209,6 +210,7 @@ struct SongsCapsuleButton: View {
                 Text(title).font(Theme.font(14, .bold))
             }
             .foregroundStyle(textColor)
+            .opacity(isEnabled ? 1 : 0.45)
             .padding(.horizontal, 12)
             .frame(height: height)
             .background(tint, in: .capsule)

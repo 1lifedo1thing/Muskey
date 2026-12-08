@@ -51,6 +51,8 @@ targets:
         group: Mac
       - path: ../Sources/StemsPack.swift
         group: Mac
+      - path: ../Sources/SpotifyLinks.swift
+        group: Mac
       - path: ../Sources/HeardLyrics.swift
         group: Mac
       - path: ../Sources/HostedModels.swift

@@ -15,7 +15,9 @@ enum MockLinks {
                                        cover: cover("Lighthouse Keeper"), link: text, uri: site == "Spotify" ? "spotify:track:mock" : nil)
         }
         let spotify = site == "Spotify"
-        let entries = playlist.enumerated().map { index, song in
+        // A Spotify list ends with a song of the mock library, which plays from there instead of a download.
+        let songs = spotify ? playlist + [("Salt and Cedar", "Ada Vale", 214)] : playlist
+        let entries = songs.enumerated().map { index, song in
             MacWire.LinkDetails.Entry(title: song.title, artist: song.artist, duration: song.duration, cover: spotify ? nil : cover(song.title),
                                       link: "https://www.youtube.com/watch?v=mock\(index)", uri: spotify ? "spotify:track:mock\(index)" : nil)
         }

@@ -354,9 +354,12 @@ final class SongsState {
     }
 
     /// Reads the link in the search bar on the Mac, a moment after the text stops changing, since a link typed by hand
-    /// would otherwise be read at every letter. A link that was read already is left as it is.
+    /// would otherwise be read at every letter. A Spotify link is read through Noiseblend, also without a Mac. A link
+    /// that was read already is left as it is.
     func readLink(again: Bool = false) async {
-        guard let url = linkInQuery, let mac = model.mac, mac.current != nil else { return }
+        guard let url = linkInQuery else { return }
+        let spotify = LinkFinder.isSpotify(url)
+        guard spotify || model.mac?.current != nil else { return }
         if !again, linkRead?.url == url { return }
         if !again {
             try? await Task.sleep(for: .milliseconds(300))
@@ -364,8 +367,9 @@ final class SongsState {
         }
         linkRead = LinkRead(url: url, state: .reading)
         do {
-            let details = try await mac.linkDetails(url)
+            let details = try await spotify ? readSpotify(url) : readOnMac(url)
             guard linkRead?.url == url else { return }
+            linkMatches = library.matches(of: details.song.map { [$0] } ?? details.entries ?? [])
             linkRead?.state = .ready(details)
         } catch {
             // A read that stopped because the search bar changed, or because the songs face was left, leaves no
@@ -379,6 +383,46 @@ final class SongsState {
             if failure == .pairAgain { macFailure = .pairAgain }
             linkRead?.state = .failed(failure)
         }
+    }
+
+    private func readOnMac(_ url: URL) async throws -> MacWire.LinkDetails {
+        guard let mac = model.mac else { throw MacLink.Failure.noMac }
+        return try await mac.linkDetails(url)
+    }
+
+    /// A Spotify link through Noiseblend, and through the Mac when Noiseblend can't be reached.
+    private func readSpotify(_ url: URL) async throws -> MacWire.LinkDetails {
+        do {
+            return try await SpotifyReader.details(of: url)
+        } catch SpotifyLinks.Failure.notFound {
+            throw SpotifyLinks.Failure.notFound
+        } catch {
+            guard !Task.isCancelled, let mac = model.mac, mac.current != nil else { throw error }
+            return try await mac.linkDetails(url)
+        }
+    }
+
+    /// Songs of the library that are the same songs as the read link's songs, by the link of each song.
+    @ObservationIgnored private var linkMatches: [String: Song] = [:]
+
+    /// The song of the library that a link's song plays as, instead of a download. A song of a Mac's folders counts
+    /// while that Mac is the one in use.
+    func librarySong(for entry: MacWire.LinkDetails.Entry) -> Song? {
+        guard let song = linkMatches[entry.link] else { return nil }
+        if case let .mac(macID, _) = song.source { return model.mac?.current?.id == macID ? song : nil }
+        return song
+    }
+
+    /// A link's song that is in the library plays from there.
+    func playFromLibrary(_ song: Song) {
+        Haptics.tap()
+        query = ""
+        play(song, .single)
+    }
+
+    /// Whether a link's song can play: from the library, or downloaded by a Mac.
+    func canPlay(_ entry: MacWire.LinkDetails.Entry) -> Bool {
+        librarySong(for: entry) != nil || model.mac?.current != nil
     }
 
     /// Retry beside a link that couldn't be read.
@@ -421,7 +465,20 @@ final class SongsState {
     /// Play all of a pasted playlist or album: its first song downloads and plays, as soon as it arrives, and the songs
     /// after it fill the Queue. The Queue starts again with the list, as it does for an album of the library.
     func playAll(_ details: MacWire.LinkDetails, from list: URL) {
-        guard let mac = model.mac, let entries = details.entries, let first = entries.first, let url = URL(string: first.link) else { return }
+        let entries = (details.entries ?? []).filter(canPlay)
+        guard let first = entries.first else { return }
+        if let song = librarySong(for: first) {
+            Haptics.tap()
+            listTask?.cancel()
+            query = ""
+            library.queueIDs = []
+            play(song, .single)
+            let rest = Array(entries.dropFirst())
+            guard !rest.isEmpty else { return }
+            listTask = Task { await queueList(rest, of: details, after: song) }
+            return
+        }
+        guard let mac = model.mac, let url = URL(string: first.link) else { return }
         Haptics.tap()
         listTask?.cancel()
         playingAll = LinkJob(url: list, progress: 0)
@@ -455,9 +512,8 @@ final class SongsState {
     /// Downloads the songs of a list one by one, while fewer than `listAhead` of them wait in the Queue, and adds each
     /// one to the end of the Queue. It stops once the list is left: another song plays and the Queue holds none of the
     /// list's songs, as after Clear or a tap on an album. A song that can't be downloaded is skipped, and three in a
-    /// row stop it, since the Mac is then likely gone.
+    /// row stop it, since the Mac is then likely gone. A song that is in the library joins the Queue from there.
     private func queueList(_ entries: [MacWire.LinkDetails.Entry], of details: MacWire.LinkDetails, after first: Song) async {
-        guard let mac = model.mac else { return }
         var ids: Set<String> = [first.id]
         var pending = entries[...]
         var failures = 0
@@ -469,12 +525,18 @@ final class SongsState {
             let playing = model.player.song?.id
             let waiting = library.queueIDs.filter { ids.contains($0) && $0 != playing }.count
             guard ids.contains(playing ?? "") || waiting > 0 else { break }
+            if let song = librarySong(for: entry) {
+                pending = pending.dropFirst()
+                ids.insert(song.id)
+                library.enqueue([song])
+                continue
+            }
             if waiting >= Self.listAhead {
                 try? await Task.sleep(for: .seconds(2))
                 continue
             }
             pending = pending.dropFirst()
-            guard let url = URL(string: entry.link) else { continue }
+            guard let mac = model.mac, mac.current != nil, let url = URL(string: entry.link) else { continue }
             do {
                 let file = try await mac.download(link: url, names: .of(entry, in: details)) { _ in }
                 guard !Task.isCancelled else { return }

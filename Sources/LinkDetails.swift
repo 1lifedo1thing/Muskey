@@ -242,14 +242,20 @@ enum LinkParse {
         artists.components(separatedBy: ", ").first ?? artists
     }
 
-    /// A YouTube search for a song, which yt-dlp downloads the first result of. The title loses what streaming sites
-    /// add to it (`- Remastered 2011`, `(feat. X)`), which would find a remaster or a feature instead of the song.
+    /// A YouTube search for a song, which yt-dlp downloads the first result of.
     static func searchLink(artist: String?, title: String) -> String {
-        let cleaned = LyricsFinder.clean(title, artist: artist ?? "").title
-        let query = [artist, cleaned.isEmpty ? title : cleaned].compactMap { $0 }.joined(separator: " ")
-        var components = URLComponents(string: "https://www.youtube.com/results")!
-        components.queryItems = [URLQueryItem(name: "search_query", value: query)]
-        return components.url!.absoluteString
+        SpotifyLinks.searchLink(artist: artist, title: title)
+    }
+
+    /// The details of a Spotify link that Noiseblend read.
+    static func details(_ spotify: SpotifyLinks.Details) -> LinkDetails {
+        if spotify.song {
+            return LinkDetails(kind: .song, site: "Spotify", title: spotify.title, artist: spotify.artist, duration: spotify.duration,
+                               cover: spotify.cover, link: spotify.link, uri: spotify.uri)
+        }
+        let entries = spotify.entries.map { LinkDetails.Entry(title: $0.title, artist: $0.artist, duration: $0.duration, cover: $0.cover, link: $0.link, uri: $0.uri) }
+        return LinkDetails(kind: .list, site: "Spotify", title: spotify.title, artist: spotify.artist, cover: spotify.cover, uri: spotify.uri,
+                           count: spotify.count, entries: entries)
     }
 
     /// The page of Spotify's embedded player for a Spotify URI like `spotify:album:ID`.
@@ -331,8 +337,19 @@ enum LinkParse {
         return answer
     }
 
+    /// Reads a Spotify link through Noiseblend, which lists up to 500 songs of a playlist, and through the page of
+    /// Spotify's embedded player when Noiseblend can't be reached.
     private func readSpotify(_ uri: String) async -> LinkAnswer {
         guard let page = LinkParse.spotifyEmbed(uri) else { return LinkAnswer(error: "Spotify's podcasts can't be read") }
+        do {
+            if let details = SpotifyLinks.details(try await SpotifyLinks.read(uri, session: session)) {
+                return LinkAnswer(details: LinkParse.details(details))
+            }
+        } catch SpotifyLinks.Failure.notFound {
+            return LinkAnswer(error: "Spotify has no songs for that link")
+        } catch {
+            log.error("Noiseblend couldn't read a Spotify link, reading Spotify's page: \(error.localizedDescription, privacy: .public)")
+        }
         do {
             let (data, response) = try await session.data(from: page)
             guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 5_000_000 else { return LinkAnswer(error: "Spotify didn't answer") }
