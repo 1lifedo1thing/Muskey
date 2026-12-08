@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Stand-ins for the engine, the Mac and lyrics, for UI tests (`--mock`) and previews. The engine keeps a clock and
 /// every setting without making sound, so the UI and CarPlay behave as with a real song.
@@ -375,8 +376,38 @@ struct MockNotes: NotesTranscriber {
 }
 
 struct MockLyrics: LyricsService {
+    /// `--mock-write`: no source has any song, and the lines are written by ear in 6 seconds; `--fail=write` makes
+    /// that fail.
+    private static let writes = ProcessInfo.processInfo.arguments.contains("--mock-write")
+    private static let written = OSAllocatedUnfairLock(initialState: Set<String>())
+
     func lyrics(for song: Song, audio: URL?) async -> LyricsState {
         try? await Task.sleep(for: .milliseconds(200))
-        return song.title == "Paper Lanterns" ? .ready(lines: MockServices.lyrics, credit: "LRCLIB", estimated: false) : .unavailable
+        if Self.writes {
+            return Self.written.withLock { $0.contains(song.id) } ? await Self.heard() : .unavailable
+        }
+        return song.title == "Paper Lanterns" ? await Self.found(credit: "LRCLIB") : .unavailable
+    }
+
+    private static func heard() async -> LyricsState { await found(credit: "Transcribed by Apple speech") }
+
+    private static func found(credit: String) async -> LyricsState {
+        await MainActor.run { .ready(lines: MockServices.lyrics, credit: credit, estimated: false) }
+    }
+
+    func unwritten(for song: Song) -> Bool { Self.writes && !Self.written.withLock { $0.contains(song.id) } }
+
+    func canWrite(_ song: Song) async -> Bool { Self.writes }
+
+    func write(for song: Song, audio: URL, progress: @escaping @Sendable (Double) -> Void) async -> LyricsState? {
+        // Long enough for a test to see the progress after a slow launch. A stopped write keeps nothing, as the
+        // listener does.
+        for step in 1 ... 60 {
+            guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return nil }
+            progress(Double(step) / 60 * 0.99)
+        }
+        if await MainActor.run(body: { MockServices.failing.contains("write") }) { return nil }
+        Self.written.withLock { _ = $0.insert(song.id) }
+        return await Self.heard()
     }
 }

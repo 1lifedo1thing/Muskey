@@ -643,18 +643,27 @@ final class MacLink: MacService {
         var planner: WorkPlanner.Mac
     }
 
-    /// The Macs that can transcribe the song's notes or time its lyrics now: reached at their last address, with the
-    /// model for the work, and with the song's stems or the model that separates them.
+    /// The Macs that can transcribe the song's notes, time its lyrics or write them now: reached at their last address,
+    /// with the model for the work, and with the song's stems or the model that separates them.
     func workCandidates(for song: Song, hash: String?, kind: WorkPlanner.Kind) -> [WorkCandidate] {
         macs.compactMap { mac in
             guard let route = routes[mac.id], statuses[mac.id] != .refused, let compute = computes[mac.id] else { return nil }
-            guard (kind == .notes ? compute.notesModel : compute.lyricsModel) == true else { return nil }
+            let model = switch kind {
+            case .notes: compute.notesModel
+            case .lyrics: compute.lyricsModel
+            case .write: compute.whisper
+            }
+            guard model == true else { return nil }
             let entry = libraryEntry(of: song, on: mac.id, hash: hash)
             let hasStems = entry?.stems ?? false
             guard hasStems || compute.stemsModel == true else { return nil }
             let sent = hash.map { sentForStems.contains("\(mac.id)|\($0)") } ?? false
             let startup = compute.warm == true ? StemsPlanner.macOverhead : StemsPlanner.macOverhead + (compute.startup ?? StemsPlanner.defaultMacColdStartup)
-            let speed = kind == .notes ? compute.notes ?? WorkPlanner.defaultMacNotesSpeed : compute.lyrics ?? WorkPlanner.defaultMacLyricsSpeed
+            let speed = switch kind {
+            case .notes: compute.notes ?? WorkPlanner.defaultMacNotesSpeed
+            case .lyrics: compute.lyrics ?? WorkPlanner.defaultMacLyricsSpeed
+            case .write: compute.writing ?? WorkPlanner.defaultMacWriteSpeed
+            }
             let planner = WorkPlanner.Mac(id: mac.id, speed: speed, stemsSpeed: compute.stems ?? StemsPlanner.defaultMacSpeed, startup: startup,
                                           busy: compute.busy, working: compute.working ?? false, hasStems: hasStems, hasSong: entry != nil || sent,
                                           download: speeds.bytesPerSecond(local: route.local), upload: speeds.uploadBytesPerSecond(local: route.local),
@@ -667,10 +676,10 @@ final class MacLink: MacService {
         case upload, separation, work, download
     }
 
-    /// Has a Mac transcribe notes (`/api/notes`) or time lyrics (`/api/lyrics`) for a song, and gives the result as
-    /// JSON. A song that the Mac doesn't have is sent from `file` first. The Mac's job is stopped when the task is
+    /// Has a Mac transcribe notes (`/api/notes`), or time or write lyrics (`/api/lyrics`) for a song, and gives the
+    /// result as JSON. A song that the Mac doesn't have is sent from `file` first. The Mac's job is stopped when the task is
     /// cancelled, and given up when it doesn't move for `stall` seconds, or for `quiet` seconds in a step without
-    /// progress, such as the lyrics fit.
+    /// progress, such as the lyrics fit, and in a step that hasn't moved yet, such as a separation while the model loads.
     func work(_ path: String, _ body: [String: Any], with candidate: WorkCandidate, file: URL?, stall: TimeInterval = 30, quiet: TimeInterval = 60,
               progress: @escaping @MainActor (WorkStep, Double) -> Void) async throws -> Data {
         let mac = candidate.mac
@@ -723,7 +732,7 @@ final class MacLink: MacService {
                 let value = job.progress ?? 0
                 if job.step != moved.step || value > moved.value + 0.0001 {
                     moved = (job.step, value, Date())
-                } else if Date().timeIntervalSince(moved.at) > (job.progress == nil ? max(stall, quiet) : stall) {
+                } else if Date().timeIntervalSince(moved.at) > (job.progress == nil || value == 0 ? max(stall, quiet) : stall) {
                     throw Failure.mac("The Mac's job stopped moving")
                 }
                 progress(job)

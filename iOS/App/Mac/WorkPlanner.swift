@@ -12,12 +12,17 @@ import Foundation
 /// transcriber hears, by the lyrics timing model on the whole song, or by that model on the vocals. The most reliable
 /// way that a device can do wins, even when another way would be faster, since the times are kept for the song and
 /// shown on every play. Between devices that time them the same way, the soonest one wins.
+///
+/// Lyrics that no source has are written by ear the same way: Whisper on a Mac hears the vocals and picks their
+/// language itself, and Apple's speech transcriber on the iPhone needs the language before it starts and knows fewer
+/// of them, so a Mac with Whisper wins over the iPhone, and the soonest of those Macs wins between them.
 enum WorkPlanner {
     enum Kind: String, Sendable {
-        case notes, lyrics
+        /// The notes of an instrument, the times of lyrics without times, and lyrics that no source has.
+        case notes, lyrics, write
     }
 
-    /// How the lines of lyrics are timed.
+    /// How the lines of lyrics are timed, or written.
     enum Method: Int, Comparable, Sendable, CustomStringConvertible {
         /// Apple's speech transcriber, by the words that it hears.
         case heard
@@ -25,6 +30,8 @@ enum WorkPlanner {
         case fitSong
         /// The lyrics timing model on the vocals.
         case fitVocals
+        /// Whisper on the vocals, which writes lyrics.
+        case whisper
 
         static func < (lhs: Method, rhs: Method) -> Bool { lhs.rawValue < rhs.rawValue }
 
@@ -33,6 +40,7 @@ enum WorkPlanner {
             case .heard: "heard"
             case .fitSong: "fit on the song"
             case .fitVocals: "fit on the vocals"
+            case .whisper: "Whisper on the vocals"
             }
         }
     }
@@ -107,6 +115,8 @@ enum WorkPlanner {
     /// The first guesses, until a device has done the work: seconds of audio heard in each second.
     static let defaultMacNotesSpeed = 4.5
     static let defaultMacLyricsSpeed = 30.0
+    /// Whisper hears the phrases one after another, so it writes lyrics much slower than the lyrics model times them.
+    static let defaultMacWriteSpeed = 2.0
     static let defaultPhoneNotesSpeed = 3.0
     static let defaultPhoneFitSpeed = 8.0
     static let defaultPhoneHeardSpeed = 4.0
@@ -118,8 +128,8 @@ enum WorkPlanner {
         guard let best = remote.first, case let .mac(id) = best.device, best.total.isFinite else {
             return Plan(device: .iPhone, estimates: estimates)
         }
-        // A Mac times lyrics on the vocals, which beats what the iPhone can do without its model or its stems.
-        if job.kind == .lyrics, local.total.isFinite, local.method < best.method {
+        // A Mac times lyrics on the vocals, or writes them with Whisper, which beats what the iPhone can do.
+        if job.kind != .notes, local.total.isFinite, local.method < best.method {
             return Plan(device: .mac(id), estimates: estimates)
         }
         // Otherwise a Mac has to win clearly: its estimate leans on the network, which changes more than the iPhone does.
@@ -131,9 +141,9 @@ enum WorkPlanner {
     }
 
     static func phoneEstimate(_ job: Job, phone: Phone) -> Estimate {
-        let method = job.kind == .lyrics ? phone.method : .fitVocals
+        let method = job.kind == .notes ? .fitVocals : phone.method
         guard phone.speed > 0, job.phoneHasFile else { return Estimate(device: .iPhone, total: .infinity, method: method) }
-        let heard = job.kind == .lyrics ? job.duration : job.heard
+        let heard = job.kind == .notes ? job.heard : job.duration
         let wait = method == .fitVocals ? phone.stemsWait : 0
         let work = heard / phone.speed
         return Estimate(device: .iPhone, total: wait + work, method: method, separation: wait, work: work)
@@ -147,12 +157,12 @@ enum WorkPlanner {
         let upload = mac.hasSong || mac.hasStems ? 0 : mac.latency + Double(max(0, job.bytes)) / max(1, mac.upload)
         if upload > 0, mac.upload <= 0 { return nil }
         let separation = mac.hasStems ? 0 : mac.startup + job.duration / mac.stemsSpeed
-        let heard = job.kind == .lyrics ? job.duration : job.heard
+        let heard = job.kind == .notes ? job.heard : job.duration
         let work = workOverhead + heard / mac.speed + StemsPlanner.poll / 2
         let download = mac.latency + resultBytes / mac.download
         let total = mac.latency + upload + separation + work + download
-        return Estimate(device: .mac(mac.id), total: total, method: .fitVocals, upload: upload, separation: separation, work: work,
-                        download: download)
+        return Estimate(device: .mac(mac.id), total: total, method: job.kind == .write ? .whisper : .fitVocals, upload: upload,
+                        separation: separation, work: work, download: download)
     }
 }
 

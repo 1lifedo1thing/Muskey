@@ -246,6 +246,98 @@ final class LyricsTests: XCTestCase {
         XCTAssertEqual(RecordedResponses.requests.count, asked)
     }
 
+    // MARK: Lyrics written by ear
+
+    private let heardLines = [
+        LyricLine(time: 12, text: "Paper lanterns on the water"), LyricLine(time: 16.5, text: "Drifting where the river bends"),
+        LyricLine(time: 21, text: "Every light a little promise"),
+    ]
+
+    func testWritesLyricsOnlyForSongsThatNoSourceHas() async {
+        let service = service()
+        // A failed lookup waits for Retry, and an instrumental has nothing to write.
+        RecordedResponses.reset(services(status: 500))
+        _ = await service.lyrics(for: song, audio: nil)
+        XCTAssertFalse(service.unwritten(for: song))
+        RecordedResponses.reset(services(lrclib: record(instrumental: true)))
+        _ = await service.lyrics(for: song, audio: nil)
+        XCTAssertFalse(service.unwritten(for: song))
+
+        // Retry forgets the instrumental, and now no source has the song.
+        service.forget(song)
+        RecordedResponses.reset(services())
+        let missing = await service.lyrics(for: song, audio: nil)
+        XCTAssertEqual(missing, .unavailable)
+        XCTAssertTrue(service.unwritten(for: song))
+
+        let written = service.written(for: song, lines: heardLines)
+        XCTAssertEqual(written, .ready(lines: heardLines, credit: "Transcribed by Whisper", estimated: false))
+        XCTAssertFalse(service.unwritten(for: song))
+        let relaunched = LiveLyricsService(cache: LyricsCache(url: folder.appending(path: "lyrics.json")),
+                                           finder: LyricsFinder(configuration: RecordedResponses.configuration()))
+        let again = await relaunched.lyrics(for: song, audio: nil)
+        XCTAssertEqual(again, written)
+
+        // A week later the sources are asked again: the written lines stay while none has the song, and give way when
+        // one has it.
+        let key = LyricsCache.key(LiveLyricsService.query(song))
+        relaunched.cache.update(key) { $0.date = Date().addingTimeInterval(-8 * 86400) }
+        let stillMissing = await relaunched.lyrics(for: song, audio: nil)
+        XCTAssertEqual(stillMissing, written)
+        XCTAssertFalse(relaunched.unwritten(for: song))
+        relaunched.cache.update(key) { $0.date = Date().addingTimeInterval(-8 * 86400) }
+        RecordedResponses.reset(services(lrclib: record(synced: synced)))
+        guard case let .ready(_, credit, _) = await relaunched.lyrics(for: song, audio: nil) else { return XCTFail("not found") }
+        XCTAssertEqual(credit, "LRCLIB")
+    }
+
+    func testNothingSungStaysUnavailableAndIsntHeardAgain() async {
+        let service = service()
+        RecordedResponses.reset(services())
+        _ = await service.lyrics(for: song, audio: nil)
+        let state = service.written(for: song, lines: [LyricLine(time: 30, text: "Yeah"), LyricLine(time: 90, text: "Oh")])
+        XCTAssertEqual(state, .unavailable)
+        XCTAssertFalse(service.unwritten(for: song))
+        XCTAssertEqual(service.cache[LyricsCache.key(LiveLyricsService.query(song))]?.written, [])
+        // Retry hears the song again.
+        service.forget(song)
+        _ = await service.lyrics(for: song, audio: nil)
+        XCTAssertTrue(service.unwritten(for: song))
+    }
+
+    func testShortSongsArentWritten() async {
+        var jingle = song
+        jingle.duration = 12
+        RecordedResponses.reset(services())
+        let service = service()
+        _ = await service.lyrics(for: jingle, audio: nil)
+        XCTAssertFalse(service.unwritten(for: jingle))
+    }
+
+    func testHeardWordsBecomeLines() {
+        func words(_ text: String, from start: Double, step: Double = 0.4) -> [LyricsAligner.Heard] {
+            text.split(separator: " ").enumerated().map { LyricsAligner.Heard(start: start + Double($0.offset) * step, end: start + Double($0.offset) * step + 0.3, text: String($0.element)) }
+        }
+        // Two sung lines in one breath, a pause, then a line after a long instrumental part.
+        let heard = words("Paper lanterns on the water Drifting where the river bends", from: 10)
+            + words("Every light a little promise", from: 16) + words("Hold the line until the morning", from: 40)
+        let phrases = HeardLyrics.phrases(heard)
+        XCTAssertEqual(phrases.count, 3)
+        let lines = HeardLyrics.lines(phrases)
+        XCTAssertEqual(lines.map(\.text), ["Paper lanterns on the water", "Drifting where the river bends", "Every light a little promise", "",
+                                           "Hold the line until the morning"])
+        XCTAssertEqual(lines[1].time, 12, accuracy: 0.001)
+        XCTAssertEqual(lines[3].time, 18.9, accuracy: 0.001)
+        XCTAssertTrue(HeardLyrics.sung(lines))
+        // The word I doesn't start a line.
+        XCTAssertEqual(HeardLyrics.lines([words("So I wait for you", from: 0)]).count, 1)
+        // A word or two made out of the instruments isn't lyrics.
+        XCTAssertFalse(HeardLyrics.sung([.init(time: 3, text: "Yeah"), .init(time: 50, text: "Oh oh")]))
+        // A held note, as Whisper wrote it for a real song, fits on a phone.
+        XCTAssertEqual(HeardLyrics.lines([words("AHHHHHHHHHHHHHHHHHHHHHHHHHHHH Ooooooooooooooa fouls! Book keeper", from: 0)]).map(\.text),
+                       ["AHHH Ooooa fouls!", "Book keeper"])
+    }
+
     func testCachedTimesReplaceTheEstimate() throws {
         let cache = LyricsCache(url: folder.appending(path: "lyrics.json"))
         var entry = LyricsCache.Entry(Lyrics.estimate(plain: "One line\nTwo lines", duration: 100)!)

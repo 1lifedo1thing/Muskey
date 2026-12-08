@@ -848,6 +848,9 @@ final class AppModel {
     @ObservationIgnored var macStemsTask: Task<Void, Never>?
     /// Songs whose lyrics a Mac times now, so that another play of the song doesn't time them at the same time.
     @ObservationIgnored var macLyricsTiming: Set<String> = []
+    /// The lyrics written by ear for the song that plays (AppModel+Work.swift), and how far along they are.
+    @ObservationIgnored var lyricsWrite: (song: String, id: UUID, task: Task<Void, Never>)?
+    @ObservationIgnored var lyricsWriteProgress: Double?
 
     init(engine: AudioEngine, mac: MacService?, lyrics: LyricsService?, analyzer: SongAnalyzer?,
          models: ModelStore? = nil, recorder: MicRecorder? = nil, notes: NotesTranscriber? = nil,
@@ -886,13 +889,51 @@ final class AppModel {
 
     func fetchLyrics(_ song: Song, audio: URL?) {
         guard let lyricsService else { lyrics = .unavailable; return }
+        // Lyrics written by ear for a song that stopped playing aren't needed now.
+        if let write = lyricsWrite, write.song != song.id {
+            write.task.cancel()
+            lyricsWrite = nil
+        }
         Task {
             let result = await lyricsService.lyrics(for: song, audio: audio)
             if player.song?.id == song.id { lyrics = result }
+            if result == .unavailable {
+                // No source has them: they are written by ear. A failed lookup waits for Retry instead.
+                startWritingLyrics(song, audio: audio ?? fileOnPhone(of: song))
+                return
+            }
             guard case .ready(_, _, true) = result else { return }
             // The copy of a Mac's song can arrive while the lyrics are found.
             await timeLyrics(song, audio: audio ?? fileOnPhone(of: song))
         }
+    }
+
+    /// Retry under Lyrics unavailable: the sources are asked again, and lyrics that no source has are written by ear.
+    func retryLyrics() {
+        guard let song = player.song, let lyricsService else { return }
+        lyricsService.forget(song)
+        lyrics = .loading
+        fetchLyrics(song, audio: fileOnPhone(of: song))
+    }
+
+    /// Writes the lyrics of the song that plays by ear when no source has them and nothing writes them already: the
+    /// lyrics face shows their progress meanwhile.
+    func startWritingLyrics(_ song: Song, audio: URL?) {
+        guard player.song?.id == song.id, lyricsService?.unwritten(for: song) == true else { return }
+        if let write = lyricsWrite {
+            if write.song == song.id {
+                lyrics = .writing(lyricsWriteProgress)
+                return
+            }
+            write.task.cancel()
+        }
+        let id = UUID()
+        lyricsWriteProgress = nil
+        let task = Task { @MainActor [weak self] in
+            await self?.writeLyrics(song, audio: audio)
+            if self?.lyricsWrite?.id == id { self?.lyricsWrite = nil }
+        }
+        lyricsWrite = (song.id, id, task)
     }
 
     /// Lyrics without times show estimated while they are timed by ear, on a Mac when one times them sooner or better,

@@ -107,6 +107,8 @@ extension AppModel {
         if case .ready(_, _, true) = lyrics, !macLyricsTiming.contains(song.id) {
             Task { @MainActor in await timeLyrics(song, audio: file) }
         }
+        // Lyrics that no source has and that no Mac could write can be written with the copy now.
+        if lyrics == .unavailable { startWritingLyrics(song, audio: file) }
         await macLink?.endStream(pause: true)
     }
 

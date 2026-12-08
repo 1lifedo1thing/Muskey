@@ -51,13 +51,13 @@ struct LyricsDisc: View {
 }
 
 /// What the lyrics show, on the disc or over the full screen: the lines with the source's credit at the bottom,
-/// "Lyrics unavailable" with Retry, or a spinner while they load.
+/// "Lyrics unavailable" with Retry, a spinner while they load, and the progress of lyrics that no source has while
+/// they are written by ear, which turns red with Retry when that fails.
 struct LyricsContent: View {
     @Environment(AppModel.self) private var model
     let width: CGFloat
     let height: CGFloat
     var full = false
-    @State private var retrying = false
 
     var body: some View {
         ZStack {
@@ -74,23 +74,42 @@ struct LyricsContent: View {
                 }
             case .unavailable, .none:
                 VStack(spacing: 8) {
-                    Text("Lyrics unavailable")
-                        .font(Theme.font(13, .semibold))
-                        .foregroundStyle(Theme.muted)
-                        .padding(.horizontal, 10)
-                        .frame(height: 26)
-                        .background(Theme.fill, in: .capsule)
+                    StatePill(text: "Lyrics unavailable")
                     if model.player.song != nil {
-                        Button("Retry", action: retry)
-                            .buttonStyle(.plain)
-                            .font(Theme.font(14, .bold))
-                            .foregroundStyle(Color(Theme.honeyInk))
-                            .padding(.horizontal, 16)
-                            .frame(height: 34)
-                            .background(Color(Theme.honey), in: .capsule)
-                            .disabled(retrying)
+                        RetryButton { model.retryLyrics() }
                             .accessibilityIdentifier("lyricsRetry")
                     }
+                }
+            case let .writing(progress):
+                StatePill(text: progress.map { "Transcribing lyrics \(Int(($0 * 100).rounded(.down)))%" } ?? "Transcribing lyrics")
+                    .contentTransition(.numericText())
+                    .animation(.snappy(duration: 0.2), value: progress)
+                    .accessibilityIdentifier("lyricsWriting")
+            case .writeFailed:
+                HStack(spacing: 8) {
+                    // The pill's identifier goes on before the ✕, which keeps its own.
+                    StatePill(text: "Transcribe failed", tint: Theme.redTint, color: Theme.redText)
+                        .accessibilityIdentifier("lyricsWriteFailed")
+                        .overlay(alignment: .topTrailing) {
+                            Button {
+                                model.lyrics = .unavailable
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8, weight: .heavy))
+                                    .foregroundStyle(Theme.ink)
+                                    .frame(width: 18, height: 18)
+                                    .background(Theme.card, in: .circle)
+                                    .overlay(Circle().strokeBorder(Theme.cardLine, lineWidth: 1))
+                                    .padding(10)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .offset(x: 18, y: -18)
+                            .accessibilityLabel("Dismiss")
+                            .accessibilityIdentifier("lyricsWriteDismiss")
+                        }
+                    RetryButton { model.retryWritingLyrics() }
+                        .accessibilityIdentifier("lyricsWriteRetry")
                 }
             case .loading:
                 ProgressView()
@@ -99,23 +118,36 @@ struct LyricsContent: View {
         }
         .frame(width: width, height: height)
     }
+}
 
-    /// Asks the lyrics sources again for the song that plays.
-    private func retry() {
-        let player = model.player
-        guard let song = player.song, let service = model.lyricsService else { return }
-        retrying = true
-        model.lyrics = .loading
-        let audio: URL? = switch song.source {
-        case let .local(path): Library.folder.appendingPathComponent(path)
-        case .mac: model.mac?.cachedFile(for: song)
-        case .macStream: nil
-        }
-        Task {
-            let result = await service.lyrics(for: song, audio: audio)
-            if player.song?.id == song.id { model.lyrics = result }
-            retrying = false
-        }
+/// "Lyrics unavailable", "Transcribing lyrics 40%" and "Transcribe failed": one capsule in the middle of the lyrics.
+private struct StatePill: View {
+    let text: String
+    var tint: Color = Theme.fill
+    var color: Color = Theme.muted
+
+    var body: some View {
+        Text(text)
+            .font(Theme.font(13, .semibold))
+            .monospacedDigit()
+            .foregroundStyle(color)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(tint, in: .capsule)
+    }
+}
+
+private struct RetryButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button("Retry", action: action)
+            .buttonStyle(.plain)
+            .font(Theme.font(14, .bold))
+            .foregroundStyle(Color(Theme.honeyInk))
+            .padding(.horizontal, 16)
+            .frame(height: 34)
+            .background(Color(Theme.honey), in: .capsule)
     }
 }
 

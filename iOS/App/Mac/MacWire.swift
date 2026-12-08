@@ -27,15 +27,29 @@ enum MacWire {
         var warm: Bool?
         /// Seconds that loading the models took before a separation, when they weren't loaded.
         var startup: Double?
-        /// Seconds of audio heard in each second for notes and for lyrics timing, learned from the Mac's last jobs.
+        /// Seconds of audio heard in each second for notes, for lyrics timing and for lyrics written by Whisper, learned
+        /// from the Mac's last jobs.
         var notes: Double?
         var lyrics: Double?
+        var writing: Double?
         /// The Mac has the models. Nil from a Mac that can't do notes or lyrics timing for the iPhone.
         var stemsModel: Bool?
         var notesModel: Bool?
         var lyricsModel: Bool?
-        /// The Mac transcribes notes or times lyrics for an iPhone now.
+        /// Whisper and the separation model are on the Mac, so it writes the lyrics of a song that no source has. Nil
+        /// from a Mac that can't.
+        var whisper: Bool?
+        /// The Mac transcribes notes, times lyrics or writes lyrics for an iPhone now.
         var working: Bool?
+    }
+
+    /// `POST /api/lyrics` with `"write": true`: the lines that Whisper heard in the vocals, with the second at which each
+    /// one starts, and an empty line over a long pause in the singing.
+    struct WrittenLyrics: Codable, Equatable, Sendable {
+        var lines: [LyricLine]
+        /// Words heard in the whole song.
+        var words: Int
+        var language: String?
     }
 
     /// `GET /api/library`: the songs of the Mac's music folders with their tags.

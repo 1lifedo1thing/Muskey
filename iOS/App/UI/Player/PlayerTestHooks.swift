@@ -9,6 +9,7 @@ import UIKit
 ///     --share=0.6   --share-failed   --tracks   --flip=0.4   --activity=copying|failed   --notes   --transcribing=0.4
 ///     --transcribe-failed=model|separation|copy|download|error   --transcribe-separating=0.4   --skip-buttons=seconds|songs
 ///     --zoom=3   --loop-start=10   --wave-style=matrix   --wave-fps   --lyrics-unavailable   --lyrics-full   --pinch=1.2   --no-cover   --dock
+///     --lyrics-writing=0.4 (-1 before the progress is known)   --lyrics-write-failed   --mock-write (MockLyrics writes every song by ear)
 @MainActor
 enum PlayerTestHooks {
     private static let arguments = ProcessInfo.processInfo.arguments
@@ -98,14 +99,18 @@ enum PlayerTestHooks {
             model.discFace = .lyrics
             ui.lyricsFull = true
         }
-        if flag("lyrics-unavailable") {
+        let writing = value("lyrics-writing").flatMap(Double.init)
+        if flag("lyrics-unavailable") || flag("lyrics-write-failed") || writing != nil {
             // Mock lyrics answer 200 ms after the song opens, and a busy launch can open it late, so the state is set
             // once they did, within 5 seconds.
             for _ in 0 ..< 50 {
                 if model.lyrics != .none, model.lyrics != .loading { break }
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            model.lyrics = .unavailable
+            // A mock write started by `--mock-write` would replace the state.
+            model.lyricsWrite?.task.cancel()
+            model.lyricsWrite = nil
+            model.lyrics = writing.map { .writing($0 < 0 ? nil : $0) } ?? (flag("lyrics-write-failed") ? .writeFailed : .unavailable)
         }
         if let shift = value("suggest").flatMap(Int.init) {
             // My voice works out its suggestion again once a changed key is saved, a second after the change.

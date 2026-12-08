@@ -483,6 +483,14 @@ final class CarPlayController: NSObject {
         lyricsSongID = model.player.song?.id
         lyricsState = model.lyrics
         template.showsSpinnerWhileEmpty = model.lyrics == .loading
+        // Lyrics that no source has show their progress while they are written by ear, in steps of 5%.
+        if case let .writing(progress) = model.lyrics {
+            template.emptyViewTitleVariants = ["Transcribing lyrics"]
+            template.emptyViewSubtitleVariants = progress.map { ["\(Int(($0 * 20).rounded(.down)) * 5)%"] } ?? []
+        } else {
+            template.emptyViewTitleVariants = ["Lyrics unavailable"]
+            template.emptyViewSubtitleVariants = []
+        }
         template.updateSections(lyricsItems.isEmpty ? [] : [CPListSection(items: lyricsItems.map(\.item))])
     }
 
@@ -503,8 +511,17 @@ final class CarPlayController: NSObject {
     }
 
     private func lyricsChanged() {
-        if lyricsTemplate != nil, lyricsState != model.lyrics { reloadLyrics() }
+        if lyricsTemplate != nil, lyricsState != model.lyrics, Self.carPlayShows(model.lyrics) != Self.carPlayShows(lyricsState) {
+            reloadLyrics()
+        }
         playerChanged()
+    }
+
+    /// What the CarPlay lyrics screen shows for a state: the progress of written lyrics moves in steps of 5%, so a
+    /// change of 1% doesn't rebuild the screen.
+    private static func carPlayShows(_ state: LyricsState?) -> LyricsState? {
+        guard case let .writing(progress?) = state else { return state }
+        return .writing((progress * 20).rounded(.down) / 20)
     }
 
     private func lyricsSettingChanged() {

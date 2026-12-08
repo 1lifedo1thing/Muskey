@@ -105,6 +105,11 @@ enum LyricsState: Equatable, Sendable {
     case loading
     case ready(lines: [LyricLine], credit: String?, estimated: Bool)
     case unavailable
+    /// No source has the song's lyrics, and a Mac's Whisper or the iPhone's speech transcriber writes them from the
+    /// vocals: the fraction done, nil until it is known.
+    case writing(Double?)
+    /// Writing them failed on every device that tried.
+    case writeFailed
 }
 
 /// Finds and times lyrics: LRCLIB, lrc.red, NetEase and AMLL at once, Apple's speech transcriber and the aligner.
@@ -117,12 +122,30 @@ protocol LyricsService: Sendable {
     func untimed(for song: Song) -> UntimedLyrics?
     /// Times the lyrics by the lines that a Mac's lyrics timing model found in the vocals. Nil when it found too few.
     func timed(for song: Song, fitted: FittedLyrics) -> LyricsState?
+
+    /// No source had the song's lyrics, and none were written by ear yet. False for an instrumental, and for a lookup
+    /// that failed, which Retry asks again.
+    func unwritten(for song: Song) -> Bool
+    /// The iPhone has a speech model for the language that it guesses for the song.
+    func canWrite(_ song: Song) async -> Bool
+    /// Writes the lyrics by ear on the iPhone and keeps them: the lines, or `.unavailable` when nothing was sung. Nil
+    /// when it failed.
+    func write(for song: Song, audio: URL, progress: @escaping @Sendable (Double) -> Void) async -> LyricsState?
+    /// Keeps the lines that a Mac's Whisper wrote: the lines, or `.unavailable` when nothing was sung.
+    func written(for song: Song, lines: [LyricLine]) -> LyricsState
+    /// Forgets that no source had the song, or that it is instrumental, so the sources are asked again.
+    func forget(_ song: Song)
 }
 
 extension LyricsService {
     func timed(for song: Song, audio: URL?) async -> LyricsState? { nil }
     func untimed(for song: Song) -> UntimedLyrics? { nil }
     func timed(for song: Song, fitted: FittedLyrics) -> LyricsState? { nil }
+    func unwritten(for song: Song) -> Bool { false }
+    func canWrite(_ song: Song) async -> Bool { false }
+    func write(for song: Song, audio: URL, progress: @escaping @Sendable (Double) -> Void) async -> LyricsState? { nil }
+    func written(for song: Song, lines: [LyricLine]) -> LyricsState { .unavailable }
+    func forget(_ song: Song) {}
 }
 
 /// The lines of lyrics that wait to be timed by ear, and the ways of timing them that were tried (`fit-vocals`,

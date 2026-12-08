@@ -165,6 +165,35 @@ final class PlayerFaceTests: XCTestCase {
         XCTAssertTrue(element("lyricsCredit").exists)
     }
 
+    func testLyricsThatNoSourceHasAreTranscribed() {
+        launch("--scenario=lyrics", "--mock-write")
+        // The mock writes them in 6 seconds, with its progress in the pill.
+        let writing = element("lyricsWriting")
+        XCTAssertTrue(writing.waitForExistence(timeout: 4))
+        XCTAssertTrue(writing.label.hasPrefix("Transcribing lyrics"), writing.label)
+        XCTAssertTrue(element("lyric-0").waitForExistence(timeout: 10))
+        XCTAssertEqual(element("lyricsCredit").label, "Transcribed by Apple speech")
+        XCTAssertFalse(element("lyricsRetry").exists)
+    }
+
+    func testFailedTranscriptionRetries() {
+        launch("--scenario=lyrics", "--mock-write", "--lyrics-write-failed")
+        XCTAssertTrue(element("lyricsWriteFailed").waitForExistence(timeout: 5))
+        XCTAssertEqual(element("lyricsWriteFailed").label, "Transcribe failed")
+        element("lyricsWriteRetry").tap()
+        XCTAssertTrue(element("lyric-0").waitForExistence(timeout: 10))
+        XCTAssertFalse(element("lyricsWriteFailed").exists)
+    }
+
+    func testFailedTranscriptionDismisses() {
+        launch("--scenario=lyrics", "--mock-write", "--lyrics-write-failed")
+        let dismiss = element("lyricsWriteDismiss")
+        XCTAssertTrue(dismiss.waitForExistence(timeout: 5))
+        dismiss.tap()
+        XCTAssertTrue(element("lyricsRetry").waitForExistence(timeout: 3))
+        XCTAssertFalse(element("lyricsWriteFailed").exists)
+    }
+
     func testPinchOutOnLyricsFillsTheScreen() {
         launch("--scenario=lyrics")
         let lyrics = element("lyrics")

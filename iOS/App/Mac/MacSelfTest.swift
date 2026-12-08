@@ -73,6 +73,83 @@ enum MacSelfTest {
         return song
     }
 
+    /// `--mac-selftest=write --mac-song=<title>`: lyrics written by ear for a song of the Mac's folders that no source
+    /// has, by the device that the planner picks. `--write-copy` copies the song first, so the iPhone could write them
+    /// too; `--write-again` forgets lyrics written before; `--write-anyway` writes a song that a source has, and
+    /// compares the heard lines with the source's.
+    private static func write(model: AppModel, link: MacLink) async throws {
+        guard let title = value("--mac-song=") else { throw MacLink.Failure.mac("no --mac-song") }
+        let picked = try await song(title, model, link)
+        guard let mac = link.current else { throw MacLink.Failure.noMac }
+        _ = await link.probe(mac)
+        if model.library.macSongs.isEmpty { await link.refreshSongs() }
+        guard let service = model.lyricsService as? LiveLyricsService else { throw MacLink.Failure.mac("no lyrics service") }
+        let audio = ProcessInfo.processInfo.arguments.contains("--write-copy") ? try await link.copy(picked) { _ in } : nil
+        let key = LyricsCache.key(LiveLyricsService.query(picked))
+        if ProcessInfo.processInfo.arguments.contains("--write-again"), service.cache[key]?.kind != .lyrics { service.cache[key] = nil }
+        log("song \(describe(picked)) file \(audio?.lastPathComponent ?? "none")")
+
+        let looked = Date()
+        let answer = await service.lyrics(for: picked, audio: audio)
+        log("sources answered \(String(describing: answer).prefix(120)) in " + String(format: "%.1f s", Date().timeIntervalSince(looked))
+            + ", kept as \(service.cache[key]?.kind.rawValue ?? "nothing")")
+        var reference: [LyricLine]?
+        var saved: LyricsCache.Entry??
+        defer { if let saved { service.cache[key] = saved } }
+        if case let .ready(lines, credit, estimated) = answer, ProcessInfo.processInfo.arguments.contains("--write-anyway") {
+            log("reference: \(lines.count) lines from \(credit ?? "-"), estimated \(estimated)")
+            reference = estimated ? nil : lines
+            saved = .some(service.cache[key])
+            service.cache[key] = LyricsCache.Entry(kind: .notFound)
+        }
+        guard service.unwritten(for: picked) else {
+            log("nothing to write: \(service.cache[key].map { "\($0.kind.rawValue), \($0.written?.count ?? -1) lines written by \($0.writtenBy ?? "-")" } ?? "no answer")")
+            return
+        }
+
+        let start = Date()
+        let watcher = Task { @MainActor in
+            var shown = -1
+            while !Task.isCancelled {
+                let second = Int(Date().timeIntervalSince(start))
+                if second % 5 == 0, second != shown {
+                    shown = second
+                    log("\(second) s: " + (model.lyricsWriteProgress.map { String(format: "%.2f", $0) } ?? "-"))
+                }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+        // The progress is kept for the song that plays, which this step doesn't play.
+        model.lyricsWriteProgress = nil
+        AppModel.lastWriteResult = nil
+        await model.writeLyrics(picked, audio: audio)
+        watcher.cancel()
+        let entry = service.cache[key]
+        log("plan \(AppModel.lastWritePlan ?? "-")")
+        log("the lyrics face shows \(AppModel.lastWriteResult.map { String(describing: $0).prefix(60) } ?? "-")")
+        log("written after " + String(format: "%.1f s", Date().timeIntervalSince(start)) + " by \(entry?.writtenBy ?? "-"): \(entry?.written?.count ?? -1) lines, "
+            + "\(entry?.written?.reduce(0) { $0 + $1.text.split(separator: " ").count } ?? 0) words, state \(String(describing: entry?.state ?? .none).prefix(60))")
+        for line in entry?.written ?? [] { log(String(format: "  [%6.2f] ", line.time) + line.text) }
+
+        guard let reference, let written = entry?.written, !written.isEmpty else { return }
+        // How much of the source's text was heard, word by word, and how far each heard line starts from the nearest
+        // line of the source.
+        let words = { (lines: [LyricLine]) in lines.flatMap { $0.text.split(whereSeparator: \.isWhitespace).map { LyricsAligner.normalized(String($0)) } }.filter { !$0.isEmpty } }
+        var heard = Dictionary(grouping: words(written), by: { $0 }).mapValues(\.count)
+        let expected = words(reference)
+        let found = expected.filter { word in
+            guard let count = heard[word], count > 0 else { return false }
+            heard[word] = count - 1
+            return true
+        }.count
+        let starts = reference.filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }.map(\.time)
+        let gaps = written.filter { !$0.text.isEmpty }.compactMap { line in starts.map { abs($0 - line.time) }.min() }.sorted()
+        let median = gaps.isEmpty ? 0 : gaps[gaps.count / 2]
+        log("against the source: \(found) of \(expected.count) words heard (" + String(format: "%.0f%%", 100 * Double(found) / Double(max(1, expected.count)))
+            + "), heard lines start a median " + String(format: "%.2f s", median) + " from a line of the source, \(gaps.filter { $0 < 1 }.count) of \(gaps.count) within 1 s")
+        for line in reference { log(String(format: "  ref [%6.2f] ", line.time) + line.text) }
+    }
+
     private static func run(_ step: String, model: AppModel, link: MacLink) async throws {
         switch step {
         case "pair":
@@ -382,6 +459,9 @@ enum MacSelfTest {
             }
             // The Mac's speakers stop playing the song.
             if onMac { await model.endMacStream() }
+
+        case "write":
+            try await write(model: model, link: link)
 
         default:
             throw MacLink.Failure.mac("no step named \(step)")

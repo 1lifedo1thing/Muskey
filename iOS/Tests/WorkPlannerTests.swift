@@ -204,6 +204,44 @@ final class WorkPlannerTests: XCTestCase {
         XCTAssertEqual(PhoneWorkSpeed.load(defaults), speeds)
     }
 
+    // MARK: Lyrics written by ear
+
+    private func write(duration: TimeInterval = 200) -> WorkPlanner.Job {
+        WorkPlanner.Job(kind: .write, duration: duration, heard: duration, bytes: 8_000_000)
+    }
+
+    func testMacWhisperWritesEvenWhenTheIPhoneIsSooner() {
+        // The iPhone's speech transcriber on the whole song: 50 s. A Mac that separates first and then runs Whisper takes
+        // over a minute, and still writes them, since Whisper tells the language by itself.
+        let phone = WorkPlanner.Phone(speed: 4, stemsWait: 0, method: .heard)
+        let plan = WorkPlanner.plan(write(), phone: phone, macs: [mac(speed: 6, hasStems: false)])
+        XCTAssertEqual(plan.device, .mac("studio"))
+        XCTAssertEqual(plan.estimate(.mac("studio"))?.method, .whisper)
+        XCTAssertGreaterThan(plan.estimate(.mac("studio"))!.total, plan.estimate(.iPhone)!.total)
+    }
+
+    func testIPhoneWritesWhenNoMacCan() {
+        let phone = WorkPlanner.Phone(speed: 4, stemsWait: 0, method: .heard)
+        XCTAssertEqual(WorkPlanner.plan(write(), phone: phone, macs: []).device, .iPhone)
+        XCTAssertEqual(WorkPlanner.plan(write(), phone: phone, macs: [mac(working: true)]).device, .iPhone)
+        XCTAssertEqual(WorkPlanner.plan(write(), phone: phone, macs: [mac(busy: true, hasStems: false)]).device, .iPhone)
+        XCTAssertEqual(WorkPlanner.plan(write(), phone: phone, macs: []).estimate(.iPhone)?.total ?? 0, 50, accuracy: 0.01)
+    }
+
+    func testSoonerOfTwoMacsWrites() {
+        let phone = WorkPlanner.Phone(speed: 0, stemsWait: .infinity, method: .heard)
+        let plan = WorkPlanner.plan(write(), phone: phone, macs: [mac("laptop", speed: 6, hasStems: false), mac(speed: 6)])
+        XCTAssertEqual(plan.device, .mac("studio"))
+    }
+
+    func testWritingWithoutAFileGoesToAMacThatHasTheSong() {
+        let phone = WorkPlanner.Phone(speed: 4, stemsWait: 0, method: .heard)
+        let plan = WorkPlanner.plan(withoutFile(write()), phone: phone, macs: [mac("laptop", hasStems: false, hasSong: false), mac()])
+        XCTAssertEqual(plan.device, .mac("studio"))
+        XCTAssertNil(plan.estimate(.mac("laptop")))
+        XCTAssertFalse(WorkPlanner.plan(withoutFile(write()), phone: phone, macs: []).estimate(.iPhone)!.total.isFinite)
+    }
+
     // MARK: Lyrics timed by a Mac
 
     func testLyricsTimedByTheMacFitAreKept() throws {

@@ -10,6 +10,9 @@ extension AppModel {
     /// The last choices of the planner, for the self-test.
     static var lastNotesPlan: String?
     static var lastLyricsPlan: String?
+    static var lastWritePlan: String?
+    /// What the lyrics face showed after the last lyrics written by ear, for the self-test.
+    static var lastWriteResult: LyricsState?
     /// `--work-on=mac` makes a Mac do the work whenever one can, whatever the planner chose, for testing.
     private static let forcedWork = ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--work-on=") }.map { String($0.dropFirst(10)) }
 
@@ -90,6 +93,115 @@ extension AppModel {
         }
     }
 
+    /// Writes the lyrics of a song that no source has, from its vocals: with Whisper on a paired Mac whenever one can,
+    /// since Whisper detects the language of each phrase, and with the iPhone's speech transcriber when no Mac can or
+    /// the Mac failed. The lyrics face shows the progress meanwhile, the lines once they are written, Lyrics unavailable
+    /// when nothing was sung or nothing can write them, and a failure with Retry when every device that tried failed. A
+    /// song of a Mac's folders without a file on the iPhone (`audio` is nil) goes to a Mac that has the song.
+    func writeLyrics(_ song: Song, audio: URL?) async {
+        // A write stopped before it began, by a song change or a Retry, leaves the lyrics face as it is.
+        guard !Task.isCancelled, let lyricsService, lyricsService.unwritten(for: song) else { return }
+        // Progress that reaches the main actor after the result, or after the write was stopped, doesn't replace it.
+        let run = WriteRun()
+        await withTaskCancellationHandler {
+            await writeLyrics(song, audio: audio, service: lyricsService, run: run)
+        } onCancel: {
+            run.done = true
+        }
+        run.done = true
+    }
+
+    private func writeLyrics(_ song: Song, audio: URL?, service lyricsService: LyricsService, run: WriteRun) async {
+        func finish(_ state: LyricsState) {
+            run.done = true
+            Self.lastWriteResult = state
+            showWriting(state, of: song)
+        }
+        showWriting(.writing(nil), of: song)
+        let duration = song.duration > 0 ? song.duration : player.duration
+        let phoneCan = await lyricsService.canWrite(song)
+        var macFailed = false
+        if let link = macLink, !link.macs.isEmpty, audio != nil || Self.inMacFolders(song) {
+            let hash = await hash(of: song, file: audio)
+            let bytes = audio.flatMap { Self.bytes(of: $0) } ?? song.size
+            let job = WorkPlanner.Job(kind: .write, duration: duration, heard: duration, bytes: bytes, phoneHasFile: audio != nil)
+            let phone = WorkPlanner.Phone(speed: phoneCan ? PhoneWorkSpeed.load().heardSpeed : 0, stemsWait: 0, method: .heard)
+            let candidates = link.workCandidates(for: song, hash: hash, kind: .write)
+            let plan = Self.forced(WorkPlanner.plan(job, phone: phone, macs: candidates.map(\.planner)))
+            Self.lastWritePlan = Self.describe(plan, .write)
+            log.info("written lyrics: \(Self.describe(plan, .write), privacy: .public)")
+            if case let .mac(id) = plan.device, let candidate = candidates.first(where: { $0.mac.id == id }), !Task.isCancelled {
+                let began = Date()
+                do {
+                    // A Mac whose stems model is cold loads it first, and the separation doesn't move meanwhile.
+                    let data = try await link.work("/api/lyrics", ["write": true], with: candidate, file: audio, quiet: 120,
+                                                   progress: Self.weighted(plan.estimate(.mac(id))) { [weak self] value in
+                                                       guard !run.done else { return }
+                                                       self?.showWriting(.writing(value), of: song)
+                                                   })
+                    let written = try JSONDecoder().decode(MacWire.WrittenLyrics.self, from: data)
+                    log.info("written lyrics: \(written.lines.count) lines, \(written.words) words in \(written.language ?? "-", privacy: .public) by \(candidate.mac.name, privacy: .public) in \(Date().timeIntervalSince(began), format: .fixed(precision: 1)) s, \(plan.estimate(.mac(id))?.total ?? 0, format: .fixed(precision: 1)) s expected")
+                    finish(lyricsService.written(for: song, lines: written.lines))
+                    return
+                } catch {
+                    if Task.isCancelled { return }
+                    log.error("written lyrics: \(candidate.mac.name, privacy: .public) didn't write them: \(error.localizedDescription, privacy: .public)")
+                    macFailed = true
+                }
+            }
+        }
+        guard !Task.isCancelled else { return }
+        // The copy of a Mac's song can arrive while a Mac writes them.
+        guard phoneCan, let file = audio ?? fileOnPhone(of: song) else {
+            finish(macFailed ? .writeFailed : .unavailable)
+            return
+        }
+        // The iPhone's progress starts again from the start.
+        lyricsWriteProgress = nil
+        showWriting(.writing(nil), of: song)
+        let result = await lyricsService.write(for: song, audio: file) { [weak self] value in
+            Task { @MainActor in
+                guard !run.done else { return }
+                self?.showWriting(.writing(value), of: song)
+            }
+        }
+        guard !Task.isCancelled else { return }
+        finish(result ?? .writeFailed)
+    }
+
+    /// Whether a write ended or was stopped, which a cancellation sets from any thread.
+    private final class WriteRun: @unchecked Sendable {
+        private let lock = NSLock()
+        private var ended = false
+        var done: Bool {
+            get { lock.withLock { ended } }
+            set { lock.withLock { ended = newValue } }
+        }
+    }
+
+    /// Retry beside Transcribe failed on the lyrics face. Lyrics that were kept meanwhile show from the cache.
+    func retryWritingLyrics() {
+        guard let song = player.song else { return }
+        guard lyricsService?.unwritten(for: song) == true else { return fetchLyrics(song, audio: fileOnPhone(of: song)) }
+        startWritingLyrics(song, audio: fileOnPhone(of: song))
+    }
+
+    /// The state of lyrics written by ear, for the song that plays. Progress moves in whole percents, which is as fine
+    /// as the lyrics face shows it.
+    private func showWriting(_ state: LyricsState, of song: Song) {
+        var state = state
+        if case let .writing(value?) = state {
+            let percent = (min(1, max(0, value)) * 100).rounded(.down) / 100
+            guard percent >= lyricsWriteProgress ?? 0 else { return }
+            state = .writing(percent)
+        }
+        if case let .writing(value) = state { lyricsWriteProgress = value }
+        guard player.song?.id == song.id, lyrics != state else { return }
+        // A progress that arrives after the lines doesn't hide them.
+        if case .writing = state, case .ready = lyrics { return }
+        lyrics = state
+    }
+
     /// How the iPhone would time lyrics: the lyrics timing model on the vocals when they are separated, or on the whole
     /// song, and Apple's speech transcriber without the model. A way that was tried already isn't tried again.
     static func lyricsPhone(stems: Bool, tried: [String], aligner: Bool = AlignerModel.installed, speeds: PhoneWorkSpeed = .load()) -> WorkPlanner.Phone {
@@ -166,7 +278,7 @@ extension AppModel {
 
     static func describe(_ plan: WorkPlanner.Plan, _ kind: WorkPlanner.Kind) -> String {
         let estimates = plan.estimates.map { estimate in
-            let method = kind == .lyrics ? " by \(estimate.method)" : ""
+            let method = kind == .notes ? "" : " by \(estimate.method)"
             return "\(estimate.device) " + String(format: "%.1f s", estimate.total) + method
                 + String(format: " (upload %.1f, separation %.1f, work %.1f, download %.1f)", estimate.upload, estimate.separation, estimate.work,
                          estimate.download)
