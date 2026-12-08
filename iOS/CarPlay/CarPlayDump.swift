@@ -12,6 +12,9 @@ enum CarPlayDump {
         if templates.isEmpty { text = "(CarPlay not connected)" }
         let state = activity.lastSent?.state
         text += "\nLive Activity: \(activity.activity == nil ? "none" : "running"), updates \(activity.sentCount)"
+        if activity.push != nil {
+            text += ", pushes \(activity.pushCount)" + (activity.pushToken == nil ? " (no token)" : "") + (activity.lastPushStatus.map { " last \($0)" } ?? "")
+        }
         if let state { text += ", line “\(state.line)”, next “\(state.next)”, shift “\(state.shift)”, \(state.playing ? "playing" : "paused")" }
         for line in text.split(separator: "\n") { log.info("\(line, privacy: .public)") }
     }

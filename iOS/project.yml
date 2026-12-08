@@ -81,6 +81,10 @@ targets:
       - name: Vendor
         script: "\"$SRCROOT/Scripts/vendor.sh\""
         basedOnDependencyAnalysis: false
+    postBuildScripts:
+      - name: Push relay
+        script: "\"$SRCROOT/Scripts/push-relay.sh\""
+        basedOnDependencyAnalysis: false
     dependencies:
       - target: MuskeyLive
         embed: true

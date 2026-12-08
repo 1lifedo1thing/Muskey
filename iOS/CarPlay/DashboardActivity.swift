@@ -21,6 +21,17 @@ final class DashboardActivity {
     private var watchers: [ChangeWatcher] = []
     /// Every update sent, for the throttling check in tests and the log.
     private(set) var sentCount = 0
+    /// The relay that turns each update into an ActivityKit push, which iOS applies while Muskey is in the background.
+    var push = LiveActivityPush.bundled()
+    private(set) var pushToken: String?
+    /// Pushes that the relay passed to APNs, and the last answer, for the log and the CarPlay dump.
+    private(set) var pushCount = 0
+    private(set) var lastPushStatus: Int?
+    private var pushInFlight = false
+    private var pushPending: Data?
+    private var activityTasks: [Task<Void, Never>] = []
+    /// With `--live-push-only`, the activity changes only through pushes, to check the relay from the simulator.
+    private let pushOnly = ProcessInfo.processInfo.arguments.contains("--live-push-only")
     let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "LiveActivity")
 
     func attach(_ model: AppModel) {
@@ -82,23 +93,56 @@ final class DashboardActivity {
         }
         let state = Self.state(model)
         let song = model.player.song
+        let attributes = LiveLyricsAttributes(title: song?.title ?? "", artist: song?.artist ?? "")
+        let content = ActivityContent(state: state, staleDate: nil)
         do {
-            activity = try Activity.request(attributes: LiveLyricsAttributes(title: song?.title ?? "", artist: song?.artist ?? ""),
-                                            content: ActivityContent(state: state, staleDate: nil), pushType: nil)
+            do {
+                activity = try Activity.request(attributes: attributes, content: content, pushType: push == nil ? nil : .token)
+            } catch where push != nil {
+                // Without the push entitlement the request fails; the activity still updates while Muskey is in front.
+                log.error("Live Activity with pushes didn't start: \(error.localizedDescription, privacy: .public)")
+                activity = try Activity.request(attributes: attributes, content: content, pushType: nil)
+            }
             lastSent = (state, Date())
             sentCount += 1
             log.info("Live Activity started")
+            if let activity { watch(activity) }
         } catch {
             // Starting needs a scene in front; the car's scene becoming active calls reconcile again.
             log.error("Live Activity didn't start: \(error.localizedDescription, privacy: .public)")
         }
     }
 
+    private func watch(_ activity: Activity<LiveLyricsAttributes>) {
+        activityTasks = [
+            Task { [weak self] in
+                for await token in activity.pushTokenUpdates {
+                    guard let self, self.activity?.id == activity.id else { return }
+                    let first = pushToken == nil
+                    pushToken = token.hexToken
+                    log.info("Live Activity push token …\(String(token.hexToken.suffix(6)), privacy: .public)")
+                    // Lines that changed while the token was on its way go out now.
+                    if first, let model { pushState(Self.state(model), event: .update) }
+                }
+            },
+            Task { [weak self] in
+                for await content in activity.contentUpdates {
+                    self?.log.info("Live Activity shows “\(content.state.line, privacy: .public)”")
+                }
+            },
+        ]
+    }
+
     private func end() {
         trailing?.cancel()
         trailing = nil
         pending = nil
+        activityTasks.forEach { $0.cancel() }
+        activityTasks = []
+        // CarPlay disconnects while Muskey is in the background, where iOS may drop the local end.
+        if let model { pushState(Self.state(model), event: .end) }
         lastSent = nil
+        pushToken = nil
         guard let activity else { return }
         self.activity = nil
         Task { await activity.end(nil, dismissalPolicy: .immediate) }
@@ -135,6 +179,37 @@ final class DashboardActivity {
         lastSent = (state, Date())
         sentCount += 1
         log.info("Live Activity update \(self.sentCount) after \(String(format: "%.2f", gap), privacy: .public) s: \(state.line, privacy: .public)")
-        Task { await activity.update(ActivityContent(state: state, staleDate: nil)) }
+        if !pushOnly { Task { await activity.update(ActivityContent(state: state, staleDate: nil)) } }
+        pushState(state, event: .update)
+    }
+
+    /// Sends the state as a push. One push is in flight at a time, and only the newest state waits behind it, so a
+    /// slow network never replays old lines.
+    private func pushState(_ state: LiveLyricsAttributes.ContentState, event: LiveActivityPush.Event) {
+        guard let push, let token = pushToken,
+              let body = try? LiveActivityPush.body(state: state, token: token, environment: push.environment, event: event, at: Date())
+        else { return }
+        pushPending = body
+        if !pushInFlight { sendPending() }
+    }
+
+    private func sendPending() {
+        guard let push, let body = pushPending else {
+            pushInFlight = false
+            return
+        }
+        pushPending = nil
+        pushInFlight = true
+        Task { [weak self] in
+            let result = await push.send(body)
+            guard let self else { return }
+            lastPushStatus = result.status
+            if result.status == 200 {
+                pushCount += 1
+            } else {
+                log.error("Live Activity push refused: \(result.status) \(result.reason ?? "", privacy: .public)")
+            }
+            sendPending()
+        }
     }
 }
