@@ -815,11 +815,12 @@ final class LinkDownload: NSObject, URLSessionDownloadDelegate {
     }
 
     /// yt-dlp downloads the audio alone, in a format that AVFoundation plays. With ffmpeg, it converts any audio to
-    /// M4A. The link comes after `--`, so a link can't pass options, and no config file or playlist is read.
+    /// M4A. The link comes after `--`, so a link can't pass options, and no config file is read. Of a link that is only
+    /// a list, like a playlist or a YouTube search for a Spotify song, only the first song downloads.
     private func downloadPage(updated: Bool) {
         guard let downloader = Downloader.find() else { return finish(nil) }
         let base = "page-\(Self.key(url))"
-        var arguments = ["--ignore-config", "--no-playlist", "--no-mtime", "--no-part", "--write-info-json", "--no-write-playlist-metafiles",
+        var arguments = ["--ignore-config", "--no-playlist", "--playlist-items", "1", "--no-mtime", "--no-part", "--write-info-json", "--no-write-playlist-metafiles",
                          "-o", folder.appending(path: "\(base).download.%(ext)s").path,
                          "--progress", "--newline", "--progress-template",
                          "download:\(Self.progressTag)%(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s",
@@ -996,7 +997,12 @@ final class LinkDownload: NSObject, URLSessionDownloadDelegate {
             let channel = Self.channelName(uploader ?? channel ?? "")
             if let dash = title.range(of: " - ") ?? title.range(of: " – ") {
                 let named = String(title[..<dash.lowerBound]).trimmingCharacters(in: .whitespaces)
-                let rest = String(title[dash.upperBound...])
+                let rest = String(title[dash.upperBound...]).trimmingCharacters(in: .whitespaces)
+                // Some channels write `Title - Artist`, which the channel's name gives away when it is the artist after
+                // the dash and not before it.
+                if !channel.isEmpty, LyricsFinder.sameArtist(rest, channel), !LyricsFinder.sameArtist(named, channel) {
+                    return (LyricsFinder.clean(named, artist: rest).title, rest)
+                }
                 return (LyricsFinder.clean(rest, artist: named).title, named)
             }
             return (LyricsFinder.clean(title, artist: channel).title, channel.isEmpty ? nil : channel)

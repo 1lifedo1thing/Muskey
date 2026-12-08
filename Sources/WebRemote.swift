@@ -487,21 +487,48 @@ struct WebNotes: Encodable {
             guard let id, let png = await MainActor.run(body: { shared.symbolPNG(id) }) else { return .notFound }
             return WebResponse(status: 200, headers: [("Content-Type", "image/png"), ("Cache-Control", "private, max-age=86400")], body: .data(png))
         case "api/open" where request.method == "POST" && parts.count == 2:
-            // A link of any site that yt-dlp reads plays in Muskey Player, and a Spotify link plays in Spotify.
-            guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let link = body["link"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  Spotify.uri(from: link) != nil || URL(string: link).map({ ["http", "https"].contains($0.scheme?.lowercased() ?? "") && $0.host != nil }) == true
-            else {
+            // A link of any site that yt-dlp reads plays in Muskey Player, and a Spotify link plays in Spotify. Several
+            // links, the songs of a playlist, play one after the other in Muskey Player.
+            let isLink = { (link: String) in
+                Spotify.uri(from: link) != nil || URL(string: link).map { ["http", "https"].contains($0.scheme?.lowercased() ?? "") && $0.host != nil } == true
+            }
+            guard let body = try? JSONDecoder().decode(WebOpen.self, from: request.body) else {
                 return json(WebJob(CLIResponse(error: "That isn't a link to a song", done: true)))
             }
-            // The iPhone app plays a link itself: the Mac downloads it, and the job's file is the song.
-            if body["mode"] == "file" {
+            if let links = body.links {
+                let trimmed = links.prefix(LinkParse.maxEntries).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                guard !trimmed.isEmpty, trimmed.allSatisfy({ isLink($0) && Spotify.uri(from: $0) == nil }) else {
+                    return json(WebJob(CLIResponse(error: "Those aren't links to songs", done: true)))
+                }
+                let request = CLIRequest(command: .play, inputs: Array(trimmed), headless: WebRemote.headless)
+                return json(WebJob(await MainActor.run { CLIService.shared.handle(request) }))
+            }
+            guard let link = body.link?.trimmingCharacters(in: .whitespacesAndNewlines), isLink(link) else {
+                return json(WebJob(CLIResponse(error: "That isn't a link to a song", done: true)))
+            }
+            // The iPhone app plays a link itself: the Mac downloads it, and the job's file is the song. A Spotify song
+            // downloads from the YouTube search that `/api/link` gave for it, with the names that Spotify gives it.
+            if body.mode == "file" {
                 guard Spotify.uri(from: link) == nil, let url = URL(string: link) else {
                     return json(WebJob(CLIResponse(error: "A Spotify song can only play on the Mac", done: true)))
                 }
-                return json(WebJob(await MainActor.run { CLIService.shared.fetch(url) }))
+                let names = LinkNames(title: body.title, artist: body.artist, album: body.album, cover: body.cover)
+                return json(WebJob(await MainActor.run { CLIService.shared.fetch(url, names: names.isEmpty ? nil : names) }))
             }
             let request = CLIRequest(command: .play, inputs: [link], headless: WebRemote.headless)
             return json(WebJob(await MainActor.run { CLIService.shared.handle(request) }))
+        case "api/link" where request.method == "POST" && parts.count == 2:
+            // What a link holds, before it plays: a song, or the songs of a playlist or an album.
+            guard let body = try? JSONDecoder().decode(WebOpen.self, from: request.body), let link = body.link?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  Spotify.uri(from: link) != nil || FilePlayer.url(from: link).map({ !$0.isFileURL }) == true
+            else {
+                return json(LinkAnswer(error: "That isn't a link"))
+            }
+            return json(await LinkReader.shared.details(for: link))
+        case "api/linkcover" where reads && parts.count == 2:
+            // A cover that `/api/link` named, since the page may only load pictures from the Mac.
+            guard let url = request.query["url"], let cover = await LinkReader.shared.cover(url) else { return .notFound }
+            return WebResponse(status: 200, headers: [("Content-Type", cover.type), ("Cache-Control", "private, max-age=3600")], body: .data(cover.data))
         case "api/upload" where request.method == "POST" && parts.count == 2:
             guard let file = request.bodyFile else { return .text("Send the song as the body", status: 400) }
             let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
@@ -869,6 +896,18 @@ struct WebNotes: Encodable {
         let bpm: Double?
         let duration: Double?
         let cover: Bool
+    }
+
+    /// A link to read or to play, or the links of a playlist's songs to play one after the other. In `file` mode the
+    /// iPhone app gets the song's file, named by the title, artist and album when they are given.
+    struct WebOpen: Decodable {
+        var link: String?
+        var links: [String]?
+        var mode: String?
+        var title: String?
+        var artist: String?
+        var album: String?
+        var cover: String?
     }
 
     /// A change to the song that plays on the Mac: a key like `+2` or `Am`, a speed and the instruments to play.

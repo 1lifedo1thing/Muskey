@@ -188,11 +188,11 @@
         }
     })();
 
-    async function api(path, body) {
+    async function api(path, body, timeout = 10000) {
         let response;
         // A Mac that sleeps answers nothing, and the browser would wait a minute before it gives up.
         const gaveUp = new AbortController();
-        const timer = setTimeout(() => gaveUp.abort(), 10000);
+        const timer = setTimeout(() => gaveUp.abort(), timeout);
         try {
             response = await fetch(path, body === undefined ? { cache: "no-store", signal: gaveUp.signal } : {
                 method: "POST",
@@ -3335,28 +3335,214 @@
 
     // MARK: Open
 
-    /** A link of Spotify or of any site that yt-dlp reads plays on the Mac. */
+    /** A link of Spotify or of any site that yt-dlp reads plays on the Mac. A playlist or an album plays all its songs. */
     async function playLink(event) {
         event.preventDefault();
         const button = $("link-play");
-        let link = $("link").value.trim();
-        if (!link) return $("link").focus();
-        preferPhone();
+        const text = $("link").value.trim();
+        if (!text) return $("link").focus();
+        const found = findLink(text);
+        const details = found && linkRead?.link === found ? linkRead.details : null;
+        if (details?.kind === "list") return playAll(details, button);
+        let link = found || text;
         // A link copied without its scheme, like youtube.com/watch?v=…, is a web link.
         if (!/^[a-z][a-z0-9+.-]*:/i.test(link) && /^[\w-]+(\.[\w-]+)+(\/|$)/.test(link)) link = `https://${link}`;
+        await openOnMac({ link }, button, $("open-error"));
+    }
+
+    /** Plays a link or the links of a list on the Mac, with the job's progress in `control`, and opens the song once it
+     * plays. A failure turns `control` red with Retry, and the error shows in `line`. */
+    async function openOnMac(body, control, line) {
+        preferPhone();
         clearFailures();
+        const button = $("link-play");
         button.disabled = true;
         const asked = ++songAsked;
         try {
-            await follow(await api("/api/open", { link }), button);
+            await follow(await api("/api/open", body), control);
             $("link").value = "";
+            showLink(null);
             await refreshState();
             if (asked === songAsked) openSong();
         } catch (error) {
-            if (error.message !== "Stopped") fail(button, $("open-error"), error);
+            if (error.message !== "Stopped") fail(control, line, error);
         } finally {
             button.disabled = !$("link").value.trim();
         }
+    }
+
+    // MARK: Link details
+
+    /** The link in the field, also with words or spaces around it, as a link shared from another app often comes with
+     * its title. A Spotify URI becomes its link. Without its scheme, a link counts only with a path, like `youtu.be/…`,
+     * since a title with a dot in it would read as a link too. */
+    function findLink(text) {
+        text = text.trim();
+        const uri = text.match(/spotify:(track|album|playlist|artist):([A-Za-z0-9]+)/);
+        if (uri) return `https://open.spotify.com/${uri[1]}/${uri[2]}`;
+        const strip = (link) => link.replace(/[.,;:!?)\]'"]+$/, "");
+        const full = text.match(/https?:\/\/[^\s<>"]+/i);
+        if (full) return strip(full[0]);
+        const bare = text.match(/(?:^|\s)((?:[\w-]+\.)+[a-z]{2,}\/[^\s<>"]*)/i);
+        return bare ? `https://${strip(bare[1])}` : null;
+    }
+
+    /** What the Mac read from the link in the field: `{ link, details }`, `{ link, reading }` or `{ link, error }`. */
+    let linkRead = null;
+    let linkTimer = 0;
+
+    /** Reads the link in the field on the Mac, a moment after the text stops changing. */
+    function readLinkSoon() {
+        clearTimeout(linkTimer);
+        const link = findLink($("link").value);
+        if (!link) return showLink(null);
+        if (linkRead?.link === link) return;
+        linkTimer = setTimeout(() => readLink(link), 300);
+    }
+
+    async function readLink(link) {
+        linkRead = { link, reading: true };
+        renderLink();
+        let answer;
+        try {
+            // yt-dlp reads a long playlist page by page, which the Mac allows 40 seconds for.
+            answer = await api("/api/link", { link }, 50000);
+        } catch (error) {
+            answer = { error: error.message };
+        }
+        if (linkRead?.link !== link) return;
+        linkRead = answer.details ? { link, details: answer.details } : { link, error: answer.error || "The Mac couldn't read the link" };
+        if (answer.error) report(`reading a link failed: ${answer.error}`, "info");
+        renderLink();
+    }
+
+    function showLink(read) {
+        linkRead = read;
+        renderLink();
+    }
+
+    /** A cover that the Mac named for the link, loaded through the Mac, since the page loads pictures only from it. */
+    const linkCover = (address, large = false) => cover(address ? `/api/linkcover?url=${encodeURIComponent(address)}` : null, large);
+
+    function songTexts(title, artist) {
+        const box = document.createElement("div");
+        box.className = "grow";
+        const name = document.createElement("div");
+        name.className = "song-title";
+        name.textContent = title;
+        const by = document.createElement("div");
+        by.className = "song-artist";
+        by.textContent = artist || "";
+        box.append(name, by);
+        return box;
+    }
+
+    function lengthPills(seconds) {
+        const pills = document.createElement("div");
+        pills.className = "pills";
+        if (seconds > 0) pills.append(pill(clock(seconds)));
+        return pills;
+    }
+
+    function renderLink() {
+        const box = $("link-details");
+        const read = linkRead;
+        if (!read || read.error) {
+            box.hidden = true;
+            box.replaceChildren();
+            if (read?.error) {
+                $("open-error").textContent = read.error[0].toUpperCase() + read.error.slice(1);
+                $("open-error").hidden = false;
+            }
+            return;
+        }
+        box.hidden = false;
+        if (read.reading) {
+            const row = document.createElement("div");
+            row.className = "row song-row link-reading working unknown";
+            row.id = "link-reading";
+            let host = read.link;
+            try {
+                host = new URL(read.link).host.replace(/^www\./, "");
+            } catch {}
+            row.append(linkCover(null), songTexts(host, ""));
+            return box.replaceChildren(row);
+        }
+        const details = read.details;
+        if (details.kind === "song") {
+            const row = document.createElement("button");
+            row.className = "row song-row";
+            row.id = "link-song";
+            row.append(linkCover(details.cover), songTexts(details.title, details.artist), lengthPills(details.duration));
+            row.onclick = () => playEntry({ link: details.link, uri: details.uri }, row, details);
+            return box.replaceChildren(row);
+        }
+        const head = document.createElement("div");
+        head.className = "row song-row link-head";
+        head.id = "link-head";
+        const names = songTexts(details.title, details.artist);
+        const listed = details.entries.length;
+        const total = Math.max(details.count || listed, listed);
+        const count = total > listed ? `${spaced(listed)} of ${spaced(total)} songs` : listed === 1 ? "1 song" : `${spaced(listed)} songs`;
+        const pills = document.createElement("div");
+        pills.className = "pills";
+        pills.append(pill(count));
+        names.append(pills);
+        const all = document.createElement("button");
+        all.className = "button compact primary";
+        all.id = "link-play-all";
+        const label = document.createElement("span");
+        label.className = "label-text";
+        label.textContent = "Play all";
+        all.append(icon("play.fill"), label);
+        all.onclick = () => playAll(details, all);
+        head.append(linkCover(details.cover, true), names, all);
+        const rows = details.entries.map((entry, index) => {
+            const row = document.createElement("button");
+            row.className = "row song-row link-entry";
+            const number = document.createElement("span");
+            number.className = "number";
+            number.textContent = String(index + 1);
+            row.append(number, songTexts(entry.title, entry.artist), lengthPills(entry.duration));
+            row.onclick = () => playEntry(entry, row, details);
+            return row;
+        });
+        box.replaceChildren(head, ...rows);
+    }
+
+    /** A Spotify song plays in Spotify on the Mac, and a song of another site in Muskey Player. */
+    async function playEntry(entry, row, details) {
+        if (row.classList.contains("working")) return;
+        const artist = row.querySelector(".song-artist");
+        const link = details.site === "Spotify" && entry.uri ? entry.uri : entry.link;
+        preferPhone();
+        clearFailures();
+        const asked = ++songAsked;
+        try {
+            await follow(await api("/api/open", { link }), row);
+            $("link").value = "";
+            showLink(null);
+            $("link-play").disabled = true;
+            await refreshState();
+            if (asked === songAsked) openSong();
+        } catch (error) {
+            if (error.message === "Stopped") return;
+            progress(row, null);
+            row.classList.add("failed");
+            artist.dataset.artist = artist.textContent;
+            artist.textContent = error.message;
+            setTimeout(() => {
+                row.classList.remove("failed");
+                artist.textContent = artist.dataset.artist;
+            }, 6000);
+        }
+    }
+
+    /** Play all: a Spotify list plays in Spotify, and the songs of another site's list play one after the other in
+     * Muskey Player, each downloaded when its turn comes. */
+    function playAll(details, control) {
+        const body = details.site === "Spotify" && details.uri ? { link: details.uri } : { links: details.entries.map((entry) => entry.link) };
+        return openOnMac(body, control, $("open-error"));
     }
 
     /** The file of the last upload that failed, which Retry sends again. */
@@ -4393,6 +4579,7 @@
     $("link").oninput = () => {
         clearFailures();
         $("link-play").disabled = !$("link").value.trim();
+        readLinkSoon();
     };
     $("link-play").disabled = true;
     $("upload").onclick = chooseFile;

@@ -942,6 +942,7 @@ enum PitchSelfTest {
 
         LyricsSelfTest.run(report: report)
         SongName.selfTest(report: report)
+        LinkDetailsSelfTest.run(report: report)
 
         // A pinch and a ⌘ scroll zoom the waveform by a few percent an event, from the whole song and back to it.
         let wave = WaveState()

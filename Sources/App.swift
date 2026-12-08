@@ -1713,6 +1713,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     static func main() {
         if TestFlags.has("--selftest") { exit(PitchSelfTest.run()) }
+        if TestFlags.has("--links-selftest") { exit(LinkDetailsSelfTest.run()) }
+        if let link = TestFlags.value("--link-details") { LinkDetailsSelfTest.read(link) }
         if let path = TestFlags.value("--stems-cache") { exit(CachedStemsTest.runFile(path, speed: TestFlags.value("--speed").flatMap(Double.init) ?? 1)) }
         let app = NSApplication.shared
         app.delegate = delegate

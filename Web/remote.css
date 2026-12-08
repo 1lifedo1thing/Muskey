@@ -454,6 +454,16 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 }
 @keyframes shine { from { background-position: 100% 0; } to { background-position: -150% 0; } }
 .song-row.failed .song-artist { color: var(--failed); font-weight: 600; }
+/* What a pasted link holds: the song, or a playlist's head with Play all and a row for each of its songs. */
+#link-details { border-top: 0.5px solid var(--sep); }
+#link-details[hidden] { display: none; }
+.link-head { --inset: 14px; padding: 10px 14px; }
+.link-head .song-title { font-size: 17px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.link-head .pills { margin-top: 5px; }
+.link-head.failed .song-artist { color: var(--failed); font-weight: 600; }
+.link-entry { --inset: 50px; min-height: 48px; }
+.link-entry .number { flex: none; min-width: 24px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.link-reading .song-title { color: color-mix(in srgb, var(--muted) 80%, transparent); font-weight: 500; }
 /* What went wrong, under the control that failed: a tinted notice with a warning symbol, in full sentences. */
 .error-line {
     display: flex;
