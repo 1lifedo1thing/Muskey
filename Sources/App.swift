@@ -3660,6 +3660,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             mutedStems: model.stemsMuted.map { $0.name.lowercased() }.sorted(),
             stemVolumes: Dictionary(uniqueKeysWithValues: model.stemVolumes.map { ($0.key.name.lowercased(), $0.value) }),
             separating: remoteSeparating(),
+            hasNext: playsInFilePlayer ? filePlayer.hasNext : nil, hasPrevious: playsInFilePlayer ? filePlayer.hasPrevious : nil,
             recordingDenied: AudioCapturePermission.status == .denied ? true : nil,
             loop: model.loop.map { WebRemote.State.Loop(start: $0.start, end: $0.end) },
             mic: remoteMicState(), recording: remoteRecordingState(),
@@ -3938,6 +3939,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "start":
             guard model.seekable, songRecording == nil else { return Self.cantMove }
             if model.restartable { startOver() } else { seek(to: 0, flash: "0%") }
+        case "next", "previous":
+            guard nowPlaying.track?.title?.isEmpty == false, songRecording == nil else { return "Nothing plays on the Mac" }
+            // Next on Muskey Player's last song does nothing, as the phone's double tap on the record expects.
+            if request.action == "next", playsInFilePlayer, !filePlayer.hasNext { return nil }
+            skip(request.action == "next" ? 1 : -1)
         case "seek":
             guard let seconds = request.seconds, let duration = nowPlaying.track?.duration, duration > 0, model.seekable, songRecording == nil else {
                 return Self.cantMove

@@ -483,7 +483,7 @@
         stateAt = performance.now();
         drawTransport();
         drawNowPlaying();
-        transport({ action: playing ? "play" : "pause" });
+        return transport({ action: playing ? "play" : "pause" });
     }
 
     /** A button on the lock screen or in Control Center, sent to the Mac like the same button on the page. Chromium
@@ -1071,25 +1071,143 @@
     }
 
     /**
-     * A tap on the record plays or pauses, like a click on the HUD's record. While paused, the cover is dimmed and a
-     * little blurred under a white play glyph, and a finger on the record dims and blurs it more, as the pointer over
-     * the HUD's cover does.
+     * A tap on the record plays or pauses as soon as the finger lifts, like a click on the HUD's record. A second tap
+     * soon after it acts as soon as it presses, by where it lands: on the left half it plays the previous song, on the
+     * right half the next one, each with its glyph, and on the label in the middle it starts the song over calmly. No
+     * tap waits to see whether a second one comes, so play and pause are never late. While paused, the cover is dimmed
+     * and a little blurred under a white play glyph, and a finger on the record dims and blurs it more, as the pointer
+     * over the HUD's cover does.
      */
     function recordButton() {
         const record = $("cover-wrap");
+        // The last tap and its zone, which a press soon after completes into a double tap, with whether the song played
+        // before that tap. `skipped` is set once a double tap acted, so that more quick taps on the same side skip again.
+        let last = null;
+        // The finger that is down acted at its press, so its lift does nothing more.
+        let tookPress = false;
+        const zone = (event) => {
+            const box = record.getBoundingClientRect();
+            const dx = event.clientX - (box.left + box.width / 2), dy = event.clientY - (box.top + box.height / 2);
+            // The label in the middle, or the middle of the cover when the cover fills the disc (On cover).
+            const cover = document.documentElement.dataset.songTitle === "cover" && !record.classList.contains("no-cover");
+            const middle = cover ? 0.5 : parseFloat(getComputedStyle(record).getPropertyValue("--label")) || 0.54;
+            if (Math.hypot(dx, dy) <= (box.width / 2) * middle) return "middle";
+            return dx < 0 ? "left" : "right";
+        };
+        const pressed = (event) => {
+            const now = performance.now();
+            if (!last || now - last.at > SECOND_TAP) {
+                last = null;
+                return false;
+            }
+            const where = zone(event);
+            // The label starts the song over once; only the sides skip again on more taps.
+            if (where !== last.zone || (last.skipped && where === "middle")) {
+                last = null;
+                return false;
+            }
+            recordSecondTap(where, last.skipped ? null : last.played);
+            last = { ...last, at: now, skipped: true };
+            return true;
+        };
         const up = () => record.classList.remove("hot");
         record.addEventListener("pointerdown", (event) => {
-            if (event.isPrimary) record.classList.add("hot");
+            if (!event.isPrimary || event.button > 0) return;
+            tookPress = pressed(event);
+            // A second tap that acted doesn't dim the record under the play or pause glyph.
+            if (!tookPress) record.classList.add("hot");
         });
         record.addEventListener("pointerup", up);
         record.addEventListener("pointercancel", up);
         record.addEventListener("pointerleave", up);
-        record.addEventListener("click", () => $("mac-play").click());
+        record.addEventListener("click", (event) => {
+            if (tookPress) {
+                tookPress = false;
+                return;
+            }
+            last = { at: performance.now(), zone: zone(event), played: Boolean(state?.playing), skipped: false };
+            $("mac-play").click();
+        });
         record.addEventListener("keydown", (event) => {
             if (event.key !== "Enter" && event.key !== " ") return;
             event.preventDefault();
             $("mac-play").click();
         });
+    }
+
+    /** How long after a tap on the record a press still counts as its second tap, in milliseconds. */
+    const SECOND_TAP = 350;
+
+    /**
+     * The second tap of a pair on the record, at its press. `played` says whether the song played before the first
+     * tap, which played or paused it: where the song stays, that is taken back, and a new song plays. Null for each
+     * quick tap after the pair on the same side, which skips again. Next on the last song of Muskey Player's list
+     * does nothing, and Previous only starts the song over a few seconds into it or on the first song.
+     */
+    async function recordSecondTap(zone, played) {
+        if (!state?.title) return;
+        const first = played != null;
+        if (zone === "middle") return startOverCalmly(first ? played : Boolean(state.playing));
+        const forward = zone === "right";
+        if (forward && state.hasNext === false) {
+            if (first) setPlaying(played);
+            return;
+        }
+        const stays = !forward && ((macPosition() ?? 0) > 3 || state.hasPrevious === false);
+        skipGlyph(forward);
+        navigator.vibrate?.(10);
+        // The first tap left the song the other way round from before it.
+        if (first && (stays || played)) setPlaying(played);
+        await transport({ action: forward ? "next" : "previous" });
+    }
+
+    /** The previous or next glyph on its side of the record, at full strength the moment the tap presses, then fading. */
+    function skipGlyph(forward) {
+        const glyph = $("skip-glyph");
+        glyph.classList.toggle("forward", forward);
+        glyph.querySelector(".icon").style.setProperty("--symbol", symbol(forward ? "forward.fill" : "backward.fill"));
+        glyph.getAnimations().forEach((animation) => animation.cancel());
+        if (!glyph.animate) return;
+        glyph.animate([
+            { opacity: 1, scale: 1, offset: 0 },
+            { opacity: 1, scale: 1, offset: 0.43 },
+            { opacity: 0, scale: 1.12, offset: 1 },
+        ], { duration: 700, easing: "ease-out" });
+    }
+
+    /** From the start, as the iPhone app does it: a song that plays fades out over 2 seconds, moves to its start while
+     * silent, and plays from there at the third second. A paused song starts from its beginning at once. A tap on the
+     * record or on Play meanwhile keeps the song playing where it is. */
+    let startingOver = null;
+    function startOverCalmly(played) {
+        stopStartingOver(false);
+        if (!played) {
+            // The first tap of the pair already plays it.
+            if (!state.playing) setPlaying(true);
+            return transport({ action: "seek", seconds: 0 });
+        }
+        // The first tap of the pair already paused it, which the Mac's player fades.
+        if (state.playing) setPlaying(false);
+        const timers = [];
+        startingOver = timers;
+        timers.push(setTimeout(() => {
+            state.position = 0;
+            stateAt = performance.now();
+            transport({ action: "seek", seconds: 0 });
+            timers.push(setTimeout(() => {
+                startingOver = null;
+                setPlaying(true);
+            }, 1000));
+        }, 2000));
+    }
+
+    /** Stops From the start halfway; `play` plays the song where it is. */
+    function stopStartingOver(play) {
+        if (!startingOver) return false;
+        startingOver.forEach(clearTimeout);
+        startingOver = null;
+        if (play) setPlaying(true);
+        return true;
     }
 
     /** A slide left or right on the BPM changes the tempo by 1% every 6 points, and a double tap sets it back to 100%. */
@@ -1359,8 +1477,17 @@
         }
     }
 
-    async function transport(body) {
+    /** Play, pause and the moves reach the Mac one at a time, in the order they were made here, so a tap that is taken
+     * back right away, or taken back before a skip, is never applied after it. */
+    let transportQueue = Promise.resolve();
+    function transport(body) {
         transportAt = performance.now();
+        const sent = transportQueue.then(() => sendTransport(body));
+        transportQueue = sent;
+        return sent;
+    }
+
+    async function sendTransport(body) {
         try {
             await api("/api/transport", body);
         } catch (error) {
@@ -4052,6 +4179,7 @@
     recordButton();
     $("mac-play").onclick = () => {
         if (!state) return;
+        if (stopStartingOver(true)) return;
         if (!state.playing) preferPhone();
         setPlaying(!state.playing);
     };

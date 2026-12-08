@@ -151,6 +151,10 @@ final class FilePlayer {
     /// The queue changed: songs added, removed or moved, details read, or another song started.
     var onQueue: () -> Void = {}
     private var index: Int { currentID.flatMap { id in queue.firstIndex { $0.id == id } } ?? resume }
+    /// The queue has a song for Next to play, as `skip(_:)` picks it. Next on the last song does nothing.
+    var hasNext: Bool { queue.indices.contains(currentID == nil ? resume : index + 1) }
+    /// The queue has a song for Previous to play. On the first song, Previous starts it over.
+    var hasPrevious: Bool { queue.indices.contains(index - 1) }
     /// The link or file being opened, for Retry.
     private var opening: URL?
     private var download: LinkDownload?

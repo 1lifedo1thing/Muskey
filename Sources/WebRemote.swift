@@ -121,6 +121,10 @@ struct WebNotes: Encodable {
         var stemVolumes: [String: Double] = [:]
         /// How far the Mac separated the song that plays, from 0 to 1, while it separates it. Nil otherwise.
         var separating: Double?
+        /// Muskey Player has a song after or before the one that plays in its list. Nil for another player, whose list
+        /// isn't known.
+        var hasNext: Bool?
+        var hasPrevious: Bool?
         /// Phones that hear the Mac's output.
         var listeners = 0
         /// Muskey isn't allowed to record the Mac's sound, so a phone can't play it.
@@ -212,7 +216,7 @@ struct WebNotes: Encodable {
 
         enum CodingKeys: CodingKey {
             case title, artist, app, playing, listening, key, shift, relative, bpm, speed, cover, muted, relativeKeys, song, position, duration,
-                 seekable, mac, mutedStems, stemVolumes, separating, listeners, loop, mic, recording, wave, source, sourceApp, rewinds, rewindAgo, rewindSoon
+                 seekable, mac, mutedStems, stemVolumes, separating, hasNext, hasPrevious, listeners, loop, mic, recording, wave, source, sourceApp, rewinds, rewindAgo, rewindSoon
         }
     }
 
@@ -223,6 +227,7 @@ struct WebNotes: Encodable {
         "waveform", "music.note.list", "arrow.clockwise", "xmark", "music.note", "ear", "minus", "plus", "gobackward.5", "goforward.5", "iphone",
         "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.down", "arrow.down.app", "square.and.arrow.up", "folder", "gearshape", "arrow.counterclockwise",
         "mic.fill", "stop.fill", "trash", "speaker.slash.fill", "aqi.medium", "text.bubble.fill", "record.circle",
+        "backward.fill", "forward.fill",
     ]
 
     /// The icon of a running app, 96 pixels square. Only running apps, so the page can't ask what else is installed.
@@ -1217,7 +1222,7 @@ struct WebTransport: Decodable {
 
     var valid: Bool {
         switch action {
-        case "play", "pause", "back", "forward", "start": true
+        case "play", "pause", "back", "forward", "start", "next", "previous": true
         case "seek": seconds.map { $0.isFinite && $0 >= 0 } ?? false
         default: false
         }
