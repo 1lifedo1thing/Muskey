@@ -876,6 +876,7 @@ final class StemsCacheBuilder {
         fraction = 0
         let job = Job()
         self.job = job
+        StemsSpeed.started(job)
         let live = live, log = log
         let progress: (Double) -> Void = { [weak self] fraction in
             DispatchQueue.main.async {
@@ -888,10 +889,24 @@ final class StemsCacheBuilder {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let began = Date()
             var ok = false
+            var alone = !StemsSpeed.live()
+            let cold = !StemModel.prepared
+            // The first window also loads the models when they aren't loaded, which takes much longer than a window.
+            var first: (at: TimeInterval, fraction: Double)?
+            defer { StemsSpeed.ended(job) }
             do {
-                try Self.build(path, to: url, live: live, progress: progress) { !job.cancelled }
+                let frames = try Self.build(path, to: url, live: live, progress: { fraction in
+                    if first == nil, fraction > 0 { first = (Date().timeIntervalSince(began), fraction) }
+                    progress(fraction)
+                }) { !job.cancelled }
                 ok = true
-                log(String(format: "stems cache: the whole song separated in %.1f s", Date().timeIntervalSince(began)))
+                let seconds = Date().timeIntervalSince(began)
+                log(String(format: "stems cache: the whole song separated in %.1f s, the first window after %.1f s", seconds, first?.at ?? 0))
+                // Only a separation that had the Mac to itself says how fast the Mac separates.
+                alone = alone && !StemsSpeed.live() && !StemsSpeed.overlapped(job)
+                if alone, let first {
+                    StemsSpeed.record(songSeconds: Double(frames) / StemsCache.rate, seconds: seconds, first: first, cold: cold)
+                }
             } catch is CancellationError {
                 log("stems cache: stopped")
             } catch {
@@ -913,7 +928,8 @@ final class StemsCacheBuilder {
     }
 
     /// Reads the song a part at a time, as stereo at the model's rate, separates it, and writes its stems to the cache.
-    static func build(_ path: String, to url: URL, live: () -> Bool, progress: (Double) -> Void = { _ in }, going: () -> Bool) throws {
+    @discardableResult
+    static func build(_ path: String, to url: URL, live: () -> Bool, progress: (Double) -> Void = { _ in }, going: () -> Bool) throws -> Int {
         let reader = try SongFileReader(URL(fileURLWithPath: path), rate: StemsCache.rate)
         let frames = reader.frames
         guard frames > 0 else { throw SaveError(message: "The song is empty") }
@@ -943,5 +959,73 @@ final class StemsCacheBuilder {
             throw error
         }
         StemsCache.trim(keeping: url)
+        return frames
     }
+}
+
+/// How fast this Mac separates a whole song, learned from its last separations, and whether it separates one now. The
+/// iPhone app reads both in `api/hello` to choose where a song is separated: on the iPhone, or on the Mac.
+enum StemsSpeed {
+    private static let lock = NSLock()
+    private static let speedsKey = "stemsSteadySpeeds"
+    private static let startupsKey = "stemsColdStartups"
+    nonisolated(unsafe) private static var running: [ObjectIdentifier: Date] = [:]
+    nonisolated(unsafe) private static var overlapped = Set<ObjectIdentifier>()
+    /// The HUD separates the song that plays as it plays: any thread.
+    nonisolated(unsafe) static var live: () -> Bool = { false }
+
+    /// Seconds of song separated in each second once the models run, the median of the last whole songs, and how
+    /// many there were. Nil before the first. Of an even count, the lower one counts, since a song with long silences
+    /// separates several times faster than the others.
+    static var learned: (speed: Double, runs: Int)? {
+        let speeds = UserDefaults.standard.array(forKey: speedsKey) as? [Double] ?? []
+        guard !speeds.isEmpty else { return nil }
+        return (speeds.sorted()[(speeds.count - 1) / 2], speeds.count)
+    }
+
+    /// Seconds that loading the models took before a separation, when they weren't loaded. Nil before the first.
+    static var coldStartup: Double? {
+        let startups = UserDefaults.standard.array(forKey: startupsKey) as? [Double] ?? []
+        return startups.isEmpty ? nil : startups.sorted()[startups.count / 2]
+    }
+
+    /// The models are loaded and ran once, so a separation starts at once.
+    static var warm: Bool { StemModel.prepared }
+
+    /// Keeps a whole song's separation: its length, the seconds it took, and when the first window came back with the
+    /// part of the song that it covered.
+    static func record(songSeconds: Double, seconds: Double, first: (at: TimeInterval, fraction: Double), cold: Bool) {
+        // A song under 20 seconds measures the loading of the models more than the separation.
+        let steady = seconds - first.at
+        guard songSeconds >= 20, steady > 1 else { return }
+        let speed = songSeconds * (1 - first.fraction) / steady
+        let defaults = UserDefaults.standard
+        defaults.set(Array(((defaults.array(forKey: speedsKey) as? [Double] ?? []) + [speed]).suffix(8)), forKey: speedsKey)
+        guard cold else { return }
+        // The first window took as long as the others, and the rest of its time went to loading the models.
+        let startup = max(0, first.at - songSeconds * first.fraction / speed)
+        defaults.set(Array(((defaults.array(forKey: startupsKey) as? [Double] ?? []) + [startup]).suffix(8)), forKey: startupsKey)
+    }
+
+    /// A whole song is separated now, or the HUD separates the song that plays.
+    static var busy: Bool { lock.withLock { !running.isEmpty } || live() }
+
+    static func started(_ job: AnyObject) {
+        lock.withLock {
+            let id = ObjectIdentifier(job)
+            if !running.isEmpty { overlapped.formUnion(running.keys); overlapped.insert(id) }
+            running[id] = Date()
+        }
+    }
+
+    static func ended(_ job: AnyObject) {
+        lock.withLock {
+            let id = ObjectIdentifier(job)
+            running[id] = nil
+            overlapped.remove(id)
+        }
+    }
+
+    /// Another separation ran at some point next to this one, so its time doesn't count.
+    static func overlapped(_ job: AnyObject) -> Bool { lock.withLock { overlapped.contains(ObjectIdentifier(job)) } }
 }

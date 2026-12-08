@@ -297,20 +297,59 @@ struct WebNotes: Encodable {
             guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return nil }
             return folder.appending(path: "sync-upload")
         }
+        // A song of the iPhone that the Mac separates for it, kept out of the library and never played.
+        if method == "PUT", path == "/api/separate/upload", enabled, let key = storedKey, separationHash(headers["x-content-hash"]) != nil,
+           let host = host(headers["host"])?.lowercased(), WebAddresses.allowedHosts().contains(host), same(headers[appKeyHeader] ?? "", key)
+        {
+            let folder = uploads.appending(path: randomHex())
+            guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return nil }
+            return folder.appending(path: "separate-upload")
+        }
         guard method == "POST", path == "/api/upload", enabled, let key = storedKey,
               let host = host(headers["host"])?.lowercased(), WebAddresses.allowedHosts().contains(host),
               same(cookieValue(headers) ?? "", key),
               let origin = headers["origin"], origin == WebAddresses.origin(host: headers["host"], secure: secure)
         else { return nil }
-        let sent = (headers["x-file-name"]?.removingPercentEncoding ?? "song") as NSString
+        let folder = uploads.appending(path: randomHex())
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return nil }
+        return folder.appending(path: songName(headers["x-file-name"]))
+    }
+
+    /// The name that a phone sent for a song, as a file name that the Mac can write.
+    nonisolated static func songName(_ sent: String?) -> String {
+        let sent = (sent?.removingPercentEncoding ?? "song") as NSString
         var name = String(sent.lastPathComponent.filter { !"/:\\\0".contains($0) }.prefix(180))
         // A file name holds 255 bytes, which 180 letters of Cyrillic or Chinese pass.
         while name.utf8.count > 200 { name = String(name.dropFirst()) }
         if name.isEmpty || name.hasPrefix(".") { name = "song" + name }
         if !SongName.mediaExtensions.contains((name as NSString).pathExtension.lowercased()) { name += ".m4a" }
-        let folder = uploads.appending(path: randomHex())
-        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return nil }
-        return folder.appending(path: name)
+        return name
+    }
+
+    /// The content hash of a song that the iPhone asks the Mac to separate, as the iPhone app's ContentHash writes it.
+    nonisolated static func separationHash(_ text: String?) -> String? {
+        guard let text = text?.lowercased(), text.count == 32, text.allSatisfy(\.isHexDigit) else { return nil }
+        return text
+    }
+
+    /// The song with this hash that the iPhone sent for a separation, in a folder named by the hash, so the stems that
+    /// the Mac separated from it are found again when the iPhone asks for the same song.
+    nonisolated static func separationUpload(_ hash: String) -> URL? {
+        let folder = uploads.appending(path: "separate-\(hash)")
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return files.first { !$0.hasPrefix(".") }.map { folder.appending(path: $0) }
+    }
+
+    /// Keeps a song that the iPhone sent for a separation under its hash, in place of an older copy.
+    nonisolated static func keepSeparationUpload(_ file: URL, hash: String, name: String) throws -> URL {
+        let fm = FileManager.default
+        let folder = uploads.appending(path: "separate-\(hash)")
+        try? fm.removeItem(at: folder)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let target = folder.appending(path: name)
+        try fm.moveItem(at: file, to: target)
+        try? fm.removeItem(at: file.deletingLastPathComponent())
+        return target
     }
 
     /// A new pairing key: the devices that opened the old link lose the remote.
@@ -577,6 +616,34 @@ struct WebNotes: Encodable {
             guard request.method == "POST", parts.count == 2 else { return .notFound }
             guard let action = try? JSONDecoder().decode(WebAction.self, from: request.body) else { return .text("Unreadable request", status: 400) }
             return await shared.run(action, write: parts[1] == "write")
+        case "api/separate" where request.method == "POST" && parts.count == 2:
+            // The iPhone app has the Mac separate a song of its folders, or a song that the iPhone sent before, and then
+            // downloads the stems as the job's file.
+            guard let body = try? JSONDecoder().decode([String: String].self, from: request.body) else { return .text("Unreadable request", status: 400) }
+            let path: String?
+            if let song = body["song"] {
+                path = await shared.libraryFile(song)
+            } else if let hash = Self.separationHash(body["hash"]) {
+                path = Self.separationUpload(hash)?.path
+            } else {
+                return .text("No song", status: 400)
+            }
+            guard let path else { return .text("Send the song", status: 404) }
+            return json(WebJob(await MainActor.run { CLIService.shared.separate(path) }))
+        case "api/separate" where request.method == "PUT" && id == "upload":
+            guard let file = request.bodyFile, let hash = Self.separationHash(request.headers["x-content-hash"]) else {
+                return .text("Send the song as the body", status: 400)
+            }
+            let name = Self.songName(request.headers["x-file-name"])
+            let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
+            log.info("\(String(format: "remote: received a song to separate from a phone (%.1f MB)", Double(size) / 1_000_000), privacy: .public)")
+            do {
+                let kept = try await Task.detached(priority: .userInitiated) { try Self.keepSeparationUpload(file, hash: hash, name: name) }.value
+                return json(WebJob(await MainActor.run { CLIService.shared.separate(kept.path) }))
+            } catch {
+                try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+                return .text(error.localizedDescription, status: 409)
+            }
         case "api/job" where reads:
             guard let id else { return .notFound }
             return json(WebJob(await MainActor.run { CLIService.shared.handle(CLIRequest(command: .job, job: id)) }))

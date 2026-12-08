@@ -65,9 +65,16 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
     /// The key that the HUD shows for a song (title, artist, album) without listening.
     var knownKey: ([String?]) -> DetectedKey? = { _ in nil }
 
+    /// The HUD separates the song that plays as it plays, which a separation for the iPhone leaves the GPU to: any
+    /// thread.
+    var stemsLive: () -> Bool = { false }
+
     private var port: CFMessagePort?
     private var jobs: [String: CLIJob] = [:]
     private let writer = CLIWriter()
+    /// Separates the songs that the iPhone app asks for, one at a time.
+    private let phoneStems = StemsCacheBuilder()
+    private var phoneJob: (job: CLIJob, path: String)?
 
     /// Opens the message port on the main run loop. The requests are answered at once: the work of a job goes on
     /// after the answer, and the tool asks how it goes.
@@ -100,6 +107,49 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
         jobs[job.id] = job
         log.info("cli: download a link for the iPhone")
         writer.fetch(link, job: job)
+        return job.response
+    }
+
+    /// Separates the instruments of a song into the stems cache for the iPhone app, which downloads them as the job's
+    /// file. A song whose stems are in the cache is done at once. The Mac separates one song for the iPhone at a time,
+    /// and refuses another one while it separates any song, so that the iPhone separates that one itself.
+    func separate(_ path: String) -> CLIResponse {
+        jobs = jobs.filter { $0.value.finishedAt.map { Date().timeIntervalSince($0) < 600 } ?? true }
+        guard let url = StemsCache.url(for: path) else { return CLIResponse(error: "The song can't be read", done: true) }
+        let job = CLIJob()
+        job.step = "Separating instruments"
+        if FileManager.default.fileExists(atPath: url.path) {
+            jobs[job.id] = job
+            job.output = url.path
+            job.progress = 1
+            job.finish("The stems were in the cache")
+            return job.response
+        }
+        if let running = phoneJob, !running.job.done {
+            if running.path == path { return running.job.response }
+            return CLIResponse(error: "busy", done: true)
+        }
+        if StemsSpeed.busy { return CLIResponse(error: "busy", done: true) }
+        jobs[job.id] = job
+        job.progress = 0
+        phoneJob = (job, path)
+        let builder = phoneStems
+        builder.live = stemsLive
+        builder.progress = { [weak job] fraction in job?.progress = fraction }
+        builder.onDone = { [weak job] done, ok in
+            guard let job, done == path else { return }
+            if ok, FileManager.default.fileExists(atPath: url.path) {
+                job.output = url.path
+                job.progress = 1
+                job.finish()
+            } else {
+                job.fail("The instruments couldn't be separated")
+            }
+        }
+        // A stopped separation never reaches onDone.
+        job.onCancel = { [weak builder] in builder?.cancel() }
+        log.info("cli: separate a song for the iPhone")
+        builder.start(path)
         return job.response
     }
 

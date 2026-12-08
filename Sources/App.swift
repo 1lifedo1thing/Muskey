@@ -3018,6 +3018,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Muskey Player drops its loop when it opens a file, while the same song in another file stays the same song.
         filePlayer.onReplace = { [weak self] in self?.clearLoop() }
         stemsCache.live = { [separating = pitch.separatingLive] in separating.value }
+        StemsSpeed.live = { [separating = pitch.separatingLive] in separating.value }
+        CLIService.shared.stemsLive = { [separating = pitch.separatingLive] in separating.value }
         stemsCache.onDone = { [weak self] path, ok in
             guard let self else { return }
             if !ok { stemsCacheFailed.insert(path) }

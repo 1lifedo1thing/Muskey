@@ -522,13 +522,32 @@ extension WebRemote {
         let tailscale: String?
         let https: Bool
         let syncFolder: String?
+        let compute: Compute
+    }
+
+    /// How fast the Mac separates a song and whether it separates one now, which the iPhone app weighs against its own
+    /// speed and the network before it asks the Mac to separate a song.
+    struct Compute: Encodable {
+        /// Seconds of song separated in each second once the models run, learned from this Mac's last whole songs. Nil
+        /// before the first.
+        let stems: Double?
+        /// How many separations that speed comes from.
+        let runs: Int
+        let busy: Bool
+        /// The models are loaded, so a separation starts at once.
+        let warm: Bool
+        /// Seconds that loading the models took before a separation, when they weren't loaded. Nil before the first.
+        let startup: Double?
     }
 
     nonisolated static func hello() -> Hello {
         let secure = WebAddresses.secureHost
         let addresses = WebAddresses.current().filter { !$0.interface.hasPrefix("lo") && !$0.address.contains(":") && !($0.tailscale && secure != nil) }
         let tailscale = WebAddresses.current().contains(where: \.tailscale) ? secure : nil
+        let learned = StemsSpeed.learned
         return Hello(id: macID, name: computerName, version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
-                     addresses: addresses.map(\.address), tailscale: tailscale, https: tailscale != nil, syncFolder: WebSync.folder?.lastPathComponent)
+                     addresses: addresses.map(\.address), tailscale: tailscale, https: tailscale != nil, syncFolder: WebSync.folder?.lastPathComponent,
+                     compute: Compute(stems: learned?.speed, runs: learned?.runs ?? 0, busy: StemsSpeed.busy, warm: StemsSpeed.warm,
+                                      startup: StemsSpeed.coldStartup))
     }
 }
