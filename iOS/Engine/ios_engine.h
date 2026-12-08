@@ -115,6 +115,8 @@ typedef struct {
     int stemsAwaiting;
     // The song frame that the output steps back to once its stems are there.
     double stemsAwaitedFrame;
+    // The stems of that frame are there; the app fades the song out and moves it back to that frame.
+    int stemsArrived;
     uint32_t ends;
     uint32_t spins;
     uint32_t seeksDone;

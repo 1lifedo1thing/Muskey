@@ -421,15 +421,18 @@ private struct LoopButton: View {
 }
 
 /// Vocals turns the singing off or on. The first time, the instruments are separated, and a ring around the button
-/// fills while that runs, on the iPhone or on a Mac. The button turns honey only once the singing really stops, so a
-/// tap that waits for the separation doesn't read as done. A failure turns the button red, and a tap tries again. In
-/// the dock and under the lyrics.
+/// fills while that runs, on the iPhone or on a Mac; the song then fades out and plays again without the singing from
+/// where the tap was. A long press does the same from the beginning of the song, once every instrument is separated.
+/// The button turns honey only once the singing really stops, so a tap that waits for the separation doesn't read as
+/// done. A failure turns the button red, and a tap tries again. In the dock and under the lyrics.
 struct VocalsButton: View {
     @Environment(AppModel.self) private var model
     @Binding var dismissedFailure: Bool
     var size: CGFloat = 48
     var background: Color = .clear
     var identifier = "vocalsButton"
+    /// A long press just ended, so the tap that UIKit sends when the finger lifts does nothing.
+    @State private var pressedLong = false
 
     var body: some View {
         let player = model.player
@@ -437,9 +440,14 @@ struct VocalsButton: View {
         let failed: Bool = if case .failed = player.stemsState { !dismissedFailure } else { false }
         let progress: Double? = if case let .separating(p) = player.stemsState { p } else { nil }
         // Honey only once the vocals are off for real: while the instruments are separated, the singing goes on.
-        let lit = off && progress == nil && !failed
+        let lit = player.vocalsSilenced && !failed
+        let pending = off && !lit && !failed
         ZStack(alignment: .topTrailing) {
             Button {
+                if pressedLong {
+                    pressedLong = false
+                    return
+                }
                 if failed {
                     dismissedFailure = false
                     player.separateStems()
@@ -460,7 +468,7 @@ struct VocalsButton: View {
                     .frame(width: size, height: size)
                     .background(Circle().fill(failed ? Theme.redTint : lit ? Color(Theme.honey) : background))
                     .overlay {
-                        if let progress {
+                        if let progress, pending || !off {
                             // A faint full ring under the part that is done, as CarPlay's Vocals button draws it.
                             Circle()
                                 .stroke(Theme.ink.opacity(0.14), lineWidth: 3)
@@ -476,8 +484,17 @@ struct VocalsButton: View {
                     .contentShape(.circle)
             }
             .buttonStyle(PressStyle(fill: !lit))
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+                    guard !failed else { return }
+                    pressedLong = true
+                    player.vocalsOffFromBeginning()
+                    Haptics.flip()
+                }
+            )
             .disabled(player.song == nil)
             .accessibilityLabel("Vocals")
+            .accessibilityAction(named: "Vocals off from the beginning") { player.vocalsOffFromBeginning() }
             .accessibilityValue(progress.map { "\(Int($0 * 100))%" } ?? (off ? "Off" : ""))
             .accessibilityIdentifier(identifier)
 

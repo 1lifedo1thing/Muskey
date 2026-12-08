@@ -366,6 +366,8 @@ struct MEEngine {
     std::atomic<int> nextKind{0};
     std::atomic<uint32_t> loadsAsked{0};
     uint32_t loadsTaken = 0;
+    /// The seeks asked before the last load, which belong to the song that it replaced.
+    std::atomic<uint32_t> nextSeeks{0};
     std::atomic<MEStems *> nextStems{nullptr};
     std::atomic<uint32_t> stemsAsked{0};
     uint32_t stemsTaken = 0;
@@ -391,7 +393,8 @@ struct MEEngine {
     std::atomic<double> outPosition{0};
     std::atomic<double> outRate{0};
     std::atomic<uint64_t> outHostTime{0};
-    std::atomic<bool> outPlaying{false}, outStreaming{false}, outWaiting{false}, outStemsPlaying{false}, outAwaiting{false};
+    std::atomic<bool> outPlaying{false}, outStreaming{false}, outWaiting{false}, outStemsPlaying{false}, outAwaiting{false},
+        outArrived{false};
     std::atomic<double> outAwaitedFrame{0};
     std::atomic<uint32_t> ends{0}, spins{0}, seeksDone{0};
     std::atomic<uint64_t> underruns{0};
@@ -438,6 +441,8 @@ struct MEEngine {
     size_t stemFrames = 0;
     // The first stems of the song: the moment heard when they were asked for, which the output steps back to.
     bool stemsArmed = true, stemsAwaiting = false;
+    /// The stems of the moment asked for are there, while the singing goes on until the app moves the song back to it.
+    bool stemsArrived = false;
     double stemsAskedAt = 0;
 
     // The reader's kernels: index 0 for speeds up to 1, then one per 0.05 up to 1.5.
@@ -975,6 +980,15 @@ struct MEEngine {
             int kind = nextKind.load(std::memory_order_relaxed);
             MESong *next = nextSong.load(std::memory_order_relaxed);
             double start = nextStart.load(std::memory_order_relaxed);
+            // A seek asked while nothing rendered (paused, the output stopped) waits here until the next render. A new
+            // song or stream drops it, or the new song would start where the old one was moved to.
+            if (kind == 1 || kind == 2) {
+                uint32_t before = nextSeeks.load(std::memory_order_relaxed);
+                if (int32_t(before - seeksTaken) > 0) {
+                    seeksTaken = before;
+                    seeksDone.store(before, std::memory_order_release);
+                }
+            }
             if (kind == 1) {
                 song = next;
                 source = song ? Source::song : Source::none;
@@ -1086,24 +1100,28 @@ struct MEEngine {
             double heard = positionOf(playingFrame());
             if (!me_stems_ready(stems, uint64_t(std::max(0.0, heard)), uint64_t(std::max(0.0, heard)) + uint64_t(rate * 0.5))) {
                 stemsAwaiting = true;
+                stemsArrived = false;
                 stemsAskedAt = std::max(0.0, heard);
             }
         }
     }
 
-    // The stems of the moment heard when they were asked for are there, with some to spare: the output steps back to
-    // that moment with a backspin, or crosses over at once when it is close.
+    // The stems of the moment heard when they were asked for are there, with some to spare. Close to that moment, they
+    // cross over at once. Further on, the song keeps playing as it was and the state says so: the app fades the song
+    // out and moves it back to that moment, and the move ends the wait.
     void checkStemsArrival() {
-        if (!stemsAwaiting || !stems || !song) return;
+        if (!stemsAwaiting || stemsArrived || !stems || !song) return;
         if (!stemsWanted.load(std::memory_order_relaxed)) {
             stemsAwaiting = false;
             return;
         }
         uint64_t from = uint64_t(stemsAskedAt);
         if (!me_stems_ready(stems, from, from + uint64_t(rate * 2))) return;
-        stemsAwaiting = false;
-        if (position - stemsAskedAt < rate * 0.4 || spinLeft > 0 || jump != Jump::none) return;
-        startSpin(stemsAskedAt);
+        if (position - stemsAskedAt < rate * 0.4 || spinLeft > 0 || jump != Jump::none) {
+            stemsAwaiting = false;
+            return;
+        }
+        stemsArrived = true;
     }
 
     void render(float *left, float *right, uint32_t frames, uint64_t hostTime) {
@@ -1210,6 +1228,7 @@ struct MEEngine {
         outWaiting.store(waiting || (streamHeard && streamPriming && playing), std::memory_order_relaxed);
         outStemsPlaying.store(stemsMix >= 0.5f, std::memory_order_relaxed);
         outAwaiting.store(stemsAwaiting, std::memory_order_relaxed);
+        outArrived.store(stemsAwaiting && stemsArrived, std::memory_order_relaxed);
         outAwaitedFrame.store(stemsAskedAt, std::memory_order_relaxed);
     }
 };
@@ -1225,6 +1244,7 @@ void me_render(MEEngine *engine, float *left, float *right, uint32_t frames, uin
 }
 
 static void load(MEEngine *engine, int kind, MESong *song, double start) {
+    engine->nextSeeks.store(engine->seeksAsked.load(std::memory_order_acquire), std::memory_order_relaxed);
     engine->nextSong.store(song, std::memory_order_relaxed);
     engine->nextStart.store(start, std::memory_order_relaxed);
     engine->nextKind.store(kind, std::memory_order_relaxed);
@@ -1354,6 +1374,7 @@ MEState me_state(MEEngine *engine) {
     state.waiting = engine->outWaiting.load(std::memory_order_relaxed) ? 1 : 0;
     state.stemsPlaying = engine->outStemsPlaying.load(std::memory_order_relaxed) ? 1 : 0;
     state.stemsAwaiting = engine->outAwaiting.load(std::memory_order_relaxed) ? 1 : 0;
+    state.stemsArrived = engine->outArrived.load(std::memory_order_relaxed) ? 1 : 0;
     state.stemsAwaitedFrame = engine->outAwaitedFrame.load(std::memory_order_relaxed);
     state.ends = engine->ends.load(std::memory_order_acquire);
     state.spins = engine->spins.load(std::memory_order_relaxed);

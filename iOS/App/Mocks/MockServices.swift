@@ -145,8 +145,10 @@ final class MockEngine: AudioEngine {
         let fails = failNextSeparation
         failNextSeparation = false
         Task {
+            // `--slow-separation` stretches it to 15 seconds, for shots of the Vocals ring halfway.
+            let step = ProcessInfo.processInfo.arguments.contains("--slow-separation") ? 1500 : 150
             for i in 1 ... 10 {
-                try? await Task.sleep(for: .milliseconds(150))
+                try? await Task.sleep(for: .milliseconds(step))
                 if fails, i == 5 {
                     stemsState = .failed("The separation stopped")
                     onChange?()

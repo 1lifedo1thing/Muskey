@@ -332,6 +332,9 @@ final class Player {
     private(set) var duration: TimeInterval = 0
     private(set) var semitones = 0
     private(set) var speed: Double = 1
+    /// A long press on Vocals: once the stems are separated, the song fades out and starts from its beginning instead
+    /// of from the moment that played when the vocals were turned off.
+    private(set) var restartsFromBeginning = false
     /// The detected BPM halved or doubled by a swipe, for a song whose tempo was read at the wrong octave. It changes
     /// only the number shown, never the tempo that plays.
     private(set) var bpmScale: Double = 1
@@ -392,6 +395,7 @@ final class Player {
         model?.voice.songChanged(song)
         library.addRecent(song)
         loop = nil
+        restartsFromBeginning = false
         model?.stopMacStems()
         macStems = nil
         stemsState = .none
@@ -469,13 +473,20 @@ final class Player {
             stopStartingOver()
             return
         }
+        restart(at: 0)
+    }
+
+    /// Fades the song out and starts it again from `target`, as From the start does from 0. A paused song only moves
+    /// there.
+    private func restart(at target: TimeInterval) {
+        startOverTask?.cancel()
         startingOver = true
         startOverTask = Task { [weak self] in
-            await self?.startOver()
+            await self?.startOver(at: target)
         }
     }
 
-    private func startOver() async {
+    private func startOver(at target: TimeInterval = 0) async {
         let fade = 2.0
         if streaming {
             // The Mac's player fades its own pause, so the iPhone only waits through the fade and the silent second.
@@ -500,16 +511,19 @@ final class Player {
                 engine.setOutputVolume(left * left)
             }
             engine.pause()
-            engine.seek(to: 0)
+            engine.seek(to: target)
             engine.setOutputVolume(1)
             refresh()
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
             engine.play()
-        } else {
+        } else if target == 0 {
             // Paused, there is nothing to fade: the song starts from its beginning at once.
             engine.seek(to: 0)
             engine.play()
+        } else {
+            // Stems that arrive while paused move the song back to where they were asked for, and it stays paused.
+            engine.seek(to: target)
         }
         startingOver = false
         startOverTask = nil
@@ -524,6 +538,8 @@ final class Player {
             model?.sendToMac(.play)
             return
         }
+        // A restart for the stems that was stopped: they come in where the song plays instead.
+        if engine.stemsArrivedAt != nil { engine.seek(to: engine.currentTime) }
         if !engine.isPlaying { engine.play() }
         refresh()
     }
@@ -572,8 +588,34 @@ final class Player {
 
     var vocalsOff: Bool { (volumes[.vocals] ?? 1) < 0.01 }
 
+    /// The vocals are turned off and the singing has stopped, so the Vocals button can show it.
+    var vocalsSilenced: Bool {
+        guard vocalsOff else { return false }
+        if case .separating = stemsState { return !streaming && engine.stemsHeard }
+        return stemsState == .ready || streaming
+    }
+
     /// Turns the vocals off or on (the dock's Vocals button, CarPlay's Vocals button).
-    func toggleVocals() { setVolume(vocalsOff ? 1 : 0, of: .vocals) }
+    func toggleVocals() {
+        if !vocalsOff { restartsFromBeginning = false }
+        setVolume(vocalsOff ? 1 : 0, of: .vocals)
+    }
+
+    /// Turns the vocals off and starts the song from its beginning without them, with the fade of From the start: at
+    /// once when the stems are there, or once they are all separated (a long press on Vocals).
+    func vocalsOffFromBeginning() {
+        guard song != nil else { return }
+        if !vocalsOff { setVolume(0, of: .vocals) }
+        if streaming {
+            fromTheStart()
+            return
+        }
+        if stemsState == .ready {
+            restart(at: 0)
+        } else {
+            restartsFromBeginning = true
+        }
+    }
 
     /// Solo one instrument, or bring them all back if it already plays alone.
     func solo(_ stem: Stem) {
@@ -734,6 +776,14 @@ final class Player {
             duration = engine.duration
         }
         stemsState = engine.stemsState
+        // The stems of the moment that played when the instruments changed are there: instead of a backspin, the song
+        // fades out and starts again from that moment, or from its beginning after a long press on Vocals once every
+        // stem is separated.
+        if !streaming, !startingOver, let arrived = engine.stemsArrivedAt, !restartsFromBeginning || stemsState == .ready {
+            let target = restartsFromBeginning ? 0 : max(0, arrived)
+            restartsFromBeginning = false
+            restart(at: target)
+        }
         // The Mac separates the song that it plays, after a tap on Vocals.
         if streaming, let separating = model?.macPlayback?.separating { stemsState = .separating(progress: separating) }
         // A Mac that separates, also after the iPhone failed and the retry went to the Mac.

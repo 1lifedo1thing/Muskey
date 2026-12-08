@@ -52,6 +52,11 @@ protocol AudioEngine: AnyObject {
     func waveform(of stem: Stem, bins: Int) async -> [Float]
     /// The rewind effect of the Mac's karaoke start-over: a backspin to 0, then play.
     func rewindToStart()
+    /// The moment that played when the instruments were first changed, once its stems are there and the song still
+    /// plays as it was: the player fades out and starts again from it. Nil otherwise.
+    var stemsArrivedAt: TimeInterval? { get }
+    /// The output plays the stems, so a change of the instruments is heard.
+    var stemsHeard: Bool { get }
     /// Volume of the whole output, 0…1, for the fade of From the start.
     func setOutputVolume(_ volume: Float)
     /// Uses stems that came from the Mac (the stems cache format of the Mac's StemsCache.swift) for the loaded song.
@@ -271,4 +276,9 @@ protocol MicRecorder: AnyObject {
     func start() throws
     /// Stops and returns the recorded file in Muskey/Recordings.
     func stop() async throws -> URL
+}
+
+extension AudioEngine {
+    var stemsArrivedAt: TimeInterval? { nil }
+    var stemsHeard: Bool { stemsState == .ready }
 }

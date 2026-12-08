@@ -365,6 +365,13 @@ final class LiveEngine: AudioEngine {
         }
     }
 
+    var stemsArrivedAt: TimeInterval? {
+        let state = core.state
+        return state.stemsArrived != 0 ? state.stemsAwaitedFrame / engineRate : nil
+    }
+
+    var stemsHeard: Bool { core.state.stemsPlaying != 0 }
+
     func rewindToStart() {
         guard song != nil else { return }
         me_rewind(core.pointer, 0)
