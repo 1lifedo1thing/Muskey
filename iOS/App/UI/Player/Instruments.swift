@@ -72,6 +72,14 @@ private struct StemCircle: View {
         let arc = Color(Theme.oklch(0.72, 0.14, stem.hue))
         VStack(spacing: 3) {
             ZStack {
+                // The glow sits under the volume ring, so the ring stays crisp, and moves with the orb.
+                if !muted {
+                    // The levels only run while the dock is open, since the closed dock keeps the circles out of sight.
+                    LevelGlow(stem: stem, color: tone(dark: dark), volume: volume, live: player.isPlaying && model.dockOpen)
+                        .frame(width: 35, height: 35)
+                        .scaleEffect(adjusting ? 1.06 : 1)
+                        .offset(y: adjusting ? -2 : 0)
+                }
                 Circle()
                     .trim(from: 0, to: 0.75)
                     .stroke(Theme.ink.opacity(0.1), style: StrokeStyle(lineWidth: 3, lineCap: .round))
@@ -83,14 +91,11 @@ private struct StemCircle: View {
                     .animation(.snappy(duration: 0.15), value: volume)
                 HundredTick()
                     .stroke(Theme.ink.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                // The levels only run while the dock is open, since the closed dock keeps the circles out of sight.
-                if !muted, player.isPlaying, model.dockOpen {
-                    LevelHalo(stem: stem, color: arc)
-                }
-                disc(muted: muted, dark: dark)
+                disc(volume: volume, muted: muted, dark: dark)
                     .scaleEffect(adjusting ? 1.06 : 1)
                     .offset(y: adjusting ? -2 : 0)
             }
+            .animation(.easeOut(duration: 0.15), value: muted)
             .padding(3)
             .frame(width: 48, height: 48)
             Text(name(volume: volume, muted: muted, adjusting: adjusting))
@@ -119,9 +124,15 @@ private struct StemCircle: View {
         return stem.name
     }
 
-    private func disc(muted: Bool, dark: Bool) -> some View {
-        let background = Color(dark ? Theme.oklch(0.47, 0.085, stem.hue) : Theme.oklch(0.88, 0.08, stem.hue))
-        let glyph = Color(dark ? Theme.oklch(0.9, 0.07, stem.hue) : Theme.oklch(0.45, 0.11, stem.hue))
+    /// The orb's calm tone of the instrument's hue, lit from inside while it plays.
+    private func tone(dark: Bool) -> Color {
+        Color(dark ? Theme.oklch(0.56, 0.065, stem.hue) : Theme.oklch(0.8, 0.06, stem.hue))
+    }
+
+    /// An instrument that plays is a lit orb, dimmer the more it is turned down and brighter above 100%. One that is
+    /// off is an unlit disc with red stripes.
+    private func disc(volume: Float, muted: Bool, dark: Bool) -> some View {
+        let glyph = Color(dark ? Theme.oklch(0.97, 0.015, stem.hue) : Theme.oklch(0.36, 0.07, stem.hue))
         return ZStack {
             if muted {
                 Circle().fill(Theme.fill)
@@ -138,10 +149,11 @@ private struct StemCircle: View {
                 .clipShape(.circle)
                 Circle().strokeBorder(Theme.failed.opacity(0.28), lineWidth: 2)
             } else {
-                Circle().fill(background)
+                Orb(color: tone(dark: dark), light: Double(volume), pressed: press != nil)
+                    .animation(.snappy(duration: 0.15), value: volume)
             }
             Image(systemName: stem.symbol)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(muted ? Theme.muted.opacity(0.5) : glyph)
         }
         .frame(width: 35, height: 35)
@@ -220,19 +232,19 @@ private struct HundredTick: Shape {
     }
 }
 
-/// The instrument's live level, as a soft halo that breathes behind its circle.
-private struct LevelHalo: View {
+/// The glow of the instrument's orb, as bright as its volume. While the song plays, it breathes with the instrument's
+/// live level.
+private struct LevelGlow: View {
     @Environment(AppModel.self) private var model
     let stem: Stem
     let color: Color
+    let volume: Float
+    let live: Bool
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
-            let level = CGFloat(model.player.engine.stemLevel(stem))
-            Circle()
-                .fill(color.opacity(0.55 * Double(level)))
-                .frame(width: 35 + 6 * level, height: 35 + 6 * level)
-                .blur(radius: 2)
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !live)) { _ in
+            let level = live ? Double(model.player.engine.stemLevel(stem)) : 0.7
+            OrbGlow(color: color, light: Double(volume) * (0.5 + 0.7 * level), radius: 9)
         }
         .allowsHitTesting(false)
     }

@@ -200,9 +200,9 @@ private struct Transport: View {
                         .foregroundStyle(Color(Theme.honeyInk))
                         .contentTransition(.symbolEffect(.replace))
                         .frame(width: 56, height: 56)
-                        .background(Color(Theme.honey), in: .circle)
                 }
-                .buttonStyle(PressStyle())
+                // Busy while a Mac's song is copied before it can play.
+                .buttonStyle(OrbStyle(color: Color(Theme.honey), busy: player.activity.map { !$0.failed } ?? false))
                 .disabled(player.song == nil)
                 .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
                 .accessibilityIdentifier("playButton")
