@@ -538,6 +538,16 @@ extension WebRemote {
         let warm: Bool
         /// Seconds that loading the models took before a separation, when they weren't loaded. Nil before the first.
         let startup: Double?
+        /// Seconds of audio heard in each second of work for the iPhone's notes and lyrics timing, learned from the last
+        /// jobs. Nil before the first.
+        let notes: Double?
+        let lyrics: Double?
+        /// The models are on the Mac: the separation, the notes and the lyrics timing.
+        let stemsModel: Bool
+        let notesModel: Bool
+        let lyricsModel: Bool
+        /// The Mac transcribes notes or fits lyrics for an iPhone now.
+        let working: Bool
     }
 
     nonisolated static func hello() -> Hello {
@@ -548,6 +558,8 @@ extension WebRemote {
         return Hello(id: macID, name: computerName, version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
                      addresses: addresses.map(\.address), tailscale: tailscale, https: tailscale != nil, syncFolder: WebSync.folder?.lastPathComponent,
                      compute: Compute(stems: learned?.speed, runs: learned?.runs ?? 0, busy: StemsSpeed.busy, warm: StemsSpeed.warm,
-                                      startup: StemsSpeed.coldStartup))
+                                      startup: StemsSpeed.coldStartup, notes: WorkSpeed.learned(.notes), lyrics: WorkSpeed.learned(.lyrics),
+                                      stemsModel: StemModel.installed, notesModel: Dettato.installed, lyricsModel: AlignerModel.installed,
+                                      working: WorkSpeed.working))
     }
 }

@@ -644,6 +644,30 @@ struct WebNotes: Encodable {
                 try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
                 return .text(error.localizedDescription, status: 409)
             }
+        case "api/notes", "api/lyrics":
+            // The iPhone app has the Mac transcribe an instrument of a song, or find the lines of its lyrics in the
+            // vocals, for a song of the folders or one that the iPhone sent before. The result is the job's file.
+            guard request.method == "POST", parts.count == 2 else { return .notFound }
+            guard let body = try? JSONDecoder().decode(WebWork.self, from: request.body) else { return .text("Unreadable request", status: 400) }
+            let work: PhoneWork
+            if parts[1] == "notes" {
+                guard let stem = Stem.allCases.first(where: { $0.name.lowercased() == body.stem }) else { return .text("No instrument", status: 400) }
+                if let from = body.from, let to = body.to, !(from.isFinite && to.isFinite && from >= 0 && to > from) { return .text("No part", status: 400) }
+                work = .notes(stem, body.from.flatMap { from in body.to.map { from ... $0 } })
+            } else {
+                guard let lines = body.lines, !lines.isEmpty, lines.count < 2000 else { return .text("No lyrics", status: 400) }
+                work = .lyrics(lines)
+            }
+            let path: String?
+            if let song = body.song {
+                path = await shared.libraryFile(song)
+            } else if let hash = Self.separationHash(body.hash) {
+                path = Self.separationUpload(hash)?.path
+            } else {
+                return .text("No song", status: 400)
+            }
+            guard let path else { return .text("Send the song", status: 404) }
+            return json(WebJob(await MainActor.run { CLIService.shared.work(work, path: path) }))
         case "api/job" where reads:
             guard let id else { return .notFound }
             return json(WebJob(await MainActor.run { CLIService.shared.handle(CLIRequest(command: .job, job: id)) }))
@@ -845,6 +869,17 @@ struct WebNotes: Encodable {
     }
 
     /// A job as the page reads it: the file is named by the job, never by its path.
+    /// `POST /api/notes` and `/api/lyrics`: the song by its id or by the hash of a song that the iPhone sent, and the
+    /// instrument and part, or the lines of lyrics.
+    struct WebWork: Decodable {
+        let song: String?
+        let hash: String?
+        let stem: String?
+        let from: Double?
+        let to: Double?
+        let lines: [String]?
+    }
+
     struct WebJob: Encodable {
         let error: String?
         let message: String?

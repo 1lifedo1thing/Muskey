@@ -75,6 +75,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
     /// Separates the songs that the iPhone app asks for, one at a time.
     private let phoneStems = StemsCacheBuilder()
     private var phoneJob: (job: CLIJob, path: String)?
+    private var workJob: (job: CLIJob, key: String)?
 
     /// Opens the message port on the main run loop. The requests are answered at once: the work of a job goes on
     /// after the answer, and the tool asks how it goes.
@@ -152,6 +153,130 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
         builder.start(path)
         return job.response
     }
+
+    /// Notes or a lyrics fit for the iPhone app, from the song's stems. The job's file is the result as JSON. The Mac
+    /// does one of these at a time and refuses another one meanwhile, so that the iPhone does that one itself. The
+    /// same work asked again while it runs gets the running job.
+    func work(_ work: PhoneWork, path: String) -> CLIResponse {
+        jobs = jobs.filter { $0.value.finishedAt.map { Date().timeIntervalSince($0) < 600 } ?? true }
+        guard work.installed else { return CLIResponse(error: "The Mac doesn't have the models for this", done: true) }
+        let key = path + "\n" + work.key
+        if let running = workJob, !running.job.done {
+            return running.key == key ? running.job.response : CLIResponse(error: "busy", done: true)
+        }
+        let job = CLIJob()
+        jobs[job.id] = job
+        workJob = (job, key)
+        job.step = work.step
+        job.progress = 0
+        WorkSpeed.working = true
+        job.onEnd = { WorkSpeed.working = false }
+        let stop = StopFlag()
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let out = try await runWork(work, path: path, job: job, stop: stop)
+                job.output = out.path
+                job.step = nil
+                job.progress = 1
+                job.finish()
+            } catch is CancellationError {
+                job.fail("Stopped")
+            } catch {
+                log.error("cli: the iPhone's \(work.step.lowercased(), privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                job.fail(error.localizedDescription)
+            }
+        }
+        job.onCancel = {
+            stop.set()
+            task.cancel()
+        }
+        log.info("cli: \(work.step.lowercased(), privacy: .public) for the iPhone, job \(job.id, privacy: .public)")
+        return job.response
+    }
+
+    private struct WorkFailure: LocalizedError {
+        let errorDescription: String?
+        init(_ text: String) { errorDescription = text }
+    }
+
+    private func runWork(_ work: PhoneWork, path: String, job: CLIJob, stop: StopFlag) async throws -> URL {
+        let folder = CLIWriter.folder.appending(path: job.id)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Notes of the whole song that the notes window or an earlier job kept need no stems, and a loop is cut from them.
+        if case let .notes(stem, range) = work, let kept = NotesStore.load(path: path, stem: stem) {
+            let notes = range.map { NotesPipeline.notes(kept.notes, in: $0) } ?? kept.notes
+            log.info("cli: the notes of the \(stem.name.lowercased(), privacy: .public) were kept")
+            return try write(notes, to: folder)
+        }
+        let cache = try await stems(forWork: path, job: job)
+        try Task.checkCancellation()
+        job.step = work.step
+        job.progress = 0
+        let duration = Double(cache.frames) / StemsCache.rate
+        let started = Date()
+        switch work {
+        case let .notes(stem, range):
+            guard stem != .drums else { return try write([], to: folder) }
+            let heard = range.map { max(0, $0.lowerBound - NotesPipeline.regionContext) ... min(duration, $0.upperBound + NotesPipeline.regionContext) }
+            let found = try await Task.detached(priority: .userInitiated) { () throws -> [TranscribedNote] in
+                let audio = Dettato.resample(NotesPipeline.stemSamples(cache, stem: stem, range: heard), from: StemsCache.rate)
+                return try Dettato.transcribe(audio, program: stem.program, progress: { fraction in
+                    Task { @MainActor in job.progress = fraction }
+                }, stop: { stop.isSet })
+            }.value
+            try Task.checkCancellation()
+            let seconds = Date().timeIntervalSince(started)
+            let length = heard.map { $0.upperBound - $0.lowerBound } ?? duration
+            WorkSpeed.record(.notes, audio: length, seconds: seconds)
+            log.info("cli: \(found.count) notes of the \(stem.name.lowercased(), privacy: .public) in \(String(format: "%.1f", seconds), privacy: .public) s")
+            guard let range, let heard else { return try write(found, to: folder) }
+            let shifted = found.map { TranscribedNote(start: $0.start + heard.lowerBound, end: $0.end + heard.lowerBound, pitch: $0.pitch, program: $0.program, drum: $0.drum) }
+            return try write(NotesPipeline.notes(shifted, in: range), to: folder)
+        case let .lyrics(lines):
+            job.progress = nil
+            let outcome = try await Task.detached(priority: .userInitiated) {
+                try LyricsFit.fit(lines, vocals: NotesPipeline.stemSamples(cache, stem: .vocals), rate: StemsCache.rate, stop: { stop.isSet })
+            }.value
+            guard let outcome else { throw CancellationError() }
+            let seconds = Date().timeIntervalSince(started)
+            WorkSpeed.record(.lyrics, audio: duration, seconds: seconds)
+            log.info("cli: \(outcome.starts.count) of \(outcome.sung) lines of lyrics found in \(String(format: "%.1f", seconds), privacy: .public) s")
+            let found = outcome.starts.sorted { $0.key < $1.key }
+            let fit = PhoneLyricsFit(lines: found.map(\.key), starts: found.map(\.value), sung: outcome.sung, usable: outcome.usable)
+            let out = folder.appending(path: "lyrics.json")
+            try JSONEncoder().encode(fit).write(to: out)
+            return out
+        }
+    }
+
+    private func write(_ notes: [TranscribedNote], to folder: URL) throws -> URL {
+        let out = folder.appending(path: "notes.json")
+        let sent = notes.filter { !$0.drum }.map { PhoneNotes.Note(pitch: $0.pitch, start: max(0, $0.start), duration: max(0, $0.end - $0.start)) }
+        try JSONEncoder().encode(PhoneNotes(notes: sent)).write(to: out)
+        return out
+    }
+
+    /// The song's stems from the cache, or from a separation for the iPhone, which this job joins when it runs for the
+    /// same song already. Its progress shows as this job's.
+    private func stems(forWork path: String, job: CLIJob) async throws -> StemsCache {
+        if let cache = StemsCache.open(for: path) { return cache }
+        job.step = "Separating instruments"
+        job.progress = 0
+        let started = separate(path)
+        if let error = started.error { throw WorkFailure(error) }
+        guard let id = started.job, let separation = jobs[id] else { throw WorkFailure("The instruments couldn't be separated") }
+        while !separation.done {
+            try await Task.sleep(for: .milliseconds(500))
+            job.progress = separation.progress
+        }
+        if let error = separation.response.error { throw WorkFailure(error) }
+        guard let cache = StemsCache.open(for: path) else { throw WorkFailure("The instruments couldn't be separated") }
+        return cache
+    }
+
+    /// The Mac transcribes notes or fits lyrics for the iPhone now.
+    var working: Bool { workJob.map { !$0.job.done } ?? false }
 
     /// The file that a write job made, which stays in its folder of the cache for a week, after the job is forgotten.
     func output(of id: String) -> String? {
