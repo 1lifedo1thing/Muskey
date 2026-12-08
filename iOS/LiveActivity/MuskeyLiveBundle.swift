@@ -64,7 +64,7 @@ private struct FamilyView: View {
 
     var body: some View {
         switch family {
-        case .small: LiveLyricsView(state: state, size: .small).padding(10)
+        case .small: LiveLyricsView(state: state, size: .small)
         default: LiveLyricsView(state: state, size: .medium)
         }
     }

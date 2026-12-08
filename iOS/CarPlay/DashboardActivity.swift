@@ -75,7 +75,7 @@ final class DashboardActivity {
     static func state(_ model: AppModel) -> LiveLyricsAttributes.ContentState {
         let player = model.player
         let cursor = model.lyricsCursor
-        return .init(line: cursor.current ?? "", next: cursor.next ?? "",
+        return .init(line: cursor.current ?? "", next: cursor.next ?? "", later: cursor.later,
                      shift: player.semitones == 0 ? "" : FifthsRing.label(ofShift: player.semitones),
                      playing: player.isPlaying, title: player.song?.title ?? "", artist: player.song?.artist ?? "")
     }

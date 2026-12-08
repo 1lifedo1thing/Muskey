@@ -7,6 +7,8 @@ struct LiveLyricsAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         var line: String
         var next: String
+        /// The lines after `next`, shown under it when the CarPlay Dashboard has room for them.
+        var later: [String] = []
         /// Key shift label, like "+2", empty at 0.
         var shift: String
         var playing: Bool

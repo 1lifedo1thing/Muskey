@@ -69,34 +69,62 @@ struct LiveLyricsView: View {
             }
             .padding(16)
         case .small:
-            // The small family has room for two lines of the line being sung or one line and the next one. A line cut
-            // off halfway can't be read at a glance, so the next line is the one that gives way.
+            // The Dashboard draws this at 240×100, 240×78 or 170×78 points, depending on the car. The line being sung
+            // stays whole. The first layout that fits wins: three lines to come before two, and the smaller text
+            // before fewer lines, so every size shows at least two lines to come.
+            let lines = LiveLyricsLines(state)
             ViewThatFits(in: .vertical) {
-                small(text, showsNext: true)
-                small(text, showsNext: false)
+                small(lines, coming: 3, compact: false)
+                small(lines, coming: 3, compact: true)
+                small(lines, coming: 2, compact: false)
+                small(lines, coming: 2, compact: true)
+                small(lines, coming: 1, compact: true)
+                small(lines, coming: 0, compact: true)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
         }
     }
 
-    private func small(_ text: LiveLyricsText, showsNext: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                ShiftPill(shift: state.shift, fontSize: 12)
-                Spacer(minLength: 0)
-                PlayStateGlyph(playing: state.playing, size: 12)
+    private func small(_ lines: LiveLyricsLines, coming count: Int, compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 1 : 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(lines.lead)
+                    .font(.system(size: compact ? 14 : 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(LivePalette.ink)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                ShiftPill(shift: state.shift, fontSize: 11)
+                if !state.playing { PlayStateGlyph(playing: false, size: 11) }
             }
-            Text(text.primary)
-                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                .foregroundStyle(LivePalette.ink)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            if showsNext, !text.secondary.isEmpty {
-                Text(text.secondary)
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
+            ForEach(Array(lines.coming.prefix(count).enumerated()), id: \.offset) { index, line in
+                Text(line)
+                    .font(.system(size: compact ? 12 : 13, weight: .medium, design: .rounded))
                     .foregroundStyle(LivePalette.muted)
+                    .opacity(index == 0 ? 1 : 0.75)
                     .lineLimit(1)
             }
+        }
+    }
+}
+
+/// The lines of the small family, top to bottom: the line being sung, then the lines after it. Before the first line
+/// and during a break the song's title leads the lines to come; a song without lyrics shows its title and artist.
+struct LiveLyricsLines {
+    var lead: String
+    var coming: [String]
+
+    init(_ state: LiveLyricsAttributes.ContentState) {
+        let upcoming = ([state.next] + state.later).filter { !$0.isEmpty }
+        if !state.line.isEmpty {
+            lead = state.line
+            coming = upcoming
+        } else {
+            lead = state.title
+            coming = upcoming.isEmpty ? [state.artist].filter { !$0.isEmpty } : upcoming
         }
     }
 }
