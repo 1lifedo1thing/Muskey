@@ -375,6 +375,8 @@ final class Player {
         // Another album, artist or folder starts without the songs queued before it, which would otherwise take over as
         // soon as its first song ends. The next song of the same album keeps the Queue.
         if context.startsAfresh, context != self.context, !library.queueIDs.isEmpty { library.queueIDs = [] }
+        // A song played from further down the Queue skips the songs before it, which leave the Queue.
+        if context == .queue, let i = library.queueIDs.firstIndex(of: song.id), i > 0 { library.queueIDs.removeFirst(i) }
         self.song = song
         self.context = context
         model?.voice.songChanged(song)

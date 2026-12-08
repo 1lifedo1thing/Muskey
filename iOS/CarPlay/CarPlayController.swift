@@ -16,6 +16,9 @@ final class CarPlayController: NSObject {
     private(set) var queueTemplate: CPListTemplate?
     private(set) var lyricsTemplate: CPListTemplate?
     private var album: Album?
+    /// The Queue screen's state: rows that a tap removes, and the songs of the last Clear, for Undo.
+    private var queueRemoving = false
+    private var queueCleared: [String]?
     private var lyricsItems: [(line: Int, item: CPListItem)] = []
     private var lyricsSongID: String?
     private var lyricsState: LyricsState?
@@ -211,9 +214,93 @@ final class CarPlayController: NSObject {
     }
 
     func showQueue() {
-        let template = CPListTemplate(title: "Queue", sections: [songsSection(model.library.queue, context: .queue)])
+        queueRemoving = false
+        queueCleared = nil
+        let template = CPListTemplate(title: "Queue", sections: [])
+        template.emptyViewTitleVariants = ["Queue empty"]
         queueTemplate = template
+        updateQueue()
         push(template)
+    }
+
+    /// The Queue's rows and the buttons in its title bar: Remove and Clear, Done while a tap on a row removes it, and Undo
+    /// right after a Clear, until something is queued again.
+    private func updateQueue() {
+        guard let template = queueTemplate else { return }
+        let ids = model.library.queueIDs
+        if !ids.isEmpty { queueCleared = nil }
+        if ids.isEmpty { queueRemoving = false }
+        template.updateSections(ids.isEmpty ? [] : [queueSection(ids)])
+        func button(_ title: String, _ action: @escaping (CarPlayController) -> Void) -> CPBarButton {
+            CPBarButton(title: title) { [weak self] _ in
+                MainActor.assumeIsolated { if let self { action(self) } }
+            }
+        }
+        let buttons: [CPBarButton]
+        if queueCleared != nil {
+            buttons = [button("Undo") { $0.undoClearQueue() }]
+        } else if queueRemoving {
+            buttons = [button("Done") { $0.setQueueRemoving(false) }]
+        } else if ids.isEmpty {
+            buttons = []
+        } else {
+            buttons = [button("Remove") { $0.setQueueRemoving(true) }, button("Clear") { $0.clearQueue() }]
+        }
+        template.trailingNavigationBarButtons = buttons
+    }
+
+    /// One row for each song of the Queue, by its place in the Queue, since a song can be queued twice.
+    private func queueSection(_ ids: [String]) -> CPListSection {
+        let size = CPListItem.maximumImageSize
+        let rows = ids.enumerated().compactMap { index, id in model.library.song(id: id).map { (index, $0) } }
+        let items = rows.prefix(Int(CPListTemplate.maximumItemCount)).map { index, song in
+            let item = songItem(song, detail: song.artist, image: cover(for: song, size: size), context: .queue)
+            let removing = queueRemoving
+            if removing { item.setAccessoryImage(UIImage(systemName: "minus.circle")) }
+            item.handler = { [weak self] _, done in
+                MainActor.assumeIsolated {
+                    if removing { self?.removeFromQueue(at: index, id: song.id) } else { self?.playFromQueue(at: index, song) }
+                }
+                done()
+            }
+            return item
+        }
+        return CPListSection(items: items)
+    }
+
+    /// Plays a song of the Queue. The songs before it are skipped and leave the Queue.
+    func playFromQueue(at index: Int, _ song: Song) {
+        let library = model.library
+        if library.queueIDs.indices.contains(index), library.queueIDs[index] == song.id { library.queueIDs.removeFirst(index) }
+        play(song, context: .queue)
+    }
+
+    func removeFromQueue(at index: Int, id: String) {
+        let library = model.library
+        guard library.queueIDs.indices.contains(index), library.queueIDs[index] == id else { return }
+        library.queueIDs.remove(at: index)
+        updateQueue()
+    }
+
+    func setQueueRemoving(_ on: Bool) {
+        queueRemoving = on
+        updateQueue()
+    }
+
+    func undoClearQueue() {
+        guard let cleared = queueCleared else { return }
+        queueCleared = nil
+        model.library.queueIDs = cleared
+        updateQueue()
+    }
+
+    func clearQueue() {
+        let before = model.library.queueIDs
+        guard !before.isEmpty else { return }
+        model.library.queueIDs = []
+        queueCleared = before
+        queueRemoving = false
+        updateQueue()
     }
 
     private func songsSection(_ songs: [Song], context: PlaybackContext) -> CPListSection {
@@ -348,7 +435,7 @@ final class CarPlayController: NSObject {
             }
         }
         recentsTemplate?.updateSections([songsSection(model.library.recents, context: .recents)])
-        queueTemplate?.updateSections([songsSection(model.library.queue, context: .queue)])
+        updateQueue()
     }
 
     private func dropClosedTemplates() {

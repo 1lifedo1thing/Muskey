@@ -343,6 +343,56 @@ final class CarPlayTests: XCTestCase {
         XCTAssertEqual(model.library.queueIDs, [], "an artist clears it too")
     }
 
+    /// A song played from further down the Queue skips the songs before it, so the song after it plays next.
+    func testPlayingFromTheQueueSkipsTheSongsBeforeIt() async throws {
+        model.library.queueIDs = []
+        model.library.enqueue([songs[4], songs[5], songs[6], songs[7]])
+        await model.player.play(songs[7], context: .queue)
+        XCTAssertEqual(model.library.queueIDs, [songs[7].id])
+        await model.player.next()
+        XCTAssertEqual(model.library.queueIDs, [])
+
+        model.library.enqueue([songs[4], songs[5], songs[6]])
+        controller.showQueue()
+        let queue = try XCTUnwrap(navigation.topTemplate as? CPListTemplate)
+        let rows = queue.sections[0].items.compactMap { $0 as? CPListItem }
+        rows[1].handler?(rows[1]) {}
+        try await waitFor("the second song of the Queue") { model.player.song?.id == songs[5].id }
+        XCTAssertEqual(model.library.queueIDs, [songs[5].id, songs[6].id])
+        await model.player.next()
+        XCTAssertEqual(model.player.song?.id, songs[6].id)
+    }
+
+    /// The Queue in the car has Remove and Clear in its title bar, Done while a tap removes a row, and Undo after Clear.
+    /// CarPlay doesn't let a test press a title bar button, so the test calls what each button calls.
+    func testQueueRemoveAndClearInTheCar() async throws {
+        model.library.queueIDs = []
+        model.library.enqueue([songs[4], songs[5], songs[6]])
+        controller.showQueue()
+        let queue = try XCTUnwrap(navigation.topTemplate as? CPListTemplate)
+        func titles() -> [String] { queue.trailingNavigationBarButtons.compactMap(\.title) }
+        func rows() -> [CPListItem] { queue.sections.first?.items.compactMap { $0 as? CPListItem } ?? [] }
+        XCTAssertEqual(titles(), ["Remove", "Clear"])
+
+        controller.setQueueRemoving(true)
+        XCTAssertEqual(titles(), ["Done"])
+        XCTAssertNotNil(rows()[1].accessoryImage)
+        rows()[1].handler?(rows()[1]) {}
+        XCTAssertEqual(model.library.queueIDs, [songs[4].id, songs[6].id], "a tap removes the row and plays nothing")
+        XCTAssertNotEqual(model.player.song?.id, songs[5].id)
+        XCTAssertEqual(rows().map(\.text), [songs[4].title, songs[6].title])
+        controller.setQueueRemoving(false)
+        XCTAssertEqual(titles(), ["Remove", "Clear"])
+
+        controller.clearQueue()
+        XCTAssertEqual(model.library.queueIDs, [])
+        XCTAssertEqual(titles(), ["Undo"])
+        XCTAssertEqual(queue.emptyViewTitleVariants, ["Queue empty"])
+        controller.undoClearQueue()
+        XCTAssertEqual(model.library.queueIDs, [songs[4].id, songs[6].id])
+        XCTAssertEqual(titles(), ["Remove", "Clear"])
+    }
+
     func testDepthStaysWithinFive() async throws {
         try await playPaperLanterns(at: 13)
         let row = try XCTUnwrap(controller.home.sections[0].items.first as? CPListImageRowItem)
