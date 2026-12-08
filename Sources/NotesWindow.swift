@@ -1436,7 +1436,7 @@ private struct NotesTempoControl: View {
         HStack(spacing: 5) {
             Text("\(Int((model.bpm * model.speed).rounded())) BPM")
             if let change = speedChange {
-                Text(change).foregroundStyle(StripColors.text(model.speed < 1 ? StripColors.down : StripColors.up, colorScheme))
+                Text(change).foregroundStyle(TempoColors.text(slower: model.speed < 1, colorScheme))
             }
         }
         .padding(.horizontal, 15)

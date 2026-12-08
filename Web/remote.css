@@ -23,6 +23,12 @@
     --sage-text: oklch(0.45 0.065 150);
     --blue-tint: oklch(0.74 0.055 245 / 0.2);
     --blue-text: oklch(0.45 0.055 245);
+    /* The Tempo buttons that slow the song down and speed it up, in sRGB with the channels clipped as the iPhone app
+       clips them. */
+    --slower-tint: rgb(141 142 255 / 0.23);
+    --slower-text: rgb(69 34 218);
+    --faster-tint: rgb(255 83 111 / 0.23);
+    --faster-text: rgb(181 0 26);
     --failed: oklch(0.58 0.2 25);
     --failed-text: oklch(0.5 0.2 25);
     --font: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -55,6 +61,10 @@
         --sage-text: oklch(0.85 0.065 150);
         --blue-tint: oklch(0.66 0.055 245 / 0.22);
         --blue-text: oklch(0.85 0.055 245);
+        --slower-tint: rgb(119 115 255 / 0.25);
+        --slower-text: rgb(173 180 255);
+        --faster-tint: rgb(255 49 87 / 0.25);
+        --faster-text: rgb(255 124 145);
         --failed: oklch(0.64 0.2 25);
         --failed-text: oklch(0.78 0.14 25);
         --vinyl: #0b0909;
@@ -244,6 +254,8 @@ button:disabled { cursor: default; }
 }
 .pill.honey { background: var(--honey-tint); color: var(--honey-text); }
 .pill.blue { background: var(--blue-tint); color: var(--blue-text); }
+.pill.slower { background: var(--slower-tint); color: var(--slower-text); }
+.pill.faster { background: var(--faster-tint); color: var(--faster-text); }
 .pill .shift { padding: 0 5px; border-radius: 8px; background: var(--honey); color: var(--honey-ink); font-size: 11px; line-height: 17px; }
 .pill.listening::before {
     content: "";
@@ -551,14 +563,14 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
     font-size: 10px;
     font-weight: 700;
     line-height: 15px;
-    color: oklch(0.42 0.11 var(--hue));
-    background: oklch(0.9 0.07 var(--hue) / 0.62);
+    color: oklch(0.42 calc(0.11 * var(--chroma, 1)) var(--hue));
+    background: oklch(0.9 calc(0.07 * var(--chroma, 1)) var(--hue) / 0.62);
     -webkit-backdrop-filter: blur(6px);
     backdrop-filter: blur(6px);
     box-shadow: 0 0 0 0.5px oklch(0.45 0.11 var(--hue) / 0.25);
 }
 @media (prefers-color-scheme: dark) {
-    .lane-name { color: oklch(0.92 0.07 var(--hue)); background: oklch(0.42 0.085 var(--hue) / 0.62); }
+    .lane-name { color: oklch(0.92 calc(0.07 * var(--chroma, 1)) var(--hue)); background: oklch(0.42 calc(0.085 * var(--chroma, 1)) var(--hue) / 0.62); }
 }
 .transport.unknown .wave, .transport.unknown .clocks { display: none; }
 .playhead { position: absolute; top: -3px; bottom: -3px; left: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--ink); pointer-events: none; will-change: transform; }
@@ -848,15 +860,15 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 /* Tempo: one capsule with steps of 1% and 5% on each side of the tempo, which a slide changes smoothly */
 .wide-step { display: flex; align-items: center; height: 52px; padding: 4px; gap: 3px; border-radius: 18px; background: var(--fill); }
 .wide-step button { flex: 1; height: 44px; border-radius: 14px; font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.wide-step .down { background: var(--blue-tint); color: var(--blue-text); }
-.wide-step .up { background: var(--honey-tint); color: var(--honey-text); }
+.wide-step .down { background: var(--slower-tint); color: var(--slower-text); }
+.wide-step .up { background: var(--faster-tint); color: var(--faster-text); }
 .wide-step button:disabled { opacity: 0.35; }
 .wide-step button:not(:disabled):active { filter: brightness(0.94); }
 .tempo-value { flex: 1.7; height: 44px; display: flex; align-items: baseline; justify-content: center; gap: 4px; padding-top: 9px; border-radius: 14px; touch-action: none; cursor: ew-resize; }
 .tempo-value b { font-size: 24px; font-weight: 850; line-height: 1; font-variant-numeric: tabular-nums; }
 .tempo-value span { font-size: 12px; font-weight: 750; color: color-mix(in srgb, var(--muted) 80%, transparent); }
-.tempo-value[data-tone="blue"] b { color: var(--blue-text); }
-.tempo-value[data-tone="honey"] b { color: var(--honey-text); }
+.tempo-value[data-tone="slower"] b { color: var(--slower-text); }
+.tempo-value[data-tone="faster"] b { color: var(--faster-text); }
 .tempo-value.sliding { background: var(--fill); }
 
 /* Instruments, as the HUD's circles with a volume ring like its halo: a tap mutes, a slide up or down sets the volume */
@@ -865,12 +877,12 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 .stem .vbox { position: relative; width: 48px; height: 48px; display: grid; place-items: center; }
 .stem .vring { position: absolute; inset: 0; overflow: visible; }
 .stem .track { fill: none; stroke: color-mix(in srgb, var(--ink) 10%, transparent); stroke-width: 3; stroke-linecap: round; }
-.stem .arc { fill: none; stroke: oklch(0.72 0.14 var(--hue)); stroke-width: 3; stroke-linecap: round; transition: stroke-width 0.15s; }
+.stem .arc { fill: none; stroke: var(--ring-light); stroke-width: 3; stroke-linecap: round; transition: stroke-width 0.15s; }
 .stem .tick { stroke: color-mix(in srgb, var(--ink) 35%, transparent); stroke-width: 1.5; stroke-linecap: round; }
 /* An instrument that plays is an orb in a calm tone of its hue with the small glow. Its face and glow dim as the volume
    goes down and get brighter above 100%: the script sets --mix, --face and --glow from the volume. */
 .stem .disc {
-    --tone: oklch(0.8 0.06 var(--hue));
+    --tone: var(--tone-light);
     width: 35px;
     height: 35px;
     border-radius: 50%;
@@ -905,7 +917,8 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 .stem.pending .whole, .stem.pending .done { display: inline; }
 .stem.pending .track, .stem.pending .arc, .stem.pending .tick { display: none; }
 @media (prefers-color-scheme: dark) {
-    .stem .disc { --tone: oklch(0.56 0.065 var(--hue)); color: oklch(0.97 0.015 var(--hue)); }
+    .stem .disc { --tone: var(--tone-dark); color: oklch(0.97 0.015 var(--hue)); }
+    .stem .arc { stroke: var(--ring-dark); }
 }
 
 /* Transcribe: a staff or a tab behind the label, whose notes light up as the transcription passes them. Working, the

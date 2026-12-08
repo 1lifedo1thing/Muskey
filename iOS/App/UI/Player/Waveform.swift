@@ -715,12 +715,14 @@ private struct LanePill: View {
 
     var body: some View {
         let dark = scheme == .dark
+        // Vocals and Other share a hue and differ in chroma, so the pill keeps the instrument's chroma.
+        let chroma = stem.tone.dark.c / 0.13
         Text(stem.name)
             .font(Theme.font(10, .bold))
-            .foregroundStyle(Color(dark ? Theme.oklch(0.92, 0.07, stem.hue) : Theme.oklch(0.42, 0.11, stem.hue)))
+            .foregroundStyle(Color(dark ? Theme.oklch(0.92, 0.07 * chroma, stem.hue) : Theme.oklch(0.42, 0.11 * chroma, stem.hue)))
             .padding(.horizontal, 6)
             .frame(height: 15)
-            .background(Color(dark ? Theme.oklch(0.42, 0.085, stem.hue, 0.62) : Theme.oklch(0.9, 0.07, stem.hue, 0.62)), in: .capsule)
+            .background(Color(dark ? Theme.oklch(0.42, 0.085 * chroma, stem.hue, 0.62) : Theme.oklch(0.9, 0.07 * chroma, stem.hue, 0.62)), in: .capsule)
             .background(.ultraThinMaterial, in: .capsule)
             .allowsHitTesting(false)
     }

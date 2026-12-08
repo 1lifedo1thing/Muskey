@@ -22,6 +22,11 @@ enum Theme {
     static let sageText = dynamic(light: oklch(0.45, 0.065, 150), dark: oklch(0.85, 0.065, 150))
     static let blueTint = dynamic(light: oklch(0.74, 0.055, 245, 0.2), dark: oklch(0.66, 0.055, 245, 0.22))
     static let blueText = dynamic(light: oklch(0.45, 0.055, 245), dark: oklch(0.85, 0.055, 245))
+    /// The Tempo buttons that slow the song down and speed it up. The web remote and the Mac HUD use the same colours.
+    static let slowerTint = dynamic(light: oklch(0.74, 0.25, 278, 0.23), dark: oklch(0.66, 0.25, 278, 0.25))
+    static let slowerText = dynamic(light: oklch(0.45, 0.25, 278), dark: oklch(0.85, 0.25, 278))
+    static let fasterTint = dynamic(light: oklch(0.74, 0.24, 18, 0.23), dark: oklch(0.66, 0.24, 18, 0.25))
+    static let fasterText = dynamic(light: oklch(0.45, 0.24, 18), dark: oklch(0.85, 0.24, 18))
     static let failed = dynamic(light: oklch(0.58, 0.2, 25), dark: oklch(0.64, 0.2, 25))
     static let failedText = dynamic(light: oklch(0.5, 0.2, 25), dark: oklch(0.78, 0.14, 25))
 

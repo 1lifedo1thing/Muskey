@@ -9,16 +9,37 @@
     const symbol = (name) => `url(/api/symbol/${name})`;
     const mod = (n, m) => ((n % m) + m) % m;
 
-    // The stems in the order of the HUD, with its symbols and hues.
+    // The stems in the order of the HUD, with its symbols, and the tone of each orb in OKLCH in dark and light mode, as
+    // in the iPhone app and the Mac HUD.
     const STEMS = [
-        { name: "bass", label: "Bass", symbol: "hifispeaker.fill", hue: 70 },
-        { name: "drums", label: "Drums", symbol: "metronome.fill", hue: 45 },
-        { name: "guitar", label: "Guitar", symbol: "guitars.fill", hue: 95 },
-        { name: "piano", label: "Piano", symbol: "pianokeys", hue: 30 },
-        { name: "vocals", label: "Vocals", symbol: "music.mic", hue: 20 },
-        { name: "winds", label: "Winds", symbol: "wind", hue: 82 },
-        { name: "other", label: "Other", symbol: "music.quarternote.3", hue: 58 },
-    ];
+        { name: "bass", label: "Bass", symbol: "hifispeaker.fill", dark: [0.515, 0.217, 42.7], light: [0.865, 0.1996, 42.7] },
+        { name: "drums", label: "Drums", symbol: "metronome.fill", dark: [0.61, 0.126, 36], light: [0.96, 0.1159, 36] },
+        { name: "guitar", label: "Guitar", symbol: "guitars.fill", dark: [0.49, 0.136, 119.2], light: [0.84, 0.1251, 119.2] },
+        { name: "piano", label: "Piano", symbol: "pianokeys", dark: [0.415, 0.15, 275.2], light: [0.765, 0.138, 275.2] },
+        { name: "vocals", label: "Vocals", symbol: "music.mic", dark: [0.68, 0.193, 7.5], light: [1, 0.1776, 7.5] },
+        { name: "winds", label: "Winds", symbol: "wind", dark: [0.53, 0.152, 95.2], light: [0.88, 0.1398, 95.2] },
+        { name: "other", label: "Other", symbol: "music.quarternote.3", dark: [0.56, 0.043, 7.5], light: [0.91, 0.0396, 7.5] },
+    ].map((stem) => ({ ...stem, hue: stem.dark[2] }));
+
+    /// An OKLCH colour as sRGB, with each channel clipped as the iPhone app clips it, so the colours match the app on
+    /// any screen. CSS's oklch() maps a vivid colour into the screen's wider gamut instead.
+    function srgb(l, c, h, alpha = 1) {
+        const a = c * Math.cos((h * Math.PI) / 180), b = c * Math.sin((h * Math.PI) / 180);
+        const l_ = l + 0.3963377774 * a + 0.2158037573 * b, m_ = l - 0.1055613458 * a - 0.0638541728 * b, s_ = l - 0.0894841775 * a - 1.291485548 * b;
+        const L = l_ * l_ * l_, M = m_ * m_ * m_, S = s_ * s_ * s_;
+        const channels = [4.0767416621 * L - 3.3077115913 * M + 0.2309699292 * S, -1.2684380046 * L + 2.6097574011 * M - 0.3413193965 * S, -0.0041960863 * L - 0.7034186147 * M + 1.707614701 * S]
+            .map((x) => { const v = Math.max(0, Math.min(1, x)); return Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055)); });
+        return `rgb(${channels.join(" ")} / ${alpha})`;
+    }
+
+    /// The volume ring: at 100% the palette's ring (lightness 0.67, chroma 0.1), towards a dim grey at 0% and towards
+    /// white with no chroma at 150%. Light mode mirrors the lightness, so a louder ring gets darker there.
+    function ringColor(stem, volume, dark) {
+        const v = Math.min(1.5, Math.max(0, volume));
+        const lightness = v <= 1 ? 0.45 + 0.22 * v : 0.67 + (0.33 * (v - 1)) / 0.5;
+        const chroma = v <= 1 ? 0.05 + 0.05 * v : 0.1 * (1 - (v - 1) / 0.5);
+        return srgb(dark ? lightness : 1.12 - lightness, chroma, stem.hue);
+    }
 
     // MARK: Keys, as DetectedKey names and moves them
 
@@ -542,7 +563,7 @@
             }
             target.append(pill(content, state.shift || state.relative ? "honey" : ""));
         }
-        if (state.bpm) target.append(pill(`${Math.round(state.bpm * state.speed)} BPM`, state.speed < 0.999 ? "blue" : state.speed > 1.001 ? "honey" : ""));
+        if (state.bpm) target.append(pill(`${Math.round(state.bpm * state.speed)} BPM`, state.speed < 0.999 ? "slower" : state.speed > 1.001 ? "faster" : ""));
     }
 
     let nowCover;
@@ -1052,7 +1073,7 @@
     function drawSpeed() {
         const bpm = state?.bpm;
         drawnBPM = bpm ?? null;
-        const tone = speed < 0.999 ? "blue" : speed > 1.001 ? "honey" : "";
+        const tone = speed < 0.999 ? "slower" : speed > 1.001 ? "faster" : "";
         $("speed-reset").hidden = Math.abs(speed - 1) < 0.001;
         const speedPill = $("speed-pill");
         speedPill.hidden = !bpm;
@@ -1352,11 +1373,14 @@
             button.setAttribute("aria-pressed", String(on));
             button.setAttribute("aria-label", `${stem.label} ${Math.round(volume * 100)}%`);
             button.querySelector(".arc").setAttribute("stroke-dasharray", `${(Math.min(1.5, volume) / 1.5) * SWEEP * AROUND} ${AROUND}`);
+            button.style.setProperty("--ring-dark", ringColor(stem, volume, true));
+            button.style.setProperty("--ring-light", ringColor(stem, volume, false));
             // The orb is as lit as the volume: towards an unlit disc below 100%, a brighter centre and glow above it.
             const lit = Math.min(1.5, Math.max(0, volume)), disc = button.querySelector(".disc");
             disc.style.setProperty("--mix", `${(30 * lit).toFixed(1)}%`);
             disc.style.setProperty("--face", `${((0.4 + 0.6 * Math.min(1, lit)) * 100).toFixed(1)}%`);
-            disc.style.setProperty("--glow", `${(50 * lit).toFixed(1)}%`);
+            // The palette doubles the glow of the other orbs.
+            disc.style.setProperty("--glow", `${Math.min(100, 100 * lit).toFixed(1)}%`);
             const percent = button.classList.contains("adjusting") || Math.abs(volume - 1) > 0.001;
             button.querySelector(".name").textContent = percent ? `${Math.round(volume * 100)}%` : stem.label;
         }
@@ -1369,6 +1393,8 @@
         button.className = "stem";
         button.dataset.stem = stem.name;
         button.style.setProperty("--hue", stem.hue);
+        button.style.setProperty("--tone-dark", srgb(...stem.dark));
+        button.style.setProperty("--tone-light", srgb(...stem.light));
         const box = document.createElement("span");
         box.className = "vbox";
         const ring = svgElement("svg", { class: "vring", viewBox: "0 0 48 48", "aria-hidden": "true" });
@@ -1627,6 +1653,8 @@
             pill.className = "lane-name";
             pill.textContent = stem.label;
             pill.style.setProperty("--hue", stem.hue);
+            // Vocals and Other share a hue and differ in chroma, so the pill keeps the instrument's chroma.
+            pill.style.setProperty("--chroma", (stem.dark[1] / 0.13).toFixed(3));
             // Each pill sits at the top of its waveform: the waveforms share the height, with 4 points between them.
             pill.style.top = `calc((100% - ${(rows.length - 1) * 4}px) / ${rows.length} * ${index} + ${index * 4 + 2}px)`;
             return [pill];

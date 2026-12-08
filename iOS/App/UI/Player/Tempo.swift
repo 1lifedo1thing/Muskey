@@ -15,7 +15,7 @@ struct TempoSection: View {
         let player = model.player
         let speed = player.speed
         let bpm = player.bpm
-        let tone: Color? = speed < 0.999 ? Theme.blueText : speed > 1.001 ? Theme.honeyText : nil
+        let tone: Color? = speed < 0.999 ? Theme.slowerText : speed > 1.001 ? Theme.fasterText : nil
         VStack(spacing: 8) {
             HStack {
                 SectionLabel(text: "Tempo")
@@ -36,7 +36,7 @@ struct TempoSection: View {
                             .foregroundStyle(tone ?? Theme.ink)
                             .padding(.horizontal, 9)
                             .frame(height: 24)
-                            .background(speed < 0.999 ? Theme.blueTint : speed > 1.001 ? Theme.honeyTint : Theme.fill, in: .capsule)
+                            .background(speed < 0.999 ? Theme.slowerTint : speed > 1.001 ? Theme.fasterTint : Theme.fill, in: .capsule)
                             .accessibilityIdentifier("speedPill")
                     }
                 }
@@ -76,9 +76,9 @@ struct TempoSection: View {
             Text(percent < 0 ? "−\(-percent)" : "+\(percent)")
                 .font(Theme.font(15, .heavy))
                 .monospacedDigit()
-                .foregroundStyle(percent < 0 ? Theme.blueText : Theme.honeyText)
+                .foregroundStyle(percent < 0 ? Theme.slowerText : Theme.fasterText)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(percent < 0 ? Theme.blueTint : Theme.honeyTint, in: .rect(cornerRadius: 14, style: .continuous))
+                .background(percent < 0 ? Theme.slowerTint : Theme.fasterTint, in: .rect(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .disabled(disabled)

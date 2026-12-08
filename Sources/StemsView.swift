@@ -1,17 +1,29 @@
 import SwiftUI
 
 extension Stem {
-    /// A warm hue for each stem, from rose to gold, which sits with the warm glass and still tells the stems apart.
-    var hue: Double {
+    /// The tone of each stem's circle in OKLCH (lightness, chroma, hue) in dark and light mode. The iPhone app
+    /// (`iOS/App/UI/Player/Instruments.swift`) and the web remote (`Web/remote.js`) use the same values.
+    var tone: (dark: (l: Double, c: Double, h: Double), light: (l: Double, c: Double, h: Double)) {
         switch self {
-        case .vocals: 20
-        case .piano: 30
-        case .drums: 45
-        case .other: 58
-        case .bass: 70
-        case .winds: 82
-        case .guitar: 95
+        case .bass: ((0.515, 0.217, 42.7), (0.865, 0.1996, 42.7))
+        case .drums: ((0.61, 0.126, 36), (0.96, 0.1159, 36))
+        case .guitar: ((0.49, 0.136, 119.2), (0.84, 0.1251, 119.2))
+        case .piano: ((0.415, 0.15, 275.2), (0.765, 0.138, 275.2))
+        case .vocals: ((0.68, 0.193, 7.5), (1, 0.1776, 7.5))
+        case .winds: ((0.53, 0.152, 95.2), (0.88, 0.1398, 95.2))
+        case .other: ((0.56, 0.043, 7.5), (0.91, 0.0396, 7.5))
         }
+    }
+
+    var hue: Double { tone.dark.h }
+
+    /// The volume ring: at 100% the palette's ring (lightness 0.67, chroma 0.1), towards a dim grey at 0% (0.45, 0.05)
+    /// and towards white with no chroma at 150%. Light mode mirrors the lightness, so a louder ring gets darker there.
+    func ring(volume: Double, _ scheme: ColorScheme, opacity: Double = 1) -> Color {
+        let v = min(1.5, max(0, volume))
+        let lightness = v <= 1 ? 0.45 + 0.22 * v : 0.67 + 0.33 * (v - 1) / 0.5
+        let chroma = v <= 1 ? 0.05 + 0.05 * v : 0.1 * (1 - (v - 1) / 0.5)
+        return .oklchSRGB(scheme == .dark ? lightness : 1.12 - lightness, chroma, hue, opacity: opacity)
     }
 
     var symbol: String {
@@ -28,22 +40,28 @@ extension Stem {
 
     /// The ring that pulses with the sound.
     func color(_ scheme: ColorScheme, opacity: Double = 1) -> Color {
-        scheme == .dark ? .oklch(0.74, 0.13, hue, opacity: opacity) : .oklch(0.66, 0.14, hue, opacity: opacity)
+        scheme == .dark ? .oklch(0.74, min(0.2, 0.13 * chroma), hue, opacity: opacity) : .oklch(0.66, min(0.2, 0.14 * chroma), hue, opacity: opacity)
     }
 
-    /// The circle's colour: a calm tone of the stem's hue while it is quiet, which gets more saturated and brighter
+    /// The stem's chroma next to a usual one of 0.13. Vocals and Other share a hue and differ only in chroma, so the
+    /// colours that are drawn from the hue keep it too.
+    private var chroma: Double { tone.dark.c / 0.13 }
+
+    /// The circle's colour: a calmer version of the stem's tone while it is quiet, which reaches the palette's tone
     /// as the stem gets louder (`level` from 0 to 1). Over the loudest fifth it climbs steeply, so the circle flashes
     /// on the peaks.
     func fill(_ scheme: ColorScheme, level: Double) -> Color {
         let level = min(max(level, 0), 1), peak = pow(level, 4)
+        let tone = scheme == .dark ? self.tone.dark : self.tone.light
+        let chroma = tone.c * (0.6 + 0.4 * level)
         return scheme == .dark
-            ? .oklch(0.4 + 0.14 * level + 0.24 * peak, 0.05 + 0.07 * level + 0.05 * peak, hue)
-            : .oklch(0.86 + 0.03 * level + 0.07 * peak, 0.05 + 0.06 * level + 0.07 * peak, hue)
+            ? .oklchSRGB(tone.l - 0.14 + 0.14 * level + 0.2 * peak, chroma + 0.04 * peak, tone.h)
+            : .oklchSRGB(min(1, tone.l - 0.03 + 0.03 * level + 0.06 * peak), chroma + 0.05 * peak, tone.h)
     }
 
     /// The symbol on the circle, a deeper tone of the same hue.
     func ink(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? .oklch(0.9, 0.07, hue) : .oklch(0.45, 0.11, hue)
+        scheme == .dark ? .oklch(0.9, 0.07 * chroma, hue) : .oklch(0.45, min(0.2, 0.11 * chroma), hue)
     }
 }
 
@@ -406,7 +424,7 @@ private struct StemHalo: View {
                         .stroke(stem.color(scheme, opacity: on ? 0.25 + 0.5 * level : 0), lineWidth: 2)
                         .padding((crowded ? -2 - 3 * level : -3 - 5 * level) + (ringShown && !crowded ? ringInset - 1 : 0))
                     if ringShown {
-                        VolumeRing(volume: volume, color: on ? stem.color(scheme, opacity: 0.95) : Color.oklch(scheme == .dark ? 0.68 : 0.6, 0.2, 25, opacity: 0.45),
+                        VolumeRing(volume: volume, color: on ? stem.ring(volume: volume, scheme, opacity: 0.95) : Color.oklch(scheme == .dark ? 0.68 : 0.6, 0.2, 25, opacity: 0.45),
                                    track: palette.ink.opacity(0.12), tick: palette.ink.opacity(0.4), width: crowded ? 2 : 2.5)
                             .padding(ringInset)
                             .transition(.opacity)

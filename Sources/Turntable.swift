@@ -27,6 +27,42 @@ extension Color {
     }
 }
 
+extension Color {
+    /// A colour in OKLCH drawn in sRGB, with each channel clipped as the iPhone app clips it. The instruments and the
+    /// Tempo colours use it to match the iPhone app and the web remote, instead of the more vivid colours that Display
+    /// P3 allows.
+    static func oklchSRGB(_ lightness: Double, _ chroma: Double, _ hue: Double, opacity: Double = 1) -> Color {
+        let a = chroma * cos(hue * .pi / 180), b = chroma * sin(hue * .pi / 180)
+        let l = pow(lightness + 0.3963377774 * a + 0.2158037573 * b, 3)
+        let m = pow(lightness - 0.1055613458 * a - 0.0638541728 * b, 3)
+        let s = pow(lightness - 0.0894841775 * a - 1.2914855480 * b, 3)
+        func encode(_ value: Double) -> Double {
+            let v = min(1, max(0, value))
+            return v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1 / 2.4) - 0.055
+        }
+        return Color(
+            .sRGB,
+            red: encode(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+            green: encode(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+            blue: encode(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s),
+            opacity: opacity
+        )
+    }
+}
+
+/// The Tempo colours for a song slowed down and sped up, as in the iPhone app and the web remote.
+enum TempoColors {
+    static func text(slower: Bool, _ scheme: ColorScheme) -> Color {
+        let (chroma, hue) = slower ? (0.25, 278.0) : (0.24, 18.0)
+        return .oklchSRGB(scheme == .dark ? 0.85 : 0.45, chroma, hue)
+    }
+
+    static func tint(slower: Bool, _ scheme: ColorScheme) -> Color {
+        let (chroma, hue) = slower ? (0.25, 278.0) : (0.24, 18.0)
+        return scheme == .dark ? .oklchSRGB(0.66, chroma, hue, opacity: 0.25) : .oklchSRGB(0.74, chroma, hue, opacity: 0.23)
+    }
+}
+
 /// The colours of the key strip: the selected key, the keys a fourth or a fifth away, the keys a whole step away,
 /// and the ‹ › buttons with the shift under the key, muted blue going down and honey going up.
 struct StripColors {

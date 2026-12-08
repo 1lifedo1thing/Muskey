@@ -502,17 +502,17 @@ struct TempoPill: View {
         .fixedSize()
     }
 
-    /// `0.9×` in blue for slower and in honey for faster, like the shift in the key pill beside it.
+    /// `0.9×` in the Tempo colours for slower and faster, as on the iPhone's Tempo buttons.
     private var speedChip: some View {
-        let hue = speed < 1 ? StripColors.down : StripColors.up
+        let slower = speed < 1
         return Button { step(0) } label: {
             Text(Self.multiplier(speed))
                 .font(.system(size: 9.5, weight: .heavy, design: .rounded))
                 .contentTransition(.numericText(value: speed))
-                .foregroundStyle(StripColors.text(hue, colorScheme))
+                .foregroundStyle(TempoColors.text(slower: slower, colorScheme))
                 .padding(.horizontal, 5)
                 .frame(height: 13)
-                .background(Capsule().fill(StripColors.tint(hue, strong: true, colorScheme)))
+                .background(Capsule().fill(TempoColors.tint(slower: slower, colorScheme)))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)

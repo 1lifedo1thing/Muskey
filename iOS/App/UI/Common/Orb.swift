@@ -53,12 +53,14 @@ struct OrbGlow: View {
     let color: Color
     var light: Double = 1
     let radius: CGFloat
+    /// How strong the glow is: 1 for the play button, 2 for the instruments.
+    var strength: Double = 1
 
     var body: some View {
         ZStack {
             Circle()
                 .fill(color)
-                .shadow(color: color.opacity(0.5 * min(1.5, max(0, light))), radius: radius)
+                .shadow(color: color.opacity(min(1, 0.5 * strength * min(1.5, max(0, light)))), radius: radius)
             Circle().blendMode(.destinationOut)
         }
         .compositingGroup()

@@ -1,17 +1,31 @@
 import SwiftUI
 
 extension Stem {
-    /// The hue of the instrument's circle, as in the HUD and the web remote.
-    var hue: Double {
+    /// The instrument's orb in OKLCH (lightness, chroma, hue) in dark and light mode. The web remote (`Web/remote.js`)
+    /// and the Mac HUD (`Sources/StemsView.swift`) use the same values.
+    var tone: (dark: (l: Double, c: Double, h: Double), light: (l: Double, c: Double, h: Double)) {
         switch self {
-        case .bass: 70
-        case .drums: 45
-        case .guitar: 95
-        case .piano: 30
-        case .vocals: 20
-        case .winds: 82
-        case .other: 58
+        case .bass: ((0.515, 0.217, 42.7), (0.865, 0.1996, 42.7))
+        case .drums: ((0.61, 0.126, 36), (0.96, 0.1159, 36))
+        case .guitar: ((0.49, 0.136, 119.2), (0.84, 0.1251, 119.2))
+        case .piano: ((0.415, 0.15, 275.2), (0.765, 0.138, 275.2))
+        case .vocals: ((0.68, 0.193, 7.5), (1, 0.1776, 7.5))
+        case .winds: ((0.53, 0.152, 95.2), (0.88, 0.1398, 95.2))
+        case .other: ((0.56, 0.043, 7.5), (0.91, 0.0396, 7.5))
         }
+    }
+
+    /// The hue of the instrument, for its orb, its ring and its lane in the waveform.
+    var hue: Double { tone.dark.h }
+
+    /// The volume ring: at 100% the palette's ring (lightness 0.67, chroma 0.1), towards a dim grey at 0% (0.45, 0.05)
+    /// and towards white with no chroma at 150%, in a straight line between those. Light mode mirrors the lightness, so
+    /// a louder ring gets darker on the light background, up to near black at 150%.
+    func ring(volume: Double, dark: Bool) -> UIColor {
+        let v = min(1.5, max(0, volume))
+        let lightness = v <= 1 ? 0.45 + 0.22 * v : 0.67 + 0.33 * (v - 1) / 0.5
+        let chroma = v <= 1 ? 0.05 + 0.05 * v : 0.1 * (1 - (v - 1) / 0.5)
+        return Theme.oklch(dark ? lightness : 1.12 - lightness, chroma, hue)
     }
 
     var symbol: String {
@@ -86,7 +100,7 @@ private struct StemCircle: View {
         let muted = volume < 0.01 && !waiting
         let adjusting = press?.sliding == true
         let dark = scheme == .dark
-        let arc = Color(Theme.oklch(0.72, 0.14, stem.hue))
+        let arc = Color(stem.ring(volume: Double(volume), dark: dark))
         VStack(spacing: 3) {
             ZStack {
                 // The glow sits under the volume ring, so the ring stays crisp, and moves with the orb.
@@ -152,9 +166,10 @@ private struct StemCircle: View {
         return stem.name
     }
 
-    /// The orb's calm tone of the instrument's hue, lit from inside while it plays.
+    /// The orb's tone of the instrument, lit from inside while it plays.
     private func tone(dark: Bool) -> Color {
-        Color(dark ? Theme.oklch(0.56, 0.065, stem.hue) : Theme.oklch(0.8, 0.06, stem.hue))
+        let tone = dark ? stem.tone.dark : stem.tone.light
+        return Color(Theme.oklch(tone.l, tone.c, tone.h))
     }
 
     /// An instrument that plays is a lit orb, dimmer the more it is turned down and brighter above 100%. One that is
@@ -272,7 +287,8 @@ private struct LevelGlow: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: !live)) { _ in
             let level = live ? Double(model.player.engine.stemLevel(stem)) : 0.7
-            OrbGlow(color: color, light: Double(volume) * (0.5 + 0.7 * level), radius: 9)
+            // The palette doubles the glow of the other orbs.
+            OrbGlow(color: color, light: Double(volume) * (0.5 + 0.7 * level), radius: 9, strength: 2)
         }
         .allowsHitTesting(false)
     }
