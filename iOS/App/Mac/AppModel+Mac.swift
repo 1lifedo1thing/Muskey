@@ -10,6 +10,16 @@ extension AppModel {
     /// Where the song that plays on the Mac is, from the Mac's last answer.
     var macPlayback: MacPlayback? { macLink?.playback }
 
+    /// The song's file on the iPhone: a song of the Muskey folder, or the copy of a song of a Mac's folders once it
+    /// arrived. Nil while such a song plays on the Mac or streams ahead of its copy, and for a song of another app.
+    func fileOnPhone(of song: Song) -> URL? {
+        switch song.source {
+        case let .local(path): Library.folder.appendingPathComponent(path)
+        case .mac: mac?.cachedFile(for: song)
+        case .macStream: nil
+        }
+    }
+
     func openMac(_ song: Song, on player: Player) async throws {
         guard let mac else { throw CocoaError(.featureUnsupported) }
         let output = mac.output
@@ -93,6 +103,10 @@ extension AppModel {
         if let loop = player.loop { player.engine.setLoop(loop) }
         if playing { player.engine.play() } else { player.engine.pause() }
         player.refresh()
+        // Lyrics that wait for a timing can be timed with the copy now, unless a Mac times them already.
+        if case .ready(_, _, true) = lyrics, !macLyricsTiming.contains(song.id) {
+            Task { @MainActor in await timeLyrics(song, audio: file) }
+        }
         await macLink?.endStream(pause: true)
     }
 

@@ -45,6 +45,9 @@ enum WorkPlanner {
         var heard: TimeInterval
         /// The size of the song's file, which goes to a Mac that doesn't have the song.
         var bytes: Int64
+        /// False for a song of a Mac's folders that plays on the Mac, or streams before its copy arrives: the iPhone
+        /// can't do the work, and only a Mac that has the song can.
+        var phoneHasFile = true
     }
 
     struct Phone: Equatable, Sendable {
@@ -129,7 +132,7 @@ enum WorkPlanner {
 
     static func phoneEstimate(_ job: Job, phone: Phone) -> Estimate {
         let method = job.kind == .lyrics ? phone.method : .fitVocals
-        guard phone.speed > 0 else { return Estimate(device: .iPhone, total: .infinity, method: method) }
+        guard phone.speed > 0, job.phoneHasFile else { return Estimate(device: .iPhone, total: .infinity, method: method) }
         let heard = job.kind == .lyrics ? job.duration : job.heard
         let wait = method == .fitVocals ? phone.stemsWait : 0
         let work = heard / phone.speed
@@ -139,6 +142,8 @@ enum WorkPlanner {
     static func macEstimate(_ job: Job, mac: Mac) -> Estimate? {
         guard mac.speed > 0, mac.download > 0, !mac.working, !mac.busy || mac.hasStems else { return nil }
         guard mac.hasStems || mac.stemsSpeed > 0 else { return nil }
+        // Without a file on the iPhone, nothing can be sent to a Mac that doesn't have the song.
+        guard job.phoneHasFile || mac.hasSong || mac.hasStems else { return nil }
         let upload = mac.hasSong || mac.hasStems ? 0 : mac.latency + Double(max(0, job.bytes)) / max(1, mac.upload)
         if upload > 0, mac.upload <= 0 { return nil }
         let separation = mac.hasStems ? 0 : mac.startup + job.duration / mac.stemsSpeed

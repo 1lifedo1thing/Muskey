@@ -174,13 +174,12 @@ struct TranscribeButton: View {
     private func start(_ stem: Stem) {
         let player = model.player
         guard let song = player.song else { return }
-        let audio: URL? = switch song.source {
-        case let .local(path): Library.folder.appendingPathComponent(path)
-        case .mac: model.mac?.cachedFile(for: song)
-        case .macStream: nil
+        // A song of a Mac's folders has no file on the iPhone while it plays on the Mac or streams ahead of its copy: a
+        // Mac that has it transcribes it. A song of another app on the Mac has no file anywhere.
+        let audio = model.fileOnPhone(of: song)
+        if audio == nil {
+            guard case .mac = song.source, model.macLink?.macs.isEmpty == false else { return fail(.notCopied, stem: stem) }
         }
-        // A Mac song that streams, or that is still being copied, has no file to hear yet.
-        guard let audio else { return fail(.notCopied, stem: stem) }
         guard let transcriber = model.notes else { return fail(.other("Notes unavailable"), stem: stem) }
         let range = player.loop
         let ui = ui
@@ -198,12 +197,16 @@ struct TranscribeButton: View {
             }
             // A paired Mac transcribes the notes when it gives them sooner, with its progress across the upload, the
             // separation and the transcription. When it fails, the iPhone transcribes them.
-            if let notes = await model.notesFromMac(song, stem: stem, range: range, audio: audio, progress: { progress in
+            let fromMac = await model.notesFromMac(song, stem: stem, range: range, audio: audio, progress: { progress in
                 if ui.transcribe.busy { ui.transcribe = .working(progress) }
-            }) {
-                return show(notes)
-            }
+            })
+            if case let .done(notes) = fromMac { return show(notes) }
             guard !Task.isCancelled else { return }
+            // Without a file the iPhone can't hear the song, unless the copy arrived while the Mac worked.
+            guard let audio = audio ?? model.fileOnPhone(of: song) else {
+                guard model.player.song?.id == song.id else { return }
+                return fail(Self.failureWithoutFile(macFailed: fromMac.failed), stem: stem)
+            }
             if ui.transcribe.busy { ui.transcribe = .working(0) }
             var askedForStems = false
             var stalled = 0
@@ -277,6 +280,12 @@ struct TranscribeButton: View {
         ui.transcribeTask = nil
         ui.transcribe = .failed(failure)
         Haptics.tick()
+    }
+
+    /// The pill for a song that has no file on the iPhone: Retry after a Mac failed, and the wait for the copy when no
+    /// Mac could transcribe it.
+    static func failureWithoutFile(macFailed: Bool) -> TranscribeFailure {
+        macFailed ? .other("Transcribe failed") : .notCopied
     }
 
     /// The reason for the pill: a known one, or the error's text without its full stop.

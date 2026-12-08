@@ -109,6 +109,56 @@ final class WorkPlannerTests: XCTestCase {
         XCTAssertEqual(WorkPlanner.plan(lyrics(), phone: phone, macs: []).device, .iPhone)
     }
 
+    // MARK: No file on the iPhone
+
+    /// A song of a Mac's folders that plays on the Mac, or streams ahead of its copy.
+    private func withoutFile(_ job: WorkPlanner.Job) -> WorkPlanner.Job {
+        var job = job
+        job.phoneHasFile = false
+        return job
+    }
+
+    func testNotesWithoutAFileGoToAMacThatHasTheSong() {
+        // Even an iPhone that would transcribe in 20 s can't hear a song that it doesn't have.
+        let plan = WorkPlanner.plan(withoutFile(notes()), phone: .init(speed: 10, stemsWait: 0), macs: [mac(speed: 2, hasStems: false)])
+        XCTAssertEqual(plan.device, .mac("studio"))
+        XCTAssertEqual(plan.estimate(.iPhone)?.total, .infinity)
+    }
+
+    func testMacWithTheSongCountsNoUpload() {
+        // A slow link doesn't matter: the Mac has the song by its id, and only the notes come back.
+        let plan = WorkPlanner.plan(withoutFile(notes()), phone: .init(speed: 4, stemsWait: 0),
+                                    macs: [mac(hasStems: false, hasSong: true, upload: 1000)])
+        XCTAssertEqual(plan.device, .mac("studio"))
+        XCTAssertEqual(plan.estimate(.mac("studio"))?.upload, 0)
+        XCTAssertGreaterThan(plan.estimate(.mac("studio"))!.separation, 60)
+    }
+
+    func testMacWithoutTheSongCantWorkWithoutAFile() {
+        // Nothing can be sent to it, so no device can do the job.
+        let other = mac("laptop", hasStems: false, hasSong: false)
+        let notesPlan = WorkPlanner.plan(withoutFile(notes()), phone: .init(speed: 4, stemsWait: 0), macs: [other])
+        XCTAssertEqual(notesPlan.device, .iPhone)
+        XCTAssertEqual(notesPlan.estimates.count, 1)
+        XCTAssertEqual(notesPlan.estimate(.iPhone)?.total, .infinity)
+        let lyricsPlan = WorkPlanner.plan(withoutFile(lyrics()), phone: .init(speed: 0, stemsWait: .infinity, method: .heard), macs: [other, mac()])
+        XCTAssertEqual(lyricsPlan.device, .mac("studio"))
+        XCTAssertNil(lyricsPlan.estimate(.mac("laptop")))
+    }
+
+    func testLyricsWithoutAFileGoToTheMac() {
+        // An iPhone with the vocals and a fast fit would win with a file.
+        let phone = WorkPlanner.Phone(speed: 40, stemsWait: 0, method: .fitVocals)
+        XCTAssertEqual(WorkPlanner.plan(lyrics(), phone: phone, macs: [mac(speed: 20)]).device, .iPhone)
+        XCTAssertEqual(WorkPlanner.plan(withoutFile(lyrics()), phone: phone, macs: [mac(speed: 20)]).device, .mac("studio"))
+    }
+
+    func testBusyMacWithoutStemsLeavesNoDeviceWithoutAFile() {
+        let plan = WorkPlanner.plan(withoutFile(notes()), phone: .init(speed: 4, stemsWait: 0), macs: [mac(busy: true, hasStems: false)])
+        XCTAssertEqual(plan.device, .iPhone)
+        XCTAssertFalse(plan.estimate(.iPhone)!.total.isFinite)
+    }
+
     @MainActor func testLyricsOnTheIPhoneByWhatItHasAndTried() {
         let speeds = PhoneWorkSpeed(notes: [], fit: [10], heard: [3])
         XCTAssertEqual(AppModel.lyricsPhone(stems: true, tried: [], aligner: true, speeds: speeds), .init(speed: 10, stemsWait: 0, method: .fitVocals))

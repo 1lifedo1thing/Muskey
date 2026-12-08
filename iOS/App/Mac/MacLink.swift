@@ -696,12 +696,13 @@ final class MacLink: MacService {
             body["song"] = entry.id
             return try await post(path, body, mac: mac)
         }
-        guard let hash, let file else { throw Failure.notAMacSong }
+        guard let hash else { throw Failure.notAMacSong }
         body["hash"] = hash
         do {
             return try await post(path, body, mac: mac)
         } catch Failure.mac("Send the song") {
             // Sending the song starts its separation, which a notes or lyrics job then joins.
+            guard let file else { throw Failure.mac("Send the song") }
             let separation = try await sendForStems(file, hash: hash, mac: mac, progress: uploading)
             return path == "/api/separate" ? separation : try await post(path, body, mac: mac)
         }

@@ -793,17 +793,26 @@ final class AppModel {
         Task {
             let result = await lyricsService.lyrics(for: song, audio: audio)
             if player.song?.id == song.id { lyrics = result }
-            // Lyrics without times show estimated while they are timed by ear, on a Mac when one times them sooner or
-            // better, and on the iPhone otherwise.
             guard case .ready(_, _, true) = result else { return }
-            if let timed = await timeLyricsOnMac(song, audio: audio) {
-                if player.song?.id == song.id { lyrics = timed }
-                return
-            }
-            // While a Mac times them for another play of the song, the iPhone doesn't.
-            guard !macLyricsTiming.contains(song.id), let timed = await lyricsService.timed(for: song, audio: audio) else { return }
-            if player.song?.id == song.id { lyrics = timed }
+            // The copy of a Mac's song can arrive while the lyrics are found.
+            await timeLyrics(song, audio: audio ?? fileOnPhone(of: song))
         }
+    }
+
+    /// Lyrics without times show estimated while they are timed by ear, on a Mac when one times them sooner or better,
+    /// and on the iPhone otherwise. A song of a Mac's folders without a file on the iPhone is timed by a Mac that has
+    /// it.
+    func timeLyrics(_ song: Song, audio: URL?) async {
+        guard let lyricsService else { return }
+        if let timed = await timeLyricsOnMac(song, audio: audio) {
+            if player.song?.id == song.id { lyrics = timed }
+            return
+        }
+        // While a Mac times them for another play of the song, the iPhone doesn't. When the Mac failed, the iPhone
+        // times them with the copy of a Mac's song that arrived in the meantime.
+        guard !macLyricsTiming.contains(song.id), let audio = audio ?? fileOnPhone(of: song),
+              let timed = await lyricsService.timed(for: song, audio: audio) else { return }
+        if player.song?.id == song.id { lyrics = timed }
     }
 
     /// The lyrics line at the current time, and the next one.

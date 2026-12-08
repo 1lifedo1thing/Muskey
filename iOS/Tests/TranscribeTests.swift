@@ -21,6 +21,13 @@ final class TranscribeTests: XCTestCase {
         XCTAssertEqual(TranscribeFailure.other("Dettato returned no maps").text, "Dettato returned no maps")
     }
 
+    /// A Mac's song without a file on the iPhone: Retry after a Mac failed, the wait for the copy when no Mac took it.
+    func testFailuresWithoutAFile() {
+        XCTAssertEqual(TranscribeButton.failureWithoutFile(macFailed: true), .other("Transcribe failed"))
+        XCTAssertEqual(TranscribeButton.failureWithoutFile(macFailed: true).action, "Retry")
+        XCTAssertEqual(TranscribeButton.failureWithoutFile(macFailed: false), .notCopied)
+    }
+
     /// A loop is heard from stems that are still being separated once its part is there; the whole song needs them all.
     func testStemsOfALoopAreFoundBeforeTheWholeSong() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "stems-part-\(UUID().uuidString)")

@@ -14,23 +14,29 @@ extension AppModel {
     private static let forcedWork = ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--work-on=") }.map { String($0.dropFirst(10)) }
 
     /// The notes of one instrument from a Mac, with its progress across the upload, the separation and the
-    /// transcription. Nil when the iPhone transcribes them: the planner picked it, or the Mac failed.
-    func notesFromMac(_ song: Song, stem: Stem, range: ClosedRange<TimeInterval>?, audio: URL,
-                      progress: @escaping @MainActor (Double) -> Void) async -> [Note]? {
-        guard let link = macLink, !link.macs.isEmpty, !player.streaming else { return nil }
+    /// transcription. The iPhone transcribes them when no Mac took the job (the planner picked the iPhone, or no Mac
+    /// can do it) and when the Mac failed. A song of a Mac's folders without a file on the iPhone (`audio` is nil)
+    /// goes to a Mac that has the song, whenever one can do the job.
+    func notesFromMac(_ song: Song, stem: Stem, range: ClosedRange<TimeInterval>?, audio: URL?,
+                      progress: @escaping @MainActor (Double) -> Void) async -> MacWork<[Note]> {
+        guard let link = macLink, !link.macs.isEmpty, audio != nil || Self.inMacFolders(song) else { return .notTaken }
         let duration = player.duration > 0 ? player.duration : song.duration
         let heard = range.map { max(0, $0.lowerBound - LiveNotesTranscriber.context) ... min(duration, $0.upperBound + LiveNotesTranscriber.context) }
         let hash = await hash(of: song, file: audio)
-        let bytes = Self.bytes(of: audio) ?? song.size
-        let job = WorkPlanner.Job(kind: .notes, duration: duration, heard: heard.map { $0.upperBound - $0.lowerBound } ?? duration, bytes: bytes)
-        let onDisk = (heard.map { StemsLookup.file(for: audio, covering: $0) } ?? StemsLookup.file(for: audio)) != nil
-        let stemsWait = onDisk ? 0 : await stemsWait(for: song, needed: job.heard, hash: hash, bytes: bytes)
+        let bytes = audio.flatMap { Self.bytes(of: $0) } ?? song.size
+        let job = WorkPlanner.Job(kind: .notes, duration: duration, heard: heard.map { $0.upperBound - $0.lowerBound } ?? duration, bytes: bytes,
+                                  phoneHasFile: audio != nil)
+        var stemsWait = TimeInterval.infinity
+        if let audio {
+            let onDisk = (heard.map { StemsLookup.file(for: audio, covering: $0) } ?? StemsLookup.file(for: audio)) != nil
+            stemsWait = onDisk ? 0 : await self.stemsWait(for: song, needed: job.heard, hash: hash, bytes: bytes)
+        }
         let phone = WorkPlanner.Phone(speed: Dettato.installed ? PhoneWorkSpeed.load().notesSpeed : 0, stemsWait: stemsWait)
         let candidates = link.workCandidates(for: song, hash: hash, kind: .notes)
         let plan = Self.forced(WorkPlanner.plan(job, phone: phone, macs: candidates.map(\.planner)))
         Self.lastNotesPlan = Self.describe(plan, .notes)
         log.info("notes: \(Self.describe(plan, .notes), privacy: .public)")
-        guard case let .mac(id) = plan.device, let candidate = candidates.first(where: { $0.mac.id == id }), !Task.isCancelled else { return nil }
+        guard case let .mac(id) = plan.device, let candidate = candidates.first(where: { $0.mac.id == id }), !Task.isCancelled else { return .notTaken }
 
         var body: [String: Any] = ["stem": stem.name.lowercased()]
         if let range {
@@ -42,25 +48,28 @@ extension AppModel {
             let data = try await link.work("/api/notes", body, with: candidate, file: audio, progress: Self.weighted(plan.estimate(.mac(id)), progress))
             let notes = try JSONDecoder().decode(MacNotes.self, from: data).notes
             log.info("notes: \(notes.count) from \(candidate.mac.name, privacy: .public) in \(Date().timeIntervalSince(began), format: .fixed(precision: 1)) s, \(plan.estimate(.mac(id))?.total ?? 0, format: .fixed(precision: 1)) s expected")
-            return notes
+            return .done(notes)
         } catch {
             if !Task.isCancelled { log.error("notes: \(candidate.mac.name, privacy: .public) didn't transcribe them: \(error.localizedDescription, privacy: .public)") }
-            return nil
+            return .failed
         }
     }
 
     /// Times lyrics that wait to be timed by ear on a Mac, when the planner picks one. Nil when the iPhone times them:
-    /// the planner picked it, the Mac failed, or the Mac found too few lines.
+    /// the planner picked it, the Mac failed, or the Mac found too few lines. A song of a Mac's folders without a file
+    /// on the iPhone (`audio` is nil) goes to a Mac that has the song, whenever one can time it.
     func timeLyricsOnMac(_ song: Song, audio: URL?) async -> LyricsState? {
-        guard let link = macLink, !link.macs.isEmpty, let lyricsService, let audio, let untimed = lyricsService.untimed(for: song) else { return nil }
+        guard let link = macLink, !link.macs.isEmpty, let lyricsService, audio != nil || Self.inMacFolders(song),
+              let untimed = lyricsService.untimed(for: song) else { return nil }
         // The Mac fits the lyrics on the vocals, which gives the same lines as an earlier fit on the vocals.
         guard !untimed.tried.contains("fit-vocals"), macLyricsTiming.insert(song.id).inserted else { return nil }
         defer { macLyricsTiming.remove(song.id) }
         let duration = song.duration > 0 ? song.duration : player.duration
         let hash = await hash(of: song, file: audio)
-        let bytes = Self.bytes(of: audio) ?? song.size
-        let job = WorkPlanner.Job(kind: .lyrics, duration: duration, heard: duration, bytes: bytes)
-        let phone = Self.lyricsPhone(stems: StemsLookup.file(for: audio) != nil, tried: untimed.tried)
+        let bytes = audio.flatMap { Self.bytes(of: $0) } ?? song.size
+        let job = WorkPlanner.Job(kind: .lyrics, duration: duration, heard: duration, bytes: bytes, phoneHasFile: audio != nil)
+        let phone = audio.map { Self.lyricsPhone(stems: StemsLookup.file(for: $0) != nil, tried: untimed.tried) }
+            ?? WorkPlanner.Phone(speed: 0, stemsWait: .infinity, method: .heard)
         let candidates = link.workCandidates(for: song, hash: hash, kind: .lyrics)
         let plan = Self.forced(WorkPlanner.plan(job, phone: phone, macs: candidates.map(\.planner)))
         Self.lastLyricsPlan = Self.describe(plan, .lyrics)
@@ -108,11 +117,15 @@ extension AppModel {
         return whole
     }
 
-    private func hash(of song: Song, file: URL) async -> String? {
+    private func hash(of song: Song, file: URL?) async -> String? {
         if let hash = song.contentHash { return hash }
         // A song of a Mac's folders is named by its id there, and needs no hash.
-        if case .mac = song.source { return nil }
+        guard let file, !Self.inMacFolders(song) else { return nil }
         return await Task.detached(priority: .userInitiated) { ContentHash.of(file) }.value
+    }
+
+    private static func inMacFolders(_ song: Song) -> Bool {
+        if case .mac = song.source { true } else { false }
     }
 
     private static func bytes(of file: URL) -> Int64? {
@@ -148,6 +161,19 @@ extension AppModel {
                          estimate.download)
         }
         return "on \(plan.device): " + estimates.joined(separator: "; ")
+    }
+}
+
+/// What a Mac did with a job that the iPhone asked for.
+enum MacWork<Result> {
+    /// No Mac took it: the planner picked the iPhone, or no Mac can do it.
+    case notTaken
+    /// A Mac took it and failed, or its job stopped moving.
+    case failed
+    case done(Result)
+
+    var failed: Bool {
+        if case .failed = self { true } else { false }
     }
 }
 

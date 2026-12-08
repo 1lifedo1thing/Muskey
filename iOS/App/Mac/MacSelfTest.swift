@@ -275,6 +275,9 @@ enum MacSelfTest {
             // The same song choice as `stems`, then the notes of `--notes-stem=` (bass by default, of the loop from
             // `--notes-from=` to `--notes-to=` when given), or the lyrics timed by a Mac when the planner picks one.
             // Synced lyrics are made to wait for a timing for the test, and their times are the reference.
+            // `--output=mac` plays a Mac's song on the Mac, with no copy on the iPhone: the notes go to a Mac, and the
+            // play itself times the lyrics.
+            let onMac = value("--output=") == "mac"
             let picked: Song
             if let name = value("--local-song=") {
                 await model.library.scanLocal()
@@ -283,52 +286,83 @@ enum MacSelfTest {
             } else {
                 guard let title = value("--mac-song=") else { throw MacLink.Failure.mac("no --mac-song") }
                 picked = try await song(title, model, link)
-                _ = try await link.copy(picked) { _ in }
+                if onMac { link.output = .mac } else { _ = try await link.copy(picked) { _ in } }
             }
             guard let mac = link.current else { throw MacLink.Failure.noMac }
             _ = await link.probe(mac)
             if model.library.macSongs.isEmpty { await link.refreshSongs() }
-            await model.player.play(picked, context: .single)
-            guard let audio = model.player.engine.songFile else { throw MacLink.Failure.mac("no file for \(picked.title)") }
-            log("playing \(picked.title) file \(audio.lastPathComponent) \(String(format: "%.1f s", picked.duration))")
+            guard let service = model.lyricsService as? LiveLyricsService else { throw MacLink.Failure.mac("no lyrics service") }
+            let key = LyricsCache.key(LiveLyricsService.query(picked))
+            var saved: (entry: LyricsCache.Entry?, kept: Bool) = (nil, false)
+            defer { if saved.kept { service.cache[key] = saved.entry } }
+            var reference: (lines: [LyricLine], estimated: Bool)?
+            func untime() async throws {
+                let state = await service.lyrics(for: picked, audio: nil)
+                guard case let .ready(lines, credit, estimated) = state else { throw MacLink.Failure.mac("no lyrics for \(picked.title)") }
+                log("lyrics \(lines.count) lines from \(credit ?? "-") estimated \(estimated)")
+                reference = (lines, estimated)
+                saved = (service.cache[key], true)
+                service.cache.update(key) { entry in
+                    entry.synced = false
+                    entry.timed = nil
+                    entry.tried = []
+                }
+            }
+            // With the output on the Mac, the play times the lyrics, so they wait for a timing before it.
+            if step == "lyrics", onMac { try await untime() }
             let start = Date()
+            await model.player.play(picked, context: .single)
+            let audio = onMac ? model.fileOnPhone(of: picked) : model.player.engine.songFile
+            if onMac, audio != nil { throw MacLink.Failure.mac("\(picked.title) has a copy on the iPhone") }
+            if !onMac, audio == nil { throw MacLink.Failure.mac("no file for \(picked.title)") }
+            log("playing \(picked.title) file \(audio?.lastPathComponent ?? "none") streaming \(model.player.streaming) output \(link.output) "
+                + String(format: "%.1f s", picked.duration))
             if step == "notes" {
                 let stem = value("--notes-stem=").flatMap { name in Stem.allCases.first { $0.name.lowercased() == name } } ?? .bass
                 let range = value("--notes-from=").flatMap(Double.init).flatMap { from in value("--notes-to=").flatMap(Double.init).map { from ... $0 } }
                 var shown = -1
-                let notes = await model.notesFromMac(picked, stem: stem, range: range, audio: audio) { progress in
+                let outcome = await model.notesFromMac(picked, stem: stem, range: range, audio: audio) { progress in
                     let second = Int(Date().timeIntervalSince(start))
                     if second % 5 == 0, second != shown {
                         shown = second
                         log("\(second) s: " + String(format: "%.2f", progress))
                     }
                 }
+                let notes: [Note]? = if case let .done(notes) = outcome { notes } else { nil }
                 log("plan \(AppModel.lastNotesPlan ?? "-")")
-                log("notes from the Mac \(notes != nil) after " + String(format: "%.1f s", Date().timeIntervalSince(start)) + ": \(notes?.count ?? 0) notes, first "
+                log("notes from the Mac \(notes != nil) (\(outcome.failed ? "failed" : notes == nil ? "not taken" : "done")) after "
+                    + String(format: "%.1f s", Date().timeIntervalSince(start)) + ": \(notes?.count ?? 0) notes, first "
                     + (notes?.prefix(4).map { String(format: "%d@%.2f", $0.pitch, $0.start) }.joined(separator: " ") ?? "-"))
             } else {
-                guard let service = model.lyricsService as? LiveLyricsService else { throw MacLink.Failure.mac("no lyrics service") }
-                let state = await service.lyrics(for: picked, audio: audio)
-                guard case let .ready(lines, credit, estimated) = state else { throw MacLink.Failure.mac("no lyrics for \(picked.title)") }
-                let key = LyricsCache.key(LiveLyricsService.query(picked))
-                let saved = service.cache[key]
-                log("lyrics \(lines.count) lines from \(credit ?? "-") estimated \(estimated)")
-                service.cache.update(key) { entry in
-                    entry.synced = false
-                    entry.timed = nil
-                    entry.tried = []
+                let timed: LyricsState?
+                if onMac {
+                    var shown = -1
+                    let done = await waitUntil(900) {
+                        let second = Int(Date().timeIntervalSince(start))
+                        if second % 10 == 0, second != shown {
+                            shown = second
+                            log("\(second) s: timing on a Mac \(model.macLyricsTiming.contains(picked.id))")
+                        }
+                        if case .ready(_, _, false) = model.lyrics { return true }
+                        return false
+                    }
+                    timed = done ? model.lyrics : nil
+                } else {
+                    try await untime()
+                    timed = await model.timeLyricsOnMac(picked, audio: audio)
                 }
-                defer { service.cache[key] = saved }
-                let timed = await model.timeLyricsOnMac(picked, audio: audio)
                 log("plan \(AppModel.lastLyricsPlan ?? "-")")
                 log("lyrics from the Mac \(timed != nil) after " + String(format: "%.1f s", Date().timeIntervalSince(start)) + " by \(service.cache[key]?.timedBy ?? "-")")
-                if !estimated, case let .ready(found, _, _)? = timed, found.count == lines.count {
+                if let reference, !reference.estimated, case let .ready(found, _, _)? = timed, found.count == reference.lines.count {
                     // How far the fitted times are from the synced ones, over the lines with words.
-                    let gaps = zip(found, lines).filter { !$1.text.trimmingCharacters(in: .whitespaces).isEmpty }.map { abs($0.time - $1.time) }.sorted()
+                    let gaps = zip(found, reference.lines).filter { !$1.text.trimmingCharacters(in: .whitespaces).isEmpty }.map { abs($0.time - $1.time) }
+                        .sorted()
                     let median = gaps.isEmpty ? 0 : gaps[gaps.count / 2]
                     log("against the synced times: median " + String(format: "%.2f s", median) + ", \(gaps.filter { $0 < 1 }.count) of \(gaps.count) lines within 1 s")
                 }
             }
+            // The Mac's speakers stop playing the song.
+            if onMac { await model.endMacStream() }
 
         default:
             throw MacLink.Failure.mac("no step named \(step)")
