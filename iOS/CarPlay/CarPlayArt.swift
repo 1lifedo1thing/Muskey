@@ -31,16 +31,20 @@ enum CarPlayArt {
         }
     }
 
-    /// A cover drawn to fill `size`, cropped to a square.
+    /// A cover drawn to fill `size`, cropped to a square. It is kept as JPEG data, a small part of the memory that its
+    /// pixels take: Home holds a cover for every album.
     static func cover(_ image: UIImage, size: CGSize, scale: CGFloat) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
-        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+        format.opaque = true
+        let drawn = UIGraphicsImageRenderer(size: size, format: format).image { _ in
             let side = min(image.size.width, image.size.height)
             let fit = max(size.width, size.height) / max(side, 1)
             let drawn = CGSize(width: image.size.width * fit, height: image.size.height * fit)
             image.draw(in: CGRect(x: (size.width - drawn.width) / 2, y: (size.height - drawn.height) / 2, width: drawn.width, height: drawn.height))
         }
+        guard let data = drawn.jpegData(compressionQuality: 0.85), let compressed = UIImage(data: data, scale: scale) else { return drawn }
+        return compressed
     }
 
     /// A Now Playing button glyph. CarPlay recolours it, so only its shape matters.

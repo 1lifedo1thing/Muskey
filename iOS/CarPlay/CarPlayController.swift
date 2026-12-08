@@ -1,7 +1,7 @@
 import CarPlay
 import UIKit
 
-/// Muskey's CarPlay screens: Home (Recents and Queue tiles, then album covers under artist names), an album's songs,
+/// Muskey's CarPlay screens: Home (one grid of tiles: Recents, Queue, then every album's cover), an album's songs,
 /// Recents, Queue, Now Playing with the five Muskey buttons, and Lyrics behind Now Playing's Up Next button.
 /// The deepest path is Home, Album, Now Playing, Lyrics: four of the five screens CarPlay allows an audio app.
 @MainActor
@@ -19,12 +19,21 @@ final class CarPlayController: NSObject {
     private var lyricsItems: [(line: Int, item: CPListItem)] = []
     private var lyricsSongID: String?
     private var lyricsState: LyricsState?
+    private var lyricsFirstRow = 0
 
     private var shown: Shown?
     private var watchers: [ChangeWatcher] = []
     private var refreshTask: Task<Void, Never>?
-    private var coverLoads: Set<String> = []
+    /// Covers drawn at the sizes that the screens asked for, by album and size.
     private var covers: [String: UIImage] = [:]
+    /// Covers asked for and not drawn yet, by the same key, and the loads waiting for a turn.
+    private var coverLoads: Set<String> = []
+    private var coverQueue: [(key: String, song: Song, size: CGSize)] = []
+    private var coversLoading = 0
+    /// Albums whose songs have no cover, which show the music note tile.
+    private var noCover: Set<String> = []
+    /// Reads a song's cover: the artwork store's 400 pixel cover, which fits CarPlay's largest tile on a 3x screen.
+    var loadCover: (Song) async -> UIImage?
 
     /// What the screens show from the player, to update only what changed (the player reports ten times a second).
     private struct Shown: Equatable {
@@ -39,6 +48,7 @@ final class CarPlayController: NSObject {
         self.model = model
         self.navigation = navigation
         self.nowPlaying = nowPlaying ?? .shared
+        loadCover = { [artwork = model.artwork] song in await artwork.thumbnail(for: song) }
         super.init()
     }
 
@@ -118,37 +128,56 @@ final class CarPlayController: NSObject {
 
     // MARK: Home
 
+    /// Home is one grid: Recents and Queue, then every album in the songs face's order (artists by name, then their
+    /// albums), so a car screen shows as many covers as fit. CarPlay takes up to `CPMaximumNumberOfGridImages` tiles in
+    /// one image row and wraps them over as many lines as its width needs, so the grid is made of rows of that many
+    /// tiles with no headers between them.
     func homeSections() -> [CPListSection] {
-        let size = CPListImageRowItemImageGridElement.maximumImageSize
-        let recents = CPListImageRowItemImageGridElement(image: CarPlayArt.tile(symbol: "clock.arrow.circlepath", size: size, scale: scale),
-                                                         imageShape: .roundedRectangle, title: "Recents", accessorySymbolName: nil)
-        let queue = CPListImageRowItemImageGridElement(image: CarPlayArt.tile(symbol: "list.bullet", size: size, scale: scale),
-                                                       imageShape: .roundedRectangle, title: "Queue", accessorySymbolName: nil)
-        queue.isEnabled = !model.library.queue.isEmpty
-        let tiles = CPListImageRowItem(text: nil, imageGridElements: [recents, queue], allowsMultipleLines: false)
-        tiles.listImageRowHandler = { [weak self] _, index, done in
-            MainActor.assumeIsolated {
-                if index == 0 { self?.showRecents() } else { self?.showQueue() }
-            }
-            done()
-        }
-        var sections = [CPListSection(items: [tiles])]
+        let tiles: [HomeTile] = [.recents, .queue] + model.library.artists.flatMap(\.albums).map { .album($0) }
         let perRow = max(1, Int(CPMaximumNumberOfGridImages))
-        for artist in model.library.artists {
-            let rows = stride(from: 0, to: artist.albums.count, by: perRow).map { start in
-                let albums = Array(artist.albums[start ..< min(start + perRow, artist.albums.count)])
-                let row = CPListImageRowItem(text: nil, imageGridElements: albums.map(albumElement), allowsMultipleLines: true)
-                row.listImageRowHandler = { [weak self] _, index, done in
-                    MainActor.assumeIsolated {
-                        if albums.indices.contains(index) { self?.showAlbum(albums[index]) }
-                    }
-                    done()
+        let rows = stride(from: 0, to: tiles.count, by: perRow).prefix(Int(CPListTemplate.maximumItemCount)).map { start in
+            let slice = Array(tiles[start ..< min(start + perRow, tiles.count)])
+            let row = CPListImageRowItem(text: nil, imageGridElements: slice.map(homeElement), allowsMultipleLines: true)
+            row.listImageRowHandler = { [weak self] _, index, done in
+                MainActor.assumeIsolated {
+                    if slice.indices.contains(index) { self?.open(slice[index]) }
                 }
-                return row as any CPListTemplateItem
+                done()
             }
-            sections.append(CPListSection(items: rows, header: artist.name, sectionIndexTitle: artist.name.first.map { String($0).uppercased() }))
+            return row as any CPListTemplateItem
         }
-        return Array(sections.prefix(max(1, Int(CPListTemplate.maximumSectionCount))))
+        return [CPListSection(items: rows)]
+    }
+
+    enum HomeTile {
+        case recents, queue
+        case album(Album)
+    }
+
+    private func homeElement(_ tile: HomeTile) -> CPListImageRowItemImageGridElement {
+        let size = CPListImageRowItemImageGridElement.maximumImageSize
+        switch tile {
+        case .recents:
+            return CPListImageRowItemImageGridElement(image: CarPlayArt.tile(symbol: "clock.arrow.circlepath", size: size, scale: scale),
+                                                      imageShape: .roundedRectangle, title: "Recents", accessorySymbolName: nil)
+        case .queue:
+            let queue = CPListImageRowItemImageGridElement(image: CarPlayArt.tile(symbol: "list.bullet", size: size, scale: scale),
+                                                           imageShape: .roundedRectangle, title: "Queue", accessorySymbolName: nil)
+            queue.isEnabled = !model.library.queue.isEmpty
+            return queue
+        case let .album(album):
+            let element = albumElement(album)
+            element.accessibilityLabel = "\(album.title), \(album.artist)"
+            return element
+        }
+    }
+
+    private func open(_ tile: HomeTile) {
+        switch tile {
+        case .recents: showRecents()
+        case .queue: showQueue()
+        case let .album(album): showAlbum(album)
+        }
     }
 
     private func albumElement(_ album: Album) -> CPListImageRowItemImageGridElement {
@@ -230,30 +259,27 @@ final class CarPlayController: NSObject {
 
     // MARK: Lyrics
 
+    /// The song's lines, one row each, from the line before the one being sung. CarPlay gives an audio app no way to
+    /// draw its own screen or to scroll a list, so the list is rebuilt from that row at each new line and moves on with
+    /// the song. It has no header, which would leave room for only a few rows on a car screen.
     func showLyrics() {
         guard model.settings.lyricsScreen, model.player.song != nil else { return }
         if let lyricsTemplate, navigation.templates.contains(where: { $0 === lyricsTemplate }) { return }
-        let template = CPListTemplate(title: "Lyrics", listHeader: lyricsHeader(), sections: [], assistantCellConfiguration: nil)
+        let template = CPListTemplate(title: "Lyrics", sections: [])
         template.emptyViewTitleVariants = ["Lyrics unavailable"]
         lyricsTemplate = template
         reloadLyrics()
         push(template)
     }
 
-    private func lyricsHeader() -> CPListTemplateDetailsHeader {
-        let song = model.player.song
-        let header = CPListTemplateDetailsHeader(thumbnail: CPThumbnailImage(image: cover(for: song, size: thumbnailSize)),
-                                                 title: song?.title, subtitle: song?.artist,
-                                                 bodyVariants: LyricsScreen.headerBody(model.lyricsCursor), actionButtons: [])
-        return header
-    }
-
-    /// Rebuilds the rows for the song's lyrics (a new song, or its lyrics arrived).
+    /// Rebuilds the rows for the song's lyrics: a new song, its lyrics arrived, or a new line started.
     private func reloadLyrics() {
         guard let template = lyricsTemplate else { return }
-        let lines = model.lyrics.lines
         let current = model.lyricsCursor.lineIndex
-        lyricsItems = LyricsScreen.rows(lines).prefix(Int(CPListTemplate.maximumItemCount)).map { row in
+        let rows = LyricsScreen.rows(model.lyrics.lines)
+        let first = LyricsScreen.firstRow(rows, current: current)
+        lyricsFirstRow = first
+        lyricsItems = rows.dropFirst(first).prefix(Int(CPListTemplate.maximumItemCount)).map { row in
             let item = CPListItem(text: row.text, detailText: nil)
             item.isPlaying = row.line == current
             item.playingIndicatorLocation = .leading
@@ -268,15 +294,17 @@ final class CarPlayController: NSObject {
         lyricsState = model.lyrics
         template.showsSpinnerWhileEmpty = model.lyrics == .loading
         template.updateSections(lyricsItems.isEmpty ? [] : [CPListSection(items: lyricsItems.map(\.item))])
-        template.listHeader = lyricsHeader()
     }
 
-    /// Moves the playing mark and the header to the line being sung.
+    /// A new line: the list starts again from the row before it.
     private func updateLyricsLine() {
-        guard let template = lyricsTemplate else { return }
+        guard lyricsTemplate != nil else { return }
         let current = model.lyricsCursor.lineIndex
+        if LyricsScreen.firstRow(LyricsScreen.rows(model.lyrics.lines), current: current) != lyricsFirstRow {
+            reloadLyrics()
+            return
+        }
         for (line, item) in lyricsItems where item.isPlaying != (line == current) { item.isPlaying = line == current }
-        template.listHeader = lyricsHeader()
     }
 
     private func seek(to time: TimeInterval) {
@@ -321,7 +349,6 @@ final class CarPlayController: NSObject {
         }
         recentsTemplate?.updateSections([songsSection(model.library.recents, context: .recents)])
         queueTemplate?.updateSections([songsSection(model.library.queue, context: .queue)])
-        if lyricsTemplate != nil { lyricsTemplate?.listHeader = lyricsHeader() }
     }
 
     private func dropClosedTemplates() {
@@ -339,23 +366,44 @@ final class CarPlayController: NSObject {
     private var thumbnailSize: CGSize { CPThumbnailImage.maximumImageSize(forAspectRatio: 1) }
 
     /// The song's album cover at `size`, or a placeholder while it loads (the lists refresh once it arrives).
+    ///
+    /// Each cover is drawn once per size and kept here, not read again from the artwork store's memory cache: that cache
+    /// holds a dozen large covers, and a grid of every album asks for all of them at once.
     private func cover(for song: Song?, size: CGSize) -> UIImage {
         let placeholder = { CarPlayArt.tile(symbol: "music.note", size: size, scale: self.scale) }
         guard let song else { return placeholder() }
         let key = "\(song.albumID)@\(Int(size.width))x\(Int(size.height))"
         if let image = covers[key] { return image }
-        guard let image = model.artwork.cached(song) else {
-            if coverLoads.insert(song.albumID).inserted {
-                Task { [weak self] in
-                    if await self?.model.artwork.image(for: song) != nil { self?.scheduleRefresh() }
-                }
-            }
-            return placeholder()
+        if !noCover.contains(song.albumID), coverLoads.insert(key).inserted {
+            coverQueue.append((key, song, size))
+            loadCovers()
         }
-        let drawn = CarPlayArt.cover(image, size: size, scale: scale)
-        covers[key] = drawn
-        return drawn
+        return placeholder()
     }
+
+    /// Loads the waiting covers three at a time, so a grid of every album doesn't decode them all at once.
+    private func loadCovers() {
+        while coversLoading < 3, !coverQueue.isEmpty {
+            let job = coverQueue.removeFirst()
+            coversLoading += 1
+            Task { [weak self, loadCover] in
+                let image = await loadCover(job.song)
+                guard let self else { return }
+                coversLoading -= 1
+                coverLoads.remove(job.key)
+                if let image {
+                    covers[job.key] = CarPlayArt.cover(image, size: job.size, scale: scale)
+                    scheduleRefresh()
+                } else {
+                    noCover.insert(job.song.albumID)
+                }
+                loadCovers()
+            }
+        }
+    }
+
+    /// Covers that are loading or waiting, for tests.
+    var coversPending: Int { coverLoads.count }
 }
 
 extension CarPlayController: CPNowPlayingTemplateObserver {

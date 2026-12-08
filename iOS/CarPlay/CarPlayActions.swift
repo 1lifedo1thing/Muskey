@@ -67,21 +67,10 @@ enum LyricsScreen {
         lines.enumerated().compactMap { i, line in LyricsCursor.words(line.text).map { (i, $0, line.time) } }
     }
 
-    /// The header's body: the current line with the next one dimmed under it, then shorter variants for car screens
-    /// that fit less. Before the first line and during a break, the next line shows on its own.
-    static func headerBody(_ cursor: LyricsCursor) -> [NSAttributedString] {
-        let dim: [NSAttributedString.Key: Any] = [.foregroundColor: UIColor.secondaryLabel]
-        switch (cursor.current, cursor.next) {
-        case let (current?, next?):
-            let both = NSMutableAttributedString(string: current + "\n")
-            both.append(NSAttributedString(string: next, attributes: dim))
-            return [both, NSAttributedString(string: current)]
-        case let (current?, nil):
-            return [NSAttributedString(string: current)]
-        case let (nil, next?):
-            return [NSAttributedString(string: next, attributes: dim)]
-        case (nil, nil):
-            return []
-        }
+    /// The first row that the Lyrics list shows: the row before the line being sung, or the first row before the song
+    /// reaches its first line.
+    static func firstRow(_ rows: [(line: Int, text: String, time: TimeInterval)], current: Int?) -> Int {
+        guard let current, let at = rows.lastIndex(where: { $0.line <= current }) else { return 0 }
+        return max(0, at - 1)
     }
 }
