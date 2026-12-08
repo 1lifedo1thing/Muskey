@@ -55,9 +55,11 @@ struct SongTitle: View {
                 let horizontal = abs(value.translation.width) > abs(value.translation.height)
                 withAnimation(.spring(duration: 0.3)) { dragged = 0 }
                 guard horizontal, abs(dx) > 60 || abs(value.translation.width) > 50 else { return }
+                let player = model.player
+                // On the last song, the title only springs back.
+                if dx < 0, !player.hasNext { return }
                 Haptics.tap()
                 from = dx < 0 ? .trailing : .leading
-                let player = model.player
                 Task {
                     if dx < 0 { await player.next() } else { await player.previous() }
                 }

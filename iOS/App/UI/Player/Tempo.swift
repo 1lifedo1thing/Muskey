@@ -1,16 +1,20 @@
 import SwiftUI
 
-/// Tempo: one capsule with steps of 1% and 5% on each side of the BPM, which a slide changes smoothly, 1% every 6
-/// points, and a double tap sets back to 1x. The speed shows in a pill at the top right, with the reset before it.
+/// Tempo: one capsule with steps of 1% and 5% on each side of the BPM, which a slide left or right changes smoothly,
+/// 1% every 6 points, and a double tap sets back to 1x. A swipe up on the BPM doubles the number and a swipe down
+/// halves it, for a tempo that was read at the wrong octave; the tempo that plays stays. The speed shows in a pill at
+/// the top right, with the reset before it.
 struct TempoSection: View {
     @Environment(AppModel.self) private var model
-    /// The speed when a slide on the readout started.
+    /// The speed when a slide on the readout started, or nil for a swipe up or down.
     @State private var slide: (x: CGFloat, speed: Double)?
+    /// The finger moved up or down first, so the drag halves or doubles the BPM instead of changing the speed.
+    @State private var vertical = false
 
     var body: some View {
         let player = model.player
         let speed = player.speed
-        let bpm = player.song?.bpm
+        let bpm = player.bpm
         let tone: Color? = speed < 0.999 ? Theme.blueText : speed > 1.001 ? Theme.honeyText : nil
         VStack(spacing: 8) {
             HStack {
@@ -111,7 +115,14 @@ struct TempoSection: View {
         .gesture(
             DragGesture(minimumDistance: 6)
                 .onChanged { drag in
-                    if slide == nil { slide = (drag.startLocation.x, player.speed) }
+                    if slide == nil, !vertical {
+                        // The way the finger went first decides: up or down for the BPM, sideways for the speed.
+                        if bpm != nil, abs(drag.translation.height) > abs(drag.translation.width) {
+                            vertical = true
+                            return
+                        }
+                        slide = (drag.startLocation.x, player.speed)
+                    }
                     guard let current = slide else { return }
                     let next = (max(0.5, min(1.5, current.speed + drag.translation.width / 600)) * 100).rounded() / 100
                     if abs(next - player.speed) > 0.001 {
@@ -119,12 +130,24 @@ struct TempoSection: View {
                         Haptics.tick()
                     }
                 }
-                .onEnded { _ in slide = nil }
+                .onEnded { drag in
+                    defer {
+                        slide = nil
+                        vertical = false
+                    }
+                    guard vertical else { return }
+                    let dy = drag.translation.height, predicted = drag.predictedEndTranslation.height
+                    guard abs(dy) > 20 || abs(predicted) > 60 else { return }
+                    withAnimation(.snappy(duration: 0.25)) { player.scaleBPM(up: dy < 0) }
+                    Haptics.tick()
+                }
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Tempo")
         .accessibilityValue(bpm.map { "\(Int(($0 * speed).rounded())) BPM, \(Self.times(speed))" } ?? Self.times(speed))
         .accessibilityIdentifier("tempo")
+        .accessibilityAction(named: "Double BPM") { player.scaleBPM(up: true) }
+        .accessibilityAction(named: "Half BPM") { player.scaleBPM(up: false) }
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: player.setSpeed(player.speed + 0.01)

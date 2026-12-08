@@ -256,6 +256,8 @@ private struct SkipButton: View {
         .modifier(FlipFaces(angle: angle, back: RoundButton(systemImage: forward ? "forward.end" : "backward.end",
                                                              label: forward ? "Next song" : "Previous song",
                                                              identifier: forward ? "nextSong" : "previousSong") {
+                // Next on the last song does nothing, so the button stays quiet too.
+                if forward, !player.hasNext { return }
                 Task { forward ? await player.next() : await player.previous() }
                 Haptics.tick()
             }
@@ -419,7 +421,9 @@ private struct LoopButton: View {
 }
 
 /// Vocals turns the singing off or on. The first time, the instruments are separated, and a ring around the button
-/// fills while that runs. A failure turns the button red, and a tap tries again. In the dock and under the lyrics.
+/// fills while that runs, on the iPhone or on a Mac. The button turns honey only once the singing really stops, so a
+/// tap that waits for the separation doesn't read as done. A failure turns the button red, and a tap tries again. In
+/// the dock and under the lyrics.
 struct VocalsButton: View {
     @Environment(AppModel.self) private var model
     @Binding var dismissedFailure: Bool
@@ -432,6 +436,8 @@ struct VocalsButton: View {
         let off = player.vocalsOff
         let failed: Bool = if case .failed = player.stemsState { !dismissedFailure } else { false }
         let progress: Double? = if case let .separating(p) = player.stemsState { p } else { nil }
+        // Honey only once the vocals are off for real: while the instruments are separated, the singing goes on.
+        let lit = off && progress == nil && !failed
         ZStack(alignment: .topTrailing) {
             Button {
                 if failed {
@@ -444,19 +450,24 @@ struct VocalsButton: View {
             } label: {
                 Image(systemName: "music.mic")
                     .font(.system(size: 20 * size / 48, weight: .semibold))
-                    .foregroundStyle(failed ? Theme.redText : off ? Color(Theme.honeyInk) : Theme.ink)
+                    .foregroundStyle(failed ? Theme.redText : lit ? Color(Theme.honeyInk) : Theme.ink)
                     .overlay {
                         if off && !failed {
-                            Rectangle().fill(Color(Theme.honeyInk)).frame(width: 2.2, height: 28 * size / 48).rotationEffect(.degrees(-45))
+                            Rectangle().fill(lit ? Color(Theme.honeyInk) : Theme.honeyText)
+                                .frame(width: 2.2, height: 28 * size / 48).rotationEffect(.degrees(-45))
                         }
                     }
                     .frame(width: size, height: size)
-                    .background(Circle().fill(failed ? Theme.redTint : off ? Color(Theme.honey) : background))
+                    .background(Circle().fill(failed ? Theme.redTint : lit ? Color(Theme.honey) : background))
                     .overlay {
                         if let progress {
+                            // A faint full ring under the part that is done, as CarPlay's Vocals button draws it.
+                            Circle()
+                                .stroke(Theme.ink.opacity(0.14), lineWidth: 3)
+                                .padding(1.5)
                             Circle()
                                 .trim(from: 0, to: max(0.03, progress))
-                                .stroke(Color(Theme.honey), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                                .stroke(Theme.honeyText, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
                                 .padding(1.5)
                                 .animation(.linear(duration: 0.15), value: progress)
@@ -464,7 +475,7 @@ struct VocalsButton: View {
                     }
                     .contentShape(.circle)
             }
-            .buttonStyle(PressStyle(fill: !off))
+            .buttonStyle(PressStyle(fill: !lit))
             .disabled(player.song == nil)
             .accessibilityLabel("Vocals")
             .accessibilityValue(progress.map { "\(Int($0 * 100))%" } ?? (off ? "Off" : ""))

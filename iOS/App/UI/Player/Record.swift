@@ -5,16 +5,19 @@ import UIKit
 /// its angle through a pause. Paused, the cover is dimmed and a little blurred under a white play glyph, and a finger
 /// on the record dims and blurs it more.
 ///
-/// A tap plays or pauses. A double tap on the left half plays the previous song, on the right half the next one, and
-/// on the label in the middle it starts the song over calmly. A long press turns Repeat song on or off, a slide up
-/// turns the page to the songs, a slide down turns the disc over to the songs of the album, and a swipe left or right
-/// shows the lyrics.
+/// A tap plays or pauses as soon as the finger lifts. A second tap soon after it acts as soon as it presses, by where
+/// it lands: on the left half it plays the previous song, on the right half the next one, each with its glyph, and on
+/// the label in the middle it starts the song over calmly. A long press turns Repeat song on or off, a slide up turns
+/// the page to the songs, a slide down turns the disc over to the songs of the album, and a swipe left or right shows
+/// the lyrics.
 struct RecordView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let ui: PlayerUI
     let size: CGFloat
+    /// The previous or next glyph that a double tap shows on its side of the record.
+    @State private var skip: SkipFlash?
 
     var body: some View {
         let player = model.player
@@ -66,6 +69,13 @@ struct RecordView: View {
         }
         .frame(width: size, height: size)
         .overlay {
+            if let skip {
+                SkipGlyph(forward: skip.forward, size: size)
+                    .id(skip.id)
+                    .offset(x: (skip.forward ? 1 : -1) * size * 0.3)
+            }
+        }
+        .overlay {
             RecordTouch(
                 middle: onCover ? 0.5 : label / size,
                 tap: {
@@ -73,16 +83,28 @@ struct RecordView: View {
                     player.togglePlay()
                     Haptics.tap()
                 },
-                doubleTap: { zone in
+                doubleTap: { zone, first in
                     guard player.song != nil else { return }
+                    // The first tap of the pair already played or paused. Where the song stays, that is taken back;
+                    // a new song plays anyway, so the song that was left stays as the first tap left it.
                     switch zone {
-                    // No haptic and no countdown: the song only fades out and starts again.
-                    case .middle: player.fromTheStart()
+                    case .middle:
+                        // No haptic and no countdown: the song only fades out and starts again.
+                        if first { player.togglePlay() }
+                        player.fromTheStart()
                     case .left:
+                        if first, player.previousRestarts { player.togglePlay() }
                         Haptics.tick()
+                        skip = SkipFlash(forward: false, id: (skip?.id ?? 0) + 1)
                         Task { await player.previous() }
                     case .right:
+                        // Next on the last song does nothing.
+                        guard player.hasNext else {
+                            if first { player.togglePlay() }
+                            return
+                        }
                         Haptics.tick()
+                        skip = SkipFlash(forward: true, id: (skip?.id ?? 0) + 1)
                         Task { await player.next() }
                     }
                 },
@@ -361,7 +383,9 @@ private struct RecordTouch: UIViewRepresentable {
     /// The radius of the middle zone (the label), as a part of the record's radius.
     var middle: CGFloat
     var tap: () -> Void
-    var doubleTap: (Zone) -> Void
+    /// A second tap in the same zone, at its press. True for the second tap of a pair, whose first tap played or
+    /// paused; false for each quick tap after it on the same side, which skips again.
+    var doubleTap: (Zone, Bool) -> Void
     var longPress: () -> Void
     var slide: (Edge) -> Void
     var hot: (Bool) -> Void
@@ -373,15 +397,15 @@ private struct RecordTouch: UIViewRepresentable {
         view.backgroundColor = .clear
         let coordinator = context.coordinator
         view.onHot = { coordinator.parent.hot($0) }
-        let double = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.doubleTapped(_:)))
-        double.numberOfTapsRequired = 2
-        let single = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.tapped))
-        single.require(toFail: double)
-        let press = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.pressed(_:)))
+        view.onPress = { [unowned view] point in coordinator.pressed(at: point, in: view) }
+        // No double tap recognizer: waiting for it to fail held every play and pause back by a third of a second.
+        // The second tap is caught at its press instead (`pressed(at:in:)`).
+        let single = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.tapped(_:)))
+        let press = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.longPressed(_:)))
         press.minimumPressDuration = 0.5
         let pan = UIPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.panned(_:)))
         pan.maximumNumberOfTouches = 1
-        for recognizer in [double, single, press, pan] { view.addGestureRecognizer(recognizer) }
+        for recognizer in [single, press, pan] { view.addGestureRecognizer(recognizer) }
         return view
     }
 
@@ -393,24 +417,46 @@ private struct RecordTouch: UIViewRepresentable {
         var parent: RecordTouch
         init(_ parent: RecordTouch) { self.parent = parent }
 
-        @objc func tapped() { parent.tap() }
-        @objc func doubleTapped(_ recognizer: UITapGestureRecognizer) {
-            guard let view = recognizer.view else { return }
-            let point = recognizer.location(in: view)
-            let dx = point.x - view.bounds.midX, dy = point.y - view.bounds.midY
-            let radius = min(view.bounds.width, view.bounds.height) / 2
-            if hypot(dx, dy) <= radius * parent.middle {
-                parent.doubleTap(.middle)
-            } else {
-                parent.doubleTap(dx < 0 ? .left : .right)
-            }
+        /// How long after a tap a press still counts as its second tap.
+        static let window: CFTimeInterval = 0.35
+        /// The last tap and its zone, which a press soon after completes into a double tap. `skipped` is set once a
+        /// double tap acted, so that more quick taps on the same side skip again.
+        private var last: (time: CFTimeInterval, zone: Zone, skipped: Bool)?
+
+        @objc func tapped(_ recognizer: UITapGestureRecognizer) {
+            guard let view = recognizer.view as? CircleTouchView, !view.tookPress else { return }
+            last = (CACurrentMediaTime(), zone(of: recognizer.location(in: view), in: view), false)
+            parent.tap()
         }
-        @objc func pressed(_ recognizer: UILongPressGestureRecognizer) {
-            if recognizer.state == .began { parent.longPress() }
+
+        /// A finger pressed: the second tap of a pair acts at once, in the zone where it lands. True when it acted,
+        /// so the rest of that touch does nothing.
+        func pressed(at point: CGPoint, in view: UIView) -> Bool {
+            let now = CACurrentMediaTime()
+            guard let last, now - last.time < Self.window else {
+                self.last = nil
+                return false
+            }
+            let zone = zone(of: point, in: view)
+            // The label starts the song over once; only the sides skip again on more taps.
+            guard zone == last.zone, !(last.skipped && zone == .middle) else {
+                self.last = nil
+                return false
+            }
+            parent.doubleTap(zone, !last.skipped)
+            self.last = (now, zone, true)
+            return true
+        }
+
+        @objc func longPressed(_ recognizer: UILongPressGestureRecognizer) {
+            guard recognizer.state == .began, (recognizer.view as? CircleTouchView)?.tookPress != true else { return }
+            last = nil
+            parent.longPress()
         }
 
         @objc func panned(_ recognizer: UIPanGestureRecognizer) {
-            guard recognizer.state == .ended, let view = recognizer.view else { return }
+            guard recognizer.state == .ended, let view = recognizer.view as? CircleTouchView, !view.tookPress else { return }
+            last = nil
             let moved = recognizer.translation(in: view), speed = recognizer.velocity(in: view)
             if abs(moved.y) > abs(moved.x) {
                 if abs(moved.y) > 40 || abs(speed.y) > 400 { parent.slide(moved.y < 0 ? .top : .bottom) }
@@ -418,12 +464,50 @@ private struct RecordTouch: UIViewRepresentable {
                 parent.slide(moved.x < 0 ? .leading : .trailing)
             }
         }
+
+        private func zone(of point: CGPoint, in view: UIView) -> Zone {
+            let dx = point.x - view.bounds.midX, dy = point.y - view.bounds.midY
+            let radius = min(view.bounds.width, view.bounds.height) / 2
+            if hypot(dx, dy) <= radius * parent.middle { return .middle }
+            return dx < 0 ? .left : .right
+        }
+    }
+}
+
+/// Which way a double tap skipped, and a count that makes each new one show its glyph again.
+private struct SkipFlash: Equatable {
+    let forward: Bool
+    let id: Int
+}
+
+/// The previous or next glyph, shown at full strength the moment the second tap presses, then fading out.
+private struct SkipGlyph: View {
+    let forward: Bool
+    let size: CGFloat
+    @State private var gone = false
+
+    var body: some View {
+        Image(systemName: forward ? "forward.fill" : "backward.fill")
+            .font(.system(size: size * 0.09, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: size * 0.22, height: size * 0.22)
+            .background(.black.opacity(0.42), in: .circle)
+            .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
+            .scaleEffect(gone ? 1.12 : 1)
+            .opacity(gone ? 0 : 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear { withAnimation(.easeOut(duration: 0.4).delay(0.3)) { gone = true } }
     }
 }
 
 /// Takes only the touches inside its circle, so the corners of its square fall through to the ring.
 final class CircleTouchView: UIView {
     var onHot: ((Bool) -> Void)?
+    /// Told about every press; true when the press was the second tap of a pair and acted already.
+    var onPress: ((CGPoint) -> Bool)?
+    /// The touch that is down acted at its press, so its lift, hold or slide does nothing more.
+    private(set) var tookPress = false
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         let radius = min(bounds.width, bounds.height) / 2
@@ -432,7 +516,9 @@ final class CircleTouchView: UIView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
-        onHot?(true)
+        tookPress = touches.first.map { onPress?($0.location(in: self)) ?? false } ?? false
+        // A second tap that skipped doesn't dim the record under the play or pause glyph.
+        if !tookPress { onHot?(true) }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {

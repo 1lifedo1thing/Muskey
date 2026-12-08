@@ -111,6 +111,8 @@ enum MacWire {
         var listeners: Int?
         /// By the instrument's name in lowercase, for the instruments that don't play at 100%.
         var stemVolumes: [String: Double]?
+        /// How far the Mac separated the song that plays, while it separates it. Missing on older Macs.
+        var separating: Double?
     }
 
     /// `GET /api/sync`: the files of the Mac's Synced folder and the tombstones of the removed ones.
@@ -158,6 +160,8 @@ struct MacPlayback: Equatable, Sendable {
     var duration: TimeInterval?
     var speed: Double
     var shift: Int
+    /// How far the Mac separated the song, while it separates it.
+    var separating: Double? = nil
     /// When the Mac answered.
     var at: Date
 

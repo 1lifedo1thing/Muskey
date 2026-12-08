@@ -81,8 +81,12 @@ struct SongMemory: Codable, Equatable, Sendable {
     var speed: Double = 1
     var volumes: [Int: Float] = [:]
     var saved: Date = .now
+    /// Half or double the detected BPM, as a swipe on the BPM set it (0.5, 2, 4…). Optional, so older files decode.
+    var bpmScale: Double?
 
-    var isDefault: Bool { semitones == 0 && abs(speed - 1) < 0.001 && volumes.values.allSatisfy { abs($0 - 1) < 0.001 } }
+    var isDefault: Bool {
+        semitones == 0 && abs(speed - 1) < 0.001 && volumes.values.allSatisfy { abs($0 - 1) < 0.001 } && (bpmScale ?? 1) == 1
+    }
 }
 
 /// Per-song memory, kept in Application Support as JSON, keyed by `Song.memoryKey`.
@@ -328,6 +332,9 @@ final class Player {
     private(set) var duration: TimeInterval = 0
     private(set) var semitones = 0
     private(set) var speed: Double = 1
+    /// The detected BPM halved or doubled by a swipe, for a song whose tempo was read at the wrong octave. It changes
+    /// only the number shown, never the tempo that plays.
+    private(set) var bpmScale: Double = 1
     private(set) var volumes: [Stem: Float] = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, 1) })
     private(set) var stemsState: StemsState = .none
     /// How far a Mac got with separating the song's instruments for the iPhone, from 0 to 1, while the iPhone has no
@@ -391,6 +398,7 @@ final class Player {
         let remembered = memory[song] ?? SongMemory()
         semitones = remembered.semitones
         speed = remembered.speed
+        bpmScale = remembered.bpmScale ?? 1
         volumes = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, remembered.volumes[$0.rawValue] ?? 1) })
         do {
             try await model?.open(song, on: self)
@@ -537,6 +545,18 @@ final class Player {
         remember()
     }
 
+    /// The song's BPM as read, with the half or double that a swipe chose.
+    var bpm: Double? { song?.bpm.map { $0 * bpmScale } }
+
+    /// Halves or doubles the BPM shown for the song, kept for the song. The tempo that plays doesn't change.
+    func scaleBPM(up: Bool) {
+        guard let read = song?.bpm, read > 0 else { return }
+        let next = bpmScale * (up ? 2 : 0.5)
+        guard (20...500).contains(read * next) else { return }
+        bpmScale = next
+        remember()
+    }
+
     func setSpeed(_ value: Double) {
         speed = (max(0.5, min(1.5, value)) * 100).rounded() / 100
         if streaming { model?.sendToMac(.speed(speed)) } else { engine.setSpeed(speed) }
@@ -592,7 +612,8 @@ final class Player {
     private func remember() {
         guard let song else { return }
         let memo = SongMemory(semitones: semitones, speed: speed,
-                              volumes: Dictionary(uniqueKeysWithValues: volumes.map { ($0.key.rawValue, $0.value) }))
+                              volumes: Dictionary(uniqueKeysWithValues: volumes.map { ($0.key.rawValue, $0.value) }),
+                              bpmScale: bpmScale == 1 ? nil : bpmScale)
         saveTask?.cancel()
         saveTask = Task { [memory, weak self] in
             try? await Task.sleep(for: .seconds(1))
@@ -626,7 +647,19 @@ final class Player {
         }
     }
 
-    func next() async {
+    /// A song comes after this one in its list, so Next has somewhere to go.
+    var hasNext: Bool {
+        guard let song else { return false }
+        if context == .queue { return library.queue.contains { $0.id != song.id } }
+        let list = contextSongs
+        guard let i = list.firstIndex(where: { $0.id == song.id }) else { return false }
+        return i + 1 < list.count
+    }
+
+    /// Plays the next song of the list. Next on the last song does nothing; only the end of the last song stops it
+    /// and goes back to its start.
+    func next(ended: Bool = false) async {
+        guard ended || hasNext else { return }
         if context == .queue {
             if let song, let i = library.queueIDs.firstIndex(of: song.id) { library.queueIDs.remove(at: i) }
             if let first = library.queue.first { await play(first, context: .queue) } else { stop() }
@@ -638,6 +671,13 @@ final class Player {
         else if case .album = context { stop() }
         else if case .artist = context { stop() }
         else { stop() }
+    }
+
+    /// Previous only goes back to the start of this song: a few seconds into it, or on the first song of the list.
+    var previousRestarts: Bool {
+        if (streaming ? time : engine.currentTime) > 3 { return true }
+        guard let song, let i = contextSongs.firstIndex(where: { $0.id == song.id }) else { return true }
+        return i == 0
     }
 
     func previous() async {
@@ -669,7 +709,7 @@ final class Player {
             Task { await play(first, context: .queue) }
             return
         }
-        Task { await next() }
+        Task { await next(ended: true) }
     }
 
     // MARK: State
@@ -694,6 +734,8 @@ final class Player {
             duration = engine.duration
         }
         stemsState = engine.stemsState
+        // The Mac separates the song that it plays, after a tap on Vocals.
+        if streaming, let separating = model?.macPlayback?.separating { stemsState = .separating(progress: separating) }
         // A Mac that separates, also after the iPhone failed and the retry went to the Mac.
         if let macStems {
             switch stemsState {

@@ -3628,6 +3628,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return position
     }
 
+    /// The progress of the separation of the song that plays, for the phone's Vocals button: 0 while the model loads.
+    @MainActor private func remoteSeparating() -> Double? {
+        guard !model.stemsFailed, let progress = model.stemsProgress else { return nil }
+        return switch progress {
+        case .loading: 0
+        case let .separating(fraction): fraction
+        }
+    }
+
     /// What the web remote shows of the HUD: the song that plays, its key and the change, and the Mac's sound output.
     @MainActor private func remoteState() -> WebRemote.State {
         phonePolled()
@@ -3650,6 +3659,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             seekable: model.seekable, mac: Self.macName,
             mutedStems: model.stemsMuted.map { $0.name.lowercased() }.sorted(),
             stemVolumes: Dictionary(uniqueKeysWithValues: model.stemVolumes.map { ($0.key.name.lowercased(), $0.value) }),
+            separating: remoteSeparating(),
             recordingDenied: AudioCapturePermission.status == .denied ? true : nil,
             loop: model.loop.map { WebRemote.State.Loop(start: $0.start, end: $0.end) },
             mic: remoteMicState(), recording: remoteRecordingState(),

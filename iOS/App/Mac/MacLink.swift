@@ -810,7 +810,7 @@ final class MacLink: MacService {
 
     private func take(_ state: MacWire.State) {
         playback = MacPlayback(song: state.song, title: state.title, playing: state.playing, position: state.position, duration: state.duration,
-                               speed: state.speed, shift: state.shift, at: Date())
+                               speed: state.speed, shift: state.shift, separating: state.separating, at: Date())
         if let volumes = state.stemVolumes {
             sentVolumes = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, Float(volumes[$0.name.lowercased()] ?? 1)) })
         }

@@ -119,6 +119,8 @@ struct WebNotes: Encodable {
         var mutedStems: [String] = []
         /// The volumes of the instruments that don't play at 100%, by their names in lowercase, from 0 to 1.5.
         var stemVolumes: [String: Double] = [:]
+        /// How far the Mac separated the song that plays, from 0 to 1, while it separates it. Nil otherwise.
+        var separating: Double?
         /// Phones that hear the Mac's output.
         var listeners = 0
         /// Muskey isn't allowed to record the Mac's sound, so a phone can't play it.
@@ -210,7 +212,7 @@ struct WebNotes: Encodable {
 
         enum CodingKeys: CodingKey {
             case title, artist, app, playing, listening, key, shift, relative, bpm, speed, cover, muted, relativeKeys, song, position, duration,
-                 seekable, mac, mutedStems, stemVolumes, listeners, loop, mic, recording, wave, source, sourceApp, rewinds, rewindAgo, rewindSoon
+                 seekable, mac, mutedStems, stemVolumes, separating, listeners, loop, mic, recording, wave, source, sourceApp, rewinds, rewindAgo, rewindSoon
         }
     }
 
