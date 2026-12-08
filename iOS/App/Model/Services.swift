@@ -62,8 +62,8 @@ protocol AudioEngine: AnyObject {
     func setLoop(_ range: ClosedRange<TimeInterval>?)
     /// Bars of the whole song for the waveform, 0…1 each.
     func waveform(bins: Int) async -> [Float]
-    /// Bars of one instrument, once stems exist.
-    func waveform(of stem: Stem, bins: Int) async -> [Float]
+    /// Bars of some instruments mixed at full volume, once stems exist, on the scale of the song's bars.
+    func waveform(of instruments: [Stem], bins: Int) async -> [Float]
     /// The rewind effect of the Mac's karaoke start-over: a backspin to 0, then play.
     func rewindToStart()
     /// The moment that played when the instruments were first changed, once its stems are there and the song still

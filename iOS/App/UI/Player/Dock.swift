@@ -222,10 +222,12 @@ private struct Transport: View {
     }
 
     /// The lanes change with the stems and with the volumes of the instruments.
+    /// The waveform's rows change with the instruments that play, not with their volumes, so a slide on an instrument
+    /// reads the bars again only when it turns the instrument off or back on.
     private var laneKey: String {
         let player = model.player
-        let volumes = Stem.allCases.map { String(format: "%.2f", player.volumes[$0] ?? 1) }.joined(separator: ",")
-        return "\(player.song?.id ?? "") \(player.stemsState == .ready) \(volumes)"
+        let shown = WaveModel.shownStems(of: player)?.map(\.name).joined(separator: ",") ?? "song"
+        return "\(player.song?.id ?? "") \(shown)"
     }
 }
 

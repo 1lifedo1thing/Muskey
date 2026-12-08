@@ -208,11 +208,17 @@ final class MockEngine: AudioEngine {
         return Float(max(0, env) * (0.45 + 0.35 * abs(sin(x * 41)) + 0.2 * abs(sin(x * 7.3))))
     }
 
-    func waveform(of stem: Stem, bins: Int) async -> [Float] {
+    func waveform(of instruments: [Stem], bins: Int) async -> [Float] {
         (0 ..< bins).map { i in
             let x = Double(i) / Double(max(1, bins - 1))
-            let phase = Double(stem.rawValue) * 1.7
-            return Float(min(1, x * 8) * min(1, (1 - x) * 10) * (0.2 + 0.6 * abs(sin(x * (13 + phase * 3) + phase))))
+            // Each instrument's made-up bars, added as the powers of sounds that don't line up are. One instrument is about
+            // a third of the song's height, so that all of them together come close to the song without clipping.
+            let power = instruments.reduce(0.0) { sum, stem in
+                let phase = Double(stem.rawValue) * 1.7
+                let level = 0.55 * min(1, x * 8) * min(1, (1 - x) * 10) * (0.2 + 0.6 * abs(sin(x * (13 + phase * 3) + phase)))
+                return sum + level * level
+            }
+            return Float(min(1, power.squareRoot()))
         }
     }
 

@@ -480,23 +480,33 @@ final class StemsController: @unchecked Sendable {
 
     // MARK: Reading
 
-    /// The loudest sample of each of `bins` parts of a stem, over both channels, where it is separated.
-    func peaks(of stem: Stem, bins: Int) -> [Float] {
-        guard bins > 0, frames > 0 else { return [] }
+    /// The loudest sample of each of `bins` parts of the stems mixed at full volume, over both channels, where they are
+    /// separated.
+    func peaks(of stems: [Stem], bins: Int) -> [Float] {
+        guard bins > 0, frames > 0, !stems.isEmpty else { return [] }
         let block = Int(me_stems_block_frames())
         var result = [Float](repeating: 0, count: bins)
-        var scratch = [Float](repeating: 0, count: block)
+        let sum = UnsafeMutablePointer<Float>.allocate(capacity: block), scratch = UnsafeMutablePointer<Float>.allocate(capacity: block)
+        defer {
+            sum.deallocate()
+            scratch.deallocate()
+        }
         for b in 0 ..< bins {
             let from = frames * b / bins, to = max(from + 1, frames * (b + 1) / bins)
             var peak: Float = 0
             var at = from
             while at < to {
                 let end = min(to, (at / block + 1) * block)
+                let n = vDSP_Length(end - at)
                 if me_stems_ready(pointer, UInt64(at), UInt64(end)) != 0 {
                     for c in 0 ..< 2 {
+                        vDSP_vflt16(file.plane(stems[0].rawValue * 2 + c) + at, 1, sum, 1, n)
+                        for stem in stems.dropFirst() {
+                            vDSP_vflt16(file.plane(stem.rawValue * 2 + c) + at, 1, scratch, 1, n)
+                            vDSP_vadd(sum, 1, scratch, 1, sum, 1, n)
+                        }
                         var value: Float = 0
-                        vDSP_vflt16(file.plane(stem.rawValue * 2 + c) + at, 1, &scratch, 1, vDSP_Length(end - at))
-                        vDSP_maxmgv(scratch, 1, &value, vDSP_Length(end - at))
+                        vDSP_maxmgv(sum, 1, &value, n)
                         peak = max(peak, value)
                     }
                 }

@@ -570,13 +570,13 @@ final class LiveEngine: AudioEngine {
         }
     }
 
-    func waveform(of stem: Stem, bins: Int) async -> [Float] {
-        guard let song, let stems, bins > 0 else { return [] }
+    func waveform(of instruments: [Stem], bins: Int) async -> [Float] {
+        guard let song, let stems, bins > 0, !instruments.isEmpty else { return [] }
         await song.waitUntilFinished()
         return await Task.detached {
             // On the song's scale, so the instruments' lanes compare with the song and with each other.
             let peak = max(song.peak, 1e-6)
-            return stems.peaks(of: stem, bins: bins).map { min(1, $0 / peak) }
+            return stems.peaks(of: instruments, bins: bins).map { min(1, $0 / peak) }
         }.value
     }
 

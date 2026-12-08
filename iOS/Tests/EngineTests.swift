@@ -444,7 +444,7 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(try StemsFile(url: stemsURL).frames, frames)
 
         // The waveform of a stem, the melody of the vocals, and the stems in the output.
-        let lane = await engine.waveform(of: .vocals, bins: 50)
+        let lane = await engine.waveform(of: [.vocals], bins: 50)
         XCTAssertEqual(lane.count, 50)
         XCTAssertGreaterThan(lane.max() ?? 0, 0.05)
         if let range = await engine.melodyRange() {
@@ -497,6 +497,39 @@ final class EngineTests: XCTestCase {
         print("stems: with the Mac's stems, the Bass stem muted leaves \(fmt(Double(muted))) RMS, at 100% \(fmt(Double(playing))) RMS")
         XCTAssertLessThan(muted, 0.01)
         XCTAssertGreaterThan(playing, 0.3)
+    }
+
+    /// The waveform of some instruments is the waveform of their sound mixed, not of each one's loudest moments.
+    func testWaveformOfInstrumentsMixesThem() async throws {
+        let url = try writeSine(seconds: 3)
+        let engine = LiveEngine(output: .manual)
+        _ = try await engine.load(url)
+        await engine.song!.waitUntilFinished()
+        let song = engine.song!
+        // The song in the Bass stem, and upside down in the Piano stem, which cancels it in their mix.
+        let stemsURL = folder.appendingPathComponent("mix.stems")
+        let file = try StemsCacheFile(creating: stemsURL, frames: song.frames)
+        let inverted = (0 ..< song.frames).map { -song.left[$0] }
+        for channel in 0 ..< 2 {
+            file.write(song.left, count: song.frames, stem: Stem.bass.rawValue, channel: channel, at: 0)
+            file.write(inverted, count: song.frames, stem: Stem.piano.rawValue, channel: channel, at: 0)
+        }
+        file.flush(from: 0, to: song.frames)
+        try file.finish()
+        engine.useStems(at: stemsURL)
+        defer { try? FileManager.default.removeItem(at: stemsURL) }
+
+        let bass = await engine.waveform(of: [.bass], bins: 30)
+        let piano = await engine.waveform(of: [.piano], bins: 30)
+        let both = await engine.waveform(of: [.bass, .piano], bins: 30)
+        let withDrums = await engine.waveform(of: [.bass, .drums], bins: 30)
+        print("stems: middle bars of Bass \(fmt(Double(bass[15]))), Piano \(fmt(Double(piano[15]))), both \(fmt(Double(both[15]))), "
+            + "Bass and the silent Drums \(fmt(Double(withDrums[15])))")
+        XCTAssertEqual(both.count, 30)
+        XCTAssertGreaterThan(bass[15], 0.9)
+        XCTAssertGreaterThan(piano[15], 0.9)
+        XCTAssertLessThan(both.max() ?? 1, 0.01)
+        XCTAssertEqual(withDrums[15], bass[15], accuracy: 0.001)
     }
 
     /// The separation starts at the moment heard and plays the song whole until those stems are there. The engine then

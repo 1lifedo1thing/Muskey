@@ -65,17 +65,28 @@ enum WaveFrames {
 /// loop that fits in it.
 @MainActor @Observable
 final class WaveModel {
+    /// A row of the waveform: one instrument, or the instruments that play mixed together.
     struct Lane: Equatable {
-        let stem: Stem
+        let stems: [Stem]
         let levels: [Float]
     }
 
     enum LoopEnd { case start, end }
 
+    /// The whole song's bars.
     var levels: [Float] = []
-    /// One waveform per instrument while some instruments are changed: up to three of those that play, the ones
-    /// with the most sound.
+    /// The instruments that still play, while others are turned off: one or two or three get a row each, and more
+    /// share one row of their mix. Empty while the whole song shows.
     var lanes: [Lane] = []
+    /// The rows that showed before the instruments changed, and when they changed: the new rows grow out of them
+    /// over `laneChange` seconds instead of replacing them at once.
+    @ObservationIgnored private var lastRows: (rows: [[Float]], at: Date)?
+    /// True while the rows change, so the waveform draws every frame of it, even while the song is paused.
+    private(set) var lanesChanging = false
+    @ObservationIgnored private var laneSettle: Task<Void, Never>?
+    /// The bars of each choice of instruments in the song, so turning one off and on again shows it at once.
+    @ObservationIgnored private var laneCache: [String: [Float]] = [:]
+    static let laneChange = 0.3
     /// How many times the waveform is magnified, 1 for the whole song.
     private(set) var zoom: Double = 1
     @ObservationIgnored private var zoomAnimation: (from: Double, at: Date)?
@@ -109,21 +120,62 @@ final class WaveModel {
         levels = await player.engine.waveform(bins: 1600)
     }
 
+    /// The instruments that the waveform shows, in the order of the instruments row: those that still play while some
+    /// are turned off. Nil shows the whole song: every instrument plays, none does, or the stems aren't separated.
+    static func shownStems(of player: Player) -> [Stem]? {
+        guard player.stemsState == .ready else { return nil }
+        let playing = Stem.displayOrder.filter { (player.volumes[$0] ?? 1) > 0.01 }
+        return playing.isEmpty || playing.count == Stem.allCases.count ? nil : playing
+    }
+
     func loadLanes(player: Player) async {
         self.player = player
-        let changed = Stem.allCases.contains { abs((player.volumes[$0] ?? 1) - 1) > 0.001 }
-        guard player.stemsState == .ready, changed else {
-            if !lanes.isEmpty { withAnimation(.easeInOut(duration: 0.25)) { lanes = [] } }
-            return
+        guard let stems = Self.shownStems(of: player), let song = player.song?.id else { return show([]) }
+        let groups = stems.count <= 3 ? stems.map { [$0] } : [stems]
+        var next: [Lane] = []
+        for group in groups {
+            let key = "\(song) \(group.map(\.name).joined(separator: ","))"
+            let levels: [Float]
+            if let cached = laneCache[key] {
+                levels = cached
+            } else {
+                levels = await player.engine.waveform(of: group, bins: 800)
+                if !levels.isEmpty { laneCache[key] = levels }
+            }
+            next.append(Lane(stems: group, levels: levels))
         }
-        var found: [(stem: Stem, levels: [Float], energy: Float)] = []
-        for stem in Stem.displayOrder where (player.volumes[stem] ?? 1) > 0.01 {
-            let levels = await player.engine.waveform(of: stem, bins: 800)
-            found.append((stem, levels, levels.reduce(0, +)))
+        // Another choice came while the bars were read, and loads its own.
+        guard !Task.isCancelled, Self.shownStems(of: player) == stems, player.song?.id == song else { return }
+        show(next)
+    }
+
+    /// The rows that the shader draws: the lanes, or the whole song.
+    var rows: [[Float]] { lanes.isEmpty ? [levels] : lanes.map(\.levels) }
+
+    private func show(_ next: [Lane]) {
+        guard next != lanes else { return }
+        lastRows = (rows, .now)
+        lanesChanging = true
+        // The names and the height of the rows change with the bars.
+        withAnimation(.easeInOut(duration: 0.25)) { lanes = next }
+        laneSettle?.cancel()
+        laneSettle = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.laneChange))
+            guard !Task.isCancelled else { return }
+            self?.lanesChanging = false
         }
-        let loudest = found.sorted { $0.energy > $1.energy }.prefix(3).map(\.stem)
-        let next = found.filter { loudest.contains($0.stem) }.map { Lane(stem: $0.stem, levels: $0.levels) }
-        if next != lanes { withAnimation(.easeInOut(duration: 0.25)) { lanes = next } }
+    }
+
+    /// The rows that showed before the instruments changed, and how far the new rows have grown out of them, from 0
+    /// to 1. Nil once the change is over.
+    func laneTransition(at date: Date) -> (rows: [[Float]], progress: Double)? {
+        guard let lastRows else { return nil }
+        let t = date.timeIntervalSince(lastRows.at) / Self.laneChange
+        guard t < 1 else {
+            self.lastRows = nil
+            return nil
+        }
+        return (lastRows.rows, Self.easeInOut(max(0, t)))
     }
 
     func reset() {
@@ -134,11 +186,14 @@ final class WaveModel {
         scrub = nil
         selection = nil
         lanes = []
+        lastRows = nil
+        laneCache = [:]
     }
 
     // MARK: Range
 
     private static func easeOut(_ t: Double) -> Double { 1 - pow(1 - t, 3) }
+    private static func easeInOut(_ t: Double) -> Double { t * t * (3 - 2 * t) }
 
     func currentZoom(at date: Date) -> Double {
         guard let animation = zoomAnimation else { return zoom }
@@ -151,6 +206,7 @@ final class WaveModel {
     var animating: Bool {
         zoomAnimation.map { Date().timeIntervalSince($0.at) < 0.3 } ?? false
             || released.map { Date().timeIntervalSince($0.at) < 0.35 } ?? false
+            || lanesChanging
     }
 
     func setZoom(_ value: Double, animated: Bool) {
@@ -426,7 +482,7 @@ struct WaveformView: View {
                     let width = box.size.width
                     let xOf = { (t: TimeInterval) in CGFloat((t - range.from) / range.span) * width }
                     ZStack(alignment: .topLeading) {
-                        columns(size: box.size, range: range, position: position, player: player)
+                        columns(size: box.size, range: range, position: position, player: player, date: context.date)
                         if let start = wave.loopStart, player.loop == nil {
                             LoopTab(end: .start, x: xOf(start), width: width, height: box.size.height, selected: false)
                         }
@@ -495,29 +551,49 @@ struct WaveformView: View {
             value += ", loop from \(timeText(start))"
         }
         if wave.zoom > 1.05 { value += ", \(String(format: "%.0f", wave.zoom))x" }
+        let names = wave.lanes.flatMap(\.stems).map(\.name)
+        if let last = names.last {
+            value += ", showing " + (names.count == 1 ? last : names.dropLast().joined(separator: ", ") + " and " + last)
+        }
         return value
     }
 
+    /// Each instrument's name on its row. The mix of more than three instruments has no name: the instruments row
+    /// under it shows which ones play.
     @ViewBuilder
     private func laneNames(height: CGFloat) -> some View {
         let lanes = wave.lanes
-        if lanes.count > 1 || (lanes.count == 1) {
+        if !lanes.isEmpty {
             let rowHeight = (height - CGFloat(lanes.count - 1) * 4) / CGFloat(lanes.count)
-            ForEach(Array(lanes.enumerated()), id: \.element.stem) { index, lane in
-                LanePill(stem: lane.stem)
-                    .offset(x: 4, y: CGFloat(index) * (rowHeight + 4) + 2)
+            ForEach(Array(lanes.enumerated()), id: \.element.stems) { index, lane in
+                if lane.stems.count == 1 {
+                    LanePill(stem: lane.stems[0])
+                        .offset(x: 4, y: CGFloat(index) * (rowHeight + 4) + 2)
+                }
             }
         }
     }
 
     /// The columns, through the shader in Waveform.metal.
     private func columns(size: CGSize, range: (from: TimeInterval, span: TimeInterval), position: TimeInterval,
-                         player: Player) -> some View {
+                         player: Player, date: Date) -> some View {
         let style = WaveStyle.current
         let pitch = style.pitch(scale: scale)
         let duration = player.duration
-        let rows: [[Float]] = wave.lanes.isEmpty ? [wave.levels] : wave.lanes.map(\.levels)
-        let grid = Self.columnLevels(rows, width: size.width, range: range, duration: duration, pitch: pitch)
+        let rows = wave.rows
+        var grid = Self.columnLevels(rows, width: size.width, range: range, duration: duration, pitch: pitch)
+        // Right after the instruments change, the new bars grow out of the old ones: with as many rows as before, each
+        // column glides to its new height; with more or fewer rows, the old rows fade out under the new ones.
+        var fading: (levels: [Float], rows: Int, opacity: Double)?
+        if let change = wave.laneTransition(at: date) {
+            let old = Self.columnLevels(change.rows, width: size.width, range: range, duration: duration, pitch: pitch)
+            if change.rows.count == rows.count, old.levels.count == grid.levels.count {
+                let t = Float(change.progress)
+                grid.levels = zip(old.levels, grid.levels).map { a, b in a < 0 || b < 0 ? b : a + (b - a) * t }
+            } else {
+                fading = (old.levels, change.rows.count, 1 - change.progress)
+            }
+        }
         let xOf = { (t: TimeInterval) in Float((t - range.from) / max(0.001, range.span) * size.width) }
         let head: Float = duration > 0 ? xOf(min(position, duration)) : -1000
         var marks = SIMD4<Float>(head, 0, 0, 0)
@@ -532,24 +608,34 @@ struct WaveformView: View {
         let moves = player.isPlaying && !reduceMotion
         let meter = moves ? player.engine.outputMeter : .silent
         let motion = SIMD4<Float>(meter.level, meter.pulse, moves ? 1 : 0, scheme == .dark ? 1 : 0)
-        let shader = ShaderLibrary.waveBars(
-            .float2(size.width, size.height),
-            .floatArray(grid.levels),
-            .float4(Float(grid.columns), Float(rows.count), Float(pitch), Float(grid.offset)),
-            .float4(marks.x, marks.y, marks.z, marks.w),
-            .float4(motion.x, motion.y, motion.z, motion.w),
-            .float(style.rawValue),
-            .float(scale),
-            .color(Color(Theme.ink.resolve(in: environment))),
-            .color(Color(Theme.muted.resolve(in: environment))),
-            .color(Color(Theme.honey))
-        )
+        func bars(_ levels: [Float], rows: Int) -> some View {
+            let shader = ShaderLibrary.waveBars(
+                .float2(size.width, size.height),
+                .floatArray(levels),
+                .float4(Float(grid.columns), Float(rows), Float(pitch), Float(grid.offset)),
+                .float4(marks.x, marks.y, marks.z, marks.w),
+                .float4(motion.x, motion.y, motion.z, motion.w),
+                .float(style.rawValue),
+                .float(scale),
+                .color(Color(Theme.ink.resolve(in: environment))),
+                .color(Color(Theme.muted.resolve(in: environment))),
+                .color(Color(Theme.honey))
+            )
+            return Rectangle()
+                .fill(.white)
+                .colorEffect(shader)
+        }
         // The stack around it is taller than the waveform, by the loop's tabs, so the frame is set here.
-        return Rectangle()
-            .fill(.white)
-            .colorEffect(shader)
-            .frame(width: size.width, height: size.height)
-            .allowsHitTesting(false)
+        return ZStack {
+            if let fading {
+                bars(fading.levels, rows: fading.rows)
+                    .opacity(fading.opacity)
+            }
+            bars(grid.levels, rows: rows.count)
+                .opacity(1 - (fading?.opacity ?? 0))
+        }
+        .frame(width: size.width, height: size.height)
+        .allowsHitTesting(false)
     }
 
     /// The level of each column, row after row, for columns `pitch` points apart that each stand for the same moment

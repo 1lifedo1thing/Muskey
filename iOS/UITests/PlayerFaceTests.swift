@@ -520,6 +520,27 @@ final class PlayerFaceTests: XCTestCase {
         XCTAssertTrue(element("record").waitForExistence(timeout: 3))
     }
 
+    func testWaveformShowsTheInstrumentsThatPlay() {
+        launch("--scenario=dock")
+        let vocals = element("stem-vocals")
+        XCTAssertTrue(vocals.waitForExistence(timeout: 3))
+        XCTAssertFalse(value("waveform").contains("showing"))
+        // Alone, the vocals take the whole waveform once the stems are separated.
+        vocals.press(forDuration: 0.9)
+        waitFor(timeout: 6) { self.value("waveform").hasSuffix("showing Vocals") }
+        // The guitar comes back in a row of its own, and a tap on that lower row still moves the song.
+        element("stem-guitar").tap()
+        waitFor { self.value("waveform").hasSuffix("showing Guitar and Vocals") }
+        element("waveform").coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.7)).tap()
+        waitFor { self.elapsed() > 130 }
+        // With every instrument back, the waveform is the whole song again, and with only the vocals off, the six
+        // others share one row.
+        for name in ["bass", "drums", "piano", "winds", "other"] { element("stem-\(name)").tap() }
+        waitFor { !self.value("waveform").contains("showing") }
+        vocals.tap()
+        waitFor { self.value("waveform").hasSuffix("showing Bass, Drums, Guitar, Piano, Winds and Other") }
+    }
+
     func testFailedTranscribeShowsTheReasonAndItsButton() {
         for (reason, text, action) in [("model", "Notes model missing", "Download"), ("separation", "Not separated", "Retry"),
                                        ("copy", "Not copied yet", nil), ("download", "Download failed", "Retry"),
