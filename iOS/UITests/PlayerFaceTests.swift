@@ -462,6 +462,22 @@ final class PlayerFaceTests: XCTestCase {
         waitFor { self.value("tempo") == "96 BPM, 1x" }
     }
 
+    /// A swipe up on the BPM doubles the reading and a swipe down halves it, with the speed and the dock left as they
+    /// were.
+    func testSwipeOnBPMDoublesAndHalves() {
+        launch("--scenario=dock")
+        let tempo = element("tempo")
+        XCTAssertTrue(tempo.waitForExistence(timeout: 3))
+        waitFor { self.value("tempo") == "96 BPM, 1x" }
+        drag(tempo, by: CGVector(dx: 0, dy: -50))
+        waitFor { self.value("tempo") == "192 BPM, 1x" }
+        drag(tempo, by: CGVector(dx: 0, dy: 50))
+        waitFor { self.value("tempo") == "96 BPM, 1x" }
+        drag(tempo, by: CGVector(dx: 0, dy: 50))
+        waitFor { self.value("tempo") == "48 BPM, 1x" }
+        XCTAssertEqual(value("dockHandle"), "Open")
+    }
+
     // MARK: Instruments
 
     func testSlideOnInstrumentSetsVolume() {
