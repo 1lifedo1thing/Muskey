@@ -419,7 +419,9 @@ final class CarPlayTests: XCTestCase {
         await model.player.play(songs[7], context: .queue)
         XCTAssertEqual(model.library.queueIDs, [songs[7].id])
         await model.player.next()
-        XCTAssertEqual(model.library.queueIDs, [])
+        XCTAssertEqual(model.library.queueIDs, [songs[7].id], "Next on the last song does nothing")
+        await model.player.next(ended: true)
+        XCTAssertEqual(model.library.queueIDs, [], "the last song leaves the Queue when it ends")
 
         model.library.enqueue([songs[4], songs[5], songs[6]])
         controller.showQueue()

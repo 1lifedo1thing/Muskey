@@ -414,8 +414,8 @@ final class EngineTests: XCTestCase {
         XCTAssertGreaterThan(playing, 0.3)
     }
 
-    /// The separation starts at the moment heard, plays the song whole until those stems are there, then steps back to
-    /// that moment with a backspin and plays the stems.
+    /// The separation starts at the moment heard and plays the song whole until those stems are there. The engine then
+    /// reports where the stems begin without a backspin, and a seek to that moment plays the stems.
     func testStemsStepBackWhenTheyArrive() async throws {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let clip = support.appendingPathComponent("EngineTests/clip.m4a")
@@ -440,8 +440,17 @@ final class EngineTests: XCTestCase {
         engine.separateStems()
         engine.setStemVolumes([.vocals: 0.2])
         let began = Date()
-        while !engine.core.snapshot.stemsPlaying, Date().timeIntervalSince(began) < 600 {
+        let spins = engine.core.snapshot.spins
+        while engine.stemsArrivedAt == nil, !engine.core.snapshot.stemsPlaying, Date().timeIntervalSince(began) < 600 {
             try await Task.sleep(for: .milliseconds(100))
+        }
+        // The player fades out and seeks to where the stems begin; the test seeks at once.
+        if let arrived = engine.stemsArrivedAt {
+            XCTAssertLessThan(abs(arrived - askedAt), 1)
+            engine.seek(to: arrived)
+            while !engine.core.snapshot.stemsPlaying, Date().timeIntervalSince(began) < 600 {
+                try await Task.sleep(for: .milliseconds(100))
+            }
         }
         let heard = engine.currentTime
         pump.stop()
@@ -450,9 +459,9 @@ final class EngineTests: XCTestCase {
             try? FileManager.default.removeItem(at: url)
             try? FileManager.default.removeItem(at: url.appendingPathExtension("partial"))
         }
-        print("stems: asked at \(fmt(askedAt)) s, playing \(fmt(Date().timeIntervalSince(began))) s later at \(fmt(heard)) s after \(engine.core.snapshot.spins) backspin")
+        print("stems: asked at \(fmt(askedAt)) s, playing \(fmt(Date().timeIntervalSince(began))) s later at \(fmt(heard)) s")
         XCTAssertTrue(engine.core.snapshot.stemsPlaying)
-        XCTAssertEqual(engine.core.snapshot.spins, 1)
+        XCTAssertEqual(engine.core.snapshot.spins, spins)
     }
 
     // MARK: Microphone

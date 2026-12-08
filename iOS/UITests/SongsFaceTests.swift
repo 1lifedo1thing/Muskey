@@ -519,6 +519,25 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertFalse(app.buttons["miniPlayer"].exists)
     }
 
+    /// With no song loaded, the swipes from the edges and the pull past the top leave the songs up: the record would
+    /// be empty.
+    func testNothingLoadedKeepsTheSongsUp() {
+        launch("idle")
+        XCTAssertTrue(app.textFields["search"].isHittable)
+        for start in [0.003, 0.997] {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: start, dy: 0.5))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: start < 0.5 ? 0.6 : 0.4, dy: 0.5))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+            XCTAssertTrue(app.textFields["search"].isHittable, "a swipe from the edge at \(start) turned to the record")
+        }
+        let list = app.collectionViews.firstMatch
+        let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 420)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        XCTAssertTrue(app.textFields["search"].isHittable, "the pull past the top turned to the record")
+    }
+
     // MARK: The Mac, in Settings
 
     func testSettingsSwitchesMacAndOutput() {

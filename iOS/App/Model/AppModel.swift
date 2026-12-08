@@ -779,10 +779,14 @@ final class Player {
         // The stems of the moment that played when the instruments changed are there: instead of a backspin, the song
         // fades out and starts again from that moment, or from its beginning after a long press on Vocals once every
         // stem is separated.
-        if !streaming, !startingOver, let arrived = engine.stemsArrivedAt, !restartsFromBeginning || stemsState == .ready {
-            let target = restartsFromBeginning ? 0 : max(0, arrived)
-            restartsFromBeginning = false
-            restart(at: target)
+        // The long press waits for every stem, also when the first ones crossed in at once and nothing arrived late.
+        if !streaming, !startingOver {
+            if restartsFromBeginning, stemsState == .ready {
+                restartsFromBeginning = false
+                restart(at: 0)
+            } else if !restartsFromBeginning, let arrived = engine.stemsArrivedAt {
+                restart(at: max(0, arrived))
+            }
         }
         // The Mac separates the song that it plays, after a tap on Vocals.
         if streaming, let separating = model?.macPlayback?.separating { stemsState = .separating(progress: separating) }
