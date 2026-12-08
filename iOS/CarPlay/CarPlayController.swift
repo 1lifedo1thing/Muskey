@@ -1,9 +1,10 @@
 import CarPlay
 import UIKit
 
-/// Muskey's CarPlay screens: Home (one grid of tiles: Recents, Queue, then every album's cover), an album's songs,
-/// Recents, Queue, Now Playing with the five Muskey buttons, and Lyrics behind Now Playing's Up Next button.
-/// The deepest path is Home, Album, Now Playing, Lyrics: four of the five screens CarPlay allows an audio app.
+/// Muskey's CarPlay screens: Home (one grid of tiles: Recents, Queue, Artists, Albums, then every album's cover, which
+/// plays the album), Artists (a tap plays the artist), Albums (the same covers, which open an album's songs), an album's
+/// songs, Recents, Queue, Now Playing with the five Muskey buttons, and Lyrics behind Now Playing's Up Next button.
+/// The deepest path is Home, Albums, Album, Now Playing, Lyrics: the five screens CarPlay allows an audio app.
 @MainActor
 final class CarPlayController: NSObject {
     let model: AppModel
@@ -11,6 +12,8 @@ final class CarPlayController: NSObject {
     let nowPlaying: CPNowPlayingTemplate
 
     private(set) var home: CPListTemplate!
+    private(set) var albumsTemplate: CPListTemplate?
+    private(set) var artistsTemplate: CPListTemplate?
     private(set) var albumTemplate: CPListTemplate?
     private(set) var recentsTemplate: CPListTemplate?
     private(set) var queueTemplate: CPListTemplate?
@@ -127,23 +130,40 @@ final class CarPlayController: NSObject {
                 for case let item as CPListItem in section.items { item.isPlaying = (item.userInfo as? String) == id && id != nil }
             }
         }
+        let artist: String? = if case let .artist(name) = model.player.context { name } else { nil }
+        for section in artistsTemplate?.sections ?? [] {
+            for case let item as CPListItem in section.items { item.isPlaying = artist != nil && item.text == artist }
+        }
     }
 
     // MARK: Home
 
-    /// Home is one grid: Recents and Queue, then every album in the songs face's order (artists by name, then their
-    /// albums), so a car screen shows as many covers as fit. CarPlay takes up to `CPMaximumNumberOfGridImages` tiles in
-    /// one image row and wraps them over as many lines as its width needs, so the grid is made of rows of that many
-    /// tiles with no headers between them.
+    /// Home is one grid: Recents, Queue, Artists and Albums, then every album in the songs face's order (artists by
+    /// name, then their albums), so a car screen shows as many covers as fit. A cover here plays its album, since that
+    /// is what a drive needs most; the Albums tile opens the same covers for picking a song.
     func homeSections() -> [CPListSection] {
-        let tiles: [HomeTile] = [.recents, .queue] + model.library.artists.flatMap(\.albums).map { .album($0) }
+        gridSections([.recents, .queue, .artists, .albums] + model.library.artists.flatMap(\.albums).map { .album($0) }) { [weak self] tile in
+            self?.open(tile)
+        }
+    }
+
+    /// The Albums screen: every album's cover, and a tap opens its songs.
+    func albumsSections() -> [CPListSection] {
+        gridSections(model.library.artists.flatMap(\.albums).map { .album($0) }) { [weak self] tile in
+            if case let .album(album) = tile { self?.showAlbum(album) }
+        }
+    }
+
+    /// CarPlay takes up to `CPMaximumNumberOfGridImages` tiles in one image row and wraps them over as many lines as its
+    /// width needs, so a grid is made of rows of that many tiles with no headers between them.
+    private func gridSections(_ tiles: [HomeTile], open: @escaping (HomeTile) -> Void) -> [CPListSection] {
         let perRow = max(1, Int(CPMaximumNumberOfGridImages))
         let rows = stride(from: 0, to: tiles.count, by: perRow).prefix(Int(CPListTemplate.maximumItemCount)).map { start in
             let slice = Array(tiles[start ..< min(start + perRow, tiles.count)])
             let row = CPListImageRowItem(text: nil, imageGridElements: slice.map(homeElement), allowsMultipleLines: true)
-            row.listImageRowHandler = { [weak self] _, index, done in
+            row.listImageRowHandler = { _, index, done in
                 MainActor.assumeIsolated {
-                    if slice.indices.contains(index) { self?.open(slice[index]) }
+                    if slice.indices.contains(index) { open(slice[index]) }
                 }
                 done()
             }
@@ -153,7 +173,7 @@ final class CarPlayController: NSObject {
     }
 
     enum HomeTile {
-        case recents, queue
+        case recents, queue, artists, albums
         case album(Album)
     }
 
@@ -168,6 +188,12 @@ final class CarPlayController: NSObject {
                                                            imageShape: .roundedRectangle, title: "Queue", accessorySymbolName: nil)
             queue.isEnabled = !model.library.queue.isEmpty
             return queue
+        case .artists:
+            return CPListImageRowItemImageGridElement(image: CarPlayArt.tile(symbol: "person.2", size: size, scale: scale),
+                                                      imageShape: .roundedRectangle, title: "Artists", accessorySymbolName: nil)
+        case .albums:
+            return CPListImageRowItemImageGridElement(image: CarPlayArt.tile(symbol: "square.stack", size: size, scale: scale),
+                                                      imageShape: .roundedRectangle, title: "Albums", accessorySymbolName: nil)
         case let .album(album):
             let element = albumElement(album)
             element.accessibilityLabel = "\(album.title), \(album.artist)"
@@ -179,8 +205,30 @@ final class CarPlayController: NSObject {
         switch tile {
         case .recents: showRecents()
         case .queue: showQueue()
-        case let .album(album): showAlbum(album)
+        case .artists: showArtists()
+        case .albums: showAlbums()
+        case let .album(album): playAlbum(album)
         }
+    }
+
+    /// Plays an album from its first song. An album that already plays only shows Now Playing, as on the iPhone.
+    func playAlbum(_ album: Album) {
+        if model.player.song?.albumID == album.id {
+            showNowPlaying()
+            return
+        }
+        guard let first = album.songs.first else { return }
+        play(first, context: .album(id: album.id))
+    }
+
+    /// Plays all of an artist's albums from the first song. An artist that already plays only shows Now Playing.
+    func playArtist(_ name: String) {
+        if model.player.context == .artist(name: name), model.player.song != nil {
+            showNowPlaying()
+            return
+        }
+        guard let first = model.library.songs(ofArtist: name).first else { return }
+        play(first, context: .artist(name: name))
     }
 
     private func albumElement(_ album: Album) -> CPListImageRowItemImageGridElement {
@@ -190,6 +238,34 @@ final class CarPlayController: NSObject {
     }
 
     // MARK: Lists
+
+    func showAlbums() {
+        let template = CPListTemplate(title: "Albums", sections: albumsSections())
+        albumsTemplate = template
+        push(template)
+    }
+
+    func showArtists() {
+        let template = CPListTemplate(title: "Artists", sections: [artistsSection()])
+        artistsTemplate = template
+        markPlaying()
+        push(template)
+    }
+
+    private func artistsSection() -> CPListSection {
+        let size = CPListItem.maximumImageSize
+        let items = model.library.artists.prefix(Int(CPListTemplate.maximumItemCount)).map { artist in
+            let count = artist.albums.count
+            let item = CPListItem(text: artist.name, detailText: count == 1 ? "1 album" : "\(count) albums",
+                                  image: cover(for: artist.albums.first?.coverSong, size: size))
+            item.handler = { [weak self] _, done in
+                MainActor.assumeIsolated { self?.playArtist(artist.name) }
+                done()
+            }
+            return item
+        }
+        return CPListSection(items: Array(items))
+    }
 
     func showAlbum(_ album: Album) {
         self.album = album
@@ -339,7 +415,7 @@ final class CarPlayController: NSObject {
     }
 
     private func push(_ template: CPTemplate) {
-        // CarPlay raises an exception past five screens for audio apps; every path here stays at four.
+        // CarPlay raises an exception past five screens for audio apps; the deepest path here is exactly five.
         guard navigation.templates.count < 5 else { return }
         navigation.pushTemplate(template, animated: true, completion: nil)
     }
@@ -427,6 +503,9 @@ final class CarPlayController: NSObject {
     func refreshLists() {
         dropClosedTemplates()
         home.updateSections(homeSections())
+        albumsTemplate?.updateSections(albumsSections())
+        artistsTemplate?.updateSections([artistsSection()])
+        if artistsTemplate != nil { markPlaying() }
         if let template = albumTemplate, let id = album?.id {
             if let album = model.library.album(id: id) {
                 self.album = album
@@ -441,6 +520,8 @@ final class CarPlayController: NSObject {
     private func dropClosedTemplates() {
         let open = navigation.templates
         func isOpen(_ t: CPTemplate?) -> Bool { t.map { t in open.contains { $0 === t } } ?? false }
+        if !isOpen(albumsTemplate) { albumsTemplate = nil }
+        if !isOpen(artistsTemplate) { artistsTemplate = nil }
         if !isOpen(albumTemplate) { albumTemplate = nil; album = nil }
         if !isOpen(recentsTemplate) { recentsTemplate = nil }
         if !isOpen(queueTemplate) { queueTemplate = nil }

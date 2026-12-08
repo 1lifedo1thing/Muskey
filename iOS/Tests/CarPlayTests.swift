@@ -116,14 +116,14 @@ final class CarPlayTests: XCTestCase {
         XCTAssertNil(sections[0].header)
         let row = try! XCTUnwrap(sections[0].items.first as? CPListImageRowItem)
         XCTAssertTrue(row.allowsMultipleLines)
-        XCTAssertEqual(homeTitles(controller), [["Recents", "Queue", "Low Tide", "Quiet Engines", "Field Notes"]])
+        XCTAssertEqual(homeTitles(controller), [["Recents", "Queue", "Artists", "Albums", "Low Tide", "Quiet Engines", "Field Notes"]])
         XCTAssertTrue(row.elements[0].isEnabled)
         XCTAssertFalse(row.elements[1].isEnabled, "the Queue tile is off while the Queue is empty")
-        XCTAssertEqual(row.elements[2].accessibilityLabel, "Low Tide, Ada Vale")
+        XCTAssertEqual(row.elements[4].accessibilityLabel, "Low Tide, Ada Vale")
         print(CarPlayDump.describe(controller.home))
     }
 
-    /// Every album is in the grid, in rows of as many tiles as CarPlay takes in one row, and a tile opens its album.
+    /// Every album is in the grid, in rows of as many tiles as CarPlay takes in one row, and a tile plays its album.
     func testHomeGridHoldsEveryAlbum() async throws {
         let many = (1 ... 60).map { n in
             Song(id: "local:Many/\(n).m4a", source: .local(path: "Many/\(n).m4a"), title: "Song \(n)", artist: String(format: "Artist %02d", n),
@@ -133,15 +133,48 @@ final class CarPlayTests: XCTestCase {
         try await waitFor("the new albums") { homeTitles(controller).joined().contains("Album 60") }
         let rows = homeTitles(controller)
         let perRow = Int(CPMaximumNumberOfGridImages)
-        XCTAssertEqual(rows.joined().count, 2 + 3 + 60)
+        XCTAssertEqual(rows.joined().count, 4 + 3 + 60)
         XCTAssertEqual(rows.dropLast().map(\.count), Array(repeating: perRow, count: rows.count - 1))
-        XCTAssertEqual(Array(rows.joined().prefix(2)), ["Recents", "Queue"])
+        XCTAssertEqual(Array(rows.joined().prefix(4)), ["Recents", "Queue", "Artists", "Albums"])
 
         let second = try XCTUnwrap(controller.home.sections[0].items[1] as? CPListImageRowItem)
         let title = try XCTUnwrap((second.elements[0] as? CPListImageRowItemImageGridElement)?.title)
         second.listImageRowHandler?(second, 0) {}
-        let album = try XCTUnwrap(navigation.topTemplate as? CPListTemplate)
-        XCTAssertEqual(album.listHeader?.title, title)
+        XCTAssertTrue(navigation.topTemplate === controller.nowPlaying)
+        try await waitFor("\(title) to play") { model.player.song?.album == title }
+    }
+
+    /// A cover on Home plays its album at once; a second tap on the album that plays only shows Now Playing.
+    func testCoverOnHomePlaysTheAlbum() async throws {
+        let row = try XCTUnwrap(controller.home.sections[0].items.first as? CPListImageRowItem)
+        row.listImageRowHandler?(row, 4) {}
+        XCTAssertTrue(navigation.topTemplate === controller.nowPlaying)
+        XCTAssertEqual(navigation.templates.count, 2)
+        try await waitFor("Low Tide to play") { model.player.song?.title == "Paper Lanterns" }
+        XCTAssertEqual(model.player.context, .album(id: songs[0].albumID))
+        await model.player.play(songs[1], context: .album(id: songs[1].albumID))
+        navigation.pop(to: controller.home, animated: false, completion: nil)
+        row.listImageRowHandler?(row, 4) {}
+        XCTAssertTrue(navigation.topTemplate === controller.nowPlaying)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(model.player.song?.title, "Salt and Cedar", "the album that plays isn't started over")
+    }
+
+    /// The Artists tile lists every artist, and a tap plays all of the artist's albums.
+    func testArtistsPlayTheArtist() async throws {
+        let row = try XCTUnwrap(controller.home.sections[0].items.first as? CPListImageRowItem)
+        row.listImageRowHandler?(row, 2) {}
+        let artists = try XCTUnwrap(navigation.topTemplate as? CPListTemplate)
+        XCTAssertEqual(artists.title, "Artists")
+        let items = artists.sections[0].items.compactMap { $0 as? CPListItem }
+        XCTAssertEqual(items.map(\.text), ["Ada Vale", "Mira Os", "The Wending"])
+        XCTAssertEqual(items.map(\.detailText), ["1 album", "1 album", "1 album"])
+        items[2].handler?(items[2]) {}
+        XCTAssertTrue(navigation.topTemplate === controller.nowPlaying)
+        try await waitFor("The Wending to play") { model.player.song?.title == "Copper Sky" }
+        XCTAssertEqual(model.player.context, .artist(name: "The Wending"))
+        controller.playerChanged()
+        XCTAssertEqual(items.map(\.isPlaying), [false, false, true])
     }
 
     /// Covers arrive three at a time and stay in the grid, however many albums ask for one at once.
@@ -193,8 +226,13 @@ final class CarPlayTests: XCTestCase {
 
     func testAlbumPlaysAndShowsNowPlaying() async throws {
         let row = try XCTUnwrap(controller.home.sections[0].items.first as? CPListImageRowItem)
-        row.listImageRowHandler?(row, 2) {}
-        XCTAssertEqual(navigation.templates.count, 2)
+        row.listImageRowHandler?(row, 3) {}
+        let albums = try XCTUnwrap(navigation.topTemplate as? CPListTemplate)
+        XCTAssertEqual(albums.title, "Albums")
+        let covers = try XCTUnwrap(albums.sections[0].items.first as? CPListImageRowItem)
+        XCTAssertEqual(covers.elements.compactMap { ($0 as? CPListImageRowItemImageGridElement)?.title }, ["Low Tide", "Quiet Engines", "Field Notes"])
+        covers.listImageRowHandler?(covers, 0) {}
+        XCTAssertEqual(navigation.templates.count, 3)
         let album = try XCTUnwrap(navigation.topTemplate as? CPListTemplate)
         XCTAssertEqual(album.listHeader?.title, "Low Tide")
         XCTAssertEqual(album.listHeader?.subtitle, "Ada Vale")
@@ -202,7 +240,7 @@ final class CarPlayTests: XCTestCase {
         XCTAssertEqual(items.map(\.text), ["Paper Lanterns", "Salt and Cedar", "Northbound", "Glass Orchard"])
         items[1].handler?(items[1]) {}
         XCTAssertTrue(navigation.topTemplate === controller.nowPlaying)
-        XCTAssertEqual(navigation.templates.count, 3)
+        XCTAssertEqual(navigation.templates.count, 4)
         try await waitFor("Salt and Cedar to play") { model.player.song?.title == "Salt and Cedar" }
         XCTAssertEqual(model.player.context, .album(id: songs[1].albumID))
         controller.playerChanged()
@@ -395,13 +433,14 @@ final class CarPlayTests: XCTestCase {
 
     func testDepthStaysWithinFive() async throws {
         try await playPaperLanterns(at: 13)
-        let row = try XCTUnwrap(controller.home.sections[0].items.first as? CPListImageRowItem)
-        row.listImageRowHandler?(row, 2) {}
+        controller.showAlbums()
+        let covers = try XCTUnwrap((navigation.topTemplate as? CPListTemplate)?.sections[0].items.first as? CPListImageRowItem)
+        covers.listImageRowHandler?(covers, 0) {}
         let album = try XCTUnwrap(navigation.topTemplate as? CPListTemplate)
         let item = try XCTUnwrap(album.sections[0].items.first as? CPListItem)
         item.handler?(item) {}
         controller.showLyrics()
-        XCTAssertEqual(navigation.templates.count, 4, "Home, Album, Now Playing, Lyrics")
+        XCTAssertEqual(navigation.templates.count, 5, "Home, Albums, Album, Now Playing, Lyrics")
         controller.showLyrics()
         controller.showNowPlaying()
         XCTAssertLessThanOrEqual(navigation.templates.count, 5)
@@ -423,6 +462,8 @@ final class CarPlayTests: XCTestCase {
         var state = DashboardActivity.state(model)
         XCTAssertEqual(state.line, "Drifting where the river bends")
         XCTAssertEqual(state.next, "Every light a little promise")
+        XCTAssertEqual(state.later, ["Every promise someone sends", "Hold the line until the morning"])
+        XCTAssertEqual(LiveLyricsLines(state).coming.count, 3)
         XCTAssertEqual(state.shift, "+2")
         XCTAssertFalse(state.playing)
         XCTAssertEqual(LiveLyricsText(state).primary, "Drifting where the river bends")
@@ -434,6 +475,11 @@ final class CarPlayTests: XCTestCase {
         XCTAssertEqual(state.shift, "")
         XCTAssertEqual(LiveLyricsText(state).primary, "Paper Lanterns")
         XCTAssertEqual(LiveLyricsText(state).secondary, "Ada Vale")
+        // Before the first line, the title leads the first lines of the song.
+        XCTAssertEqual(LiveLyricsLines(state).lead, "Paper Lanterns")
+        XCTAssertEqual(LiveLyricsLines(state).coming.first, "Paper lanterns on the water")
+        XCTAssertEqual(LiveLyricsLines(.init(line: "", next: "", shift: "", playing: true, title: "Paper Lanterns", artist: "Ada Vale")).coming,
+                       ["Ada Vale"])
     }
 
     func testLiveActivityThrottle() {
@@ -448,17 +494,27 @@ final class CarPlayTests: XCTestCase {
         let folder = ProcessInfo.processInfo.environment["MUSKEY_RENDER_DIR"].map(URL.init(fileURLWithPath:))
             ?? FileManager.default.temporaryDirectory
         let states: [(String, LiveLyricsAttributes.ContentState)] = [
-            ("line", .init(line: "Drifting where the river bends", next: "Every light a little promise", shift: "+2", playing: true,
+            ("line", .init(line: "Drifting where the river bends", next: "Every light a little promise",
+                           later: ["Every promise someone sends", "Hold the line until the morning"], shift: "+2", playing: true,
                            title: "Paper Lanterns", artist: "Ada Vale")),
-            ("short", .init(line: "Hold the line", next: "Until it ends", shift: "−3", playing: true, title: "Paper Lanterns", artist: "Ada Vale")),
-            ("title", .init(line: "", next: "Paper lanterns on the water", shift: "", playing: false, title: "Paper Lanterns", artist: "Ada Vale")),
+            ("short", .init(line: "Hold the line", next: "Until it ends", later: ["Paper lanterns on the water", "Burning down to start again"],
+                            shift: "−3", playing: true, title: "Paper Lanterns", artist: "Ada Vale")),
+            ("long", .init(line: "And every light we left along the water is a promise that we made", next: "Somebody sends it back to us",
+                           later: ["Hold on until the morning comes around again", "Burning down"], shift: "", playing: false,
+                           title: "Paper Lanterns", artist: "Ada Vale")),
+            ("title", .init(line: "", next: "Paper lanterns on the water", later: ["Drifting where the river bends", "Every light a little promise"],
+                            shift: "", playing: false, title: "Paper Lanterns", artist: "Ada Vale")),
+            ("nolyrics", .init(line: "", next: "", shift: "", playing: true, title: "Paper Lanterns", artist: "Ada Vale")),
         ]
+        // The three sizes that the CarPlay Dashboard draws a Live Activity at, and the Lock Screen's.
+        let sizes: [(String, LiveLyricsSize, CGSize)] = [("small-240x100", .small, CGSize(width: 240, height: 100)),
+                                                         ("small-240x78", .small, CGSize(width: 240, height: 78)),
+                                                         ("small-170x78", .small, CGSize(width: 170, height: 78)),
+                                                         ("medium", .medium, CGSize(width: 370, height: 100))]
         for (name, state) in states {
             for scheme in [ColorScheme.dark, .light] {
-                for size in [LiveLyricsSize.small, .medium] {
-                    let frame = size == .small ? CGSize(width: 170, height: 84) : CGSize(width: 370, height: 100)
+                for (sizeName, size, frame) in sizes {
                     let view = LiveLyricsView(state: state, size: size)
-                        .padding(size == .small ? 10 : 0)
                         .frame(width: frame.width, height: frame.height)
                         .background(LivePalette.background)
                         .environment(\.colorScheme, scheme)
@@ -467,7 +523,7 @@ final class CarPlayTests: XCTestCase {
                     let traits = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
                     var data: Data?
                     traits.performAsCurrent { data = renderer.uiImage?.pngData() }
-                    let url = folder.appendingPathComponent("live-\(name)-\(size)-\(scheme == .dark ? "dark" : "light").png")
+                    let url = folder.appendingPathComponent("live-\(name)-\(sizeName)-\(scheme == .dark ? "dark" : "light").png")
                     try XCTUnwrap(data).write(to: url)
                     print("rendered \(url.path)")
                 }

@@ -27,7 +27,7 @@ enum CarTestHooks {
     private static var navigation: OffscreenCarPlayNavigation?
     private static var tokens: [Int32] = []
 
-    static let commands: [String] = ["connect", "disconnect", "dump", "recents", "queue", "upnext", "back", "nowplaying"]
+    static let commands: [String] = ["connect", "disconnect", "dump", "recents", "queue", "artists", "albums", "upnext", "back", "nowplaying"]
         + CarPlayAction.allCases.map { "action.\($0)" }
         + (0 ..< 12).map { "album.\($0)" } + (0 ..< 12).map { "song.\($0)" } + (0 ..< 12).map { "line.\($0)" }
 
@@ -53,6 +53,8 @@ enum CarTestHooks {
             navigation = nil
         case "recents": hub.controller?.showRecents()
         case "queue": hub.controller?.showQueue()
+        case "artists": hub.controller?.showArtists()
+        case "albums": hub.controller?.showAlbums()
         case "upnext": hub.controller?.showLyrics()
         case "nowplaying": hub.controller?.showNowPlaying()
         case "back": navigation?.popTemplate(animated: false, completion: nil)
