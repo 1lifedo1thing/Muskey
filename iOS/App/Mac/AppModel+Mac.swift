@@ -3,7 +3,8 @@ import Foundation
 /// How the player plays songs of a Mac. A song with a copy on the iPhone, or one small enough to arrive within three
 /// seconds, plays from the file. Every other one plays on the Mac: with the output on the iPhone, the Mac's sound
 /// streams to it while the copy arrives behind the stream, and the iPhone takes over from the copy; with the output on
-/// the Mac, the iPhone only sends the changes.
+/// the Mac, the iPhone only sends the changes. While the Mac doesn't answer, a song with a copy plays from it whatever
+/// the output, and a song without one fails at once instead of waiting for the Mac.
 extension AppModel {
     var macLink: MacLink? { mac as? MacLink }
 
@@ -23,19 +24,26 @@ extension AppModel {
     func openMac(_ song: Song, on player: Player) async throws {
         guard let mac else { throw CocoaError(.featureUnsupported) }
         let output = mac.output
+        let answers = macAnswers(song.macID)
+        if case .mac = song.source, output == .iPhone || !answers,
+           let file = macLink?.cache.file(for: song, touch: true) ?? mac.cachedFile(for: song) {
+            try await playCopy(file, of: song, on: player)
+            return
+        }
+        guard answers else { throw MacLink.Failure.unreachable(mac.mac(id: song.macID)?.name ?? "") }
         if case .mac = song.source, output == .iPhone {
-            if let file = macLink?.cache.file(for: song, touch: true) ?? mac.cachedFile(for: song) {
-                try await playCopy(file, of: song, on: player)
-                return
-            }
             let limit = Int64(settings.sizeLimitMB) * 1_000_000
             let seconds = mac.estimatedSeconds(forBytes: song.size)
             if MacCopyRule.copiesFirst(size: song.size, limit: limit, seconds: seconds, output: output, source: song.source) {
                 player.setActivity(.init(title: "Copying", progress: 0))
-                let file = try await mac.copy(song) { value in
-                    Task { @MainActor in
-                        guard player.song?.id == song.id, player.activity != nil else { return }
-                        player.setActivity(.init(title: "Copying", progress: value))
+                let arrived = MacArrival()
+                let file = try await watched(song, arrived) {
+                    try await mac.copy(song) { value in
+                        Task { @MainActor in
+                            if value > 0 { arrived.any = true }
+                            guard player.song?.id == song.id, player.activity != nil else { return }
+                            player.setActivity(.init(title: "Copying", progress: value))
+                        }
                     }
                 }
                 player.setActivity(nil)
@@ -43,7 +51,7 @@ extension AppModel {
                 return
             }
         }
-        let stream = try await mac.stream(song)
+        let stream = try await watched(song) { try await mac.stream(song) }
         player.setStreaming(true)
         player.streamOutput = output
         // The Mac changes the key and tempo; the iPhone plays its sound as it arrives.
@@ -59,8 +67,31 @@ extension AppModel {
         if case .mac = song.source, output == .iPhone { copyBehindStream(song, on: player) }
     }
 
+    /// Runs a request of a play to the song's Mac. When nothing arrived from the Mac after 3 seconds, the Mac is asked
+    /// whether it still answers, and a Mac that went away since its last answer fails the play within the probe's
+    /// timeout, instead of the request's own timeout of 20 or 30 seconds. The request isn't waited for after that: a
+    /// copy that the Mac never answers ends with its timeout, behind the next song.
+    private func watched<T: Sendable>(_ song: Song, _ arrived: MacArrival = MacArrival(),
+                                      _ run: @escaping @MainActor () async throws -> T) async throws -> T {
+        guard let mac, let info = mac.mac(id: song.macID) else { return try await run() }
+        let once = MacOnce<T>()
+        return try await withCheckedThrowingContinuation { continuation in
+            once.continuation = continuation
+            Task { @MainActor in
+                do { once.finish(.success(try await run())) } catch { once.finish(.failure(error)) }
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(3))
+                guard !once.finished, !arrived.any else { return }
+                let status = await mac.check(info)
+                macsChanged()
+                if status != .connected { once.finish(.failure(MacLink.Failure.unreachable(info.name))) }
+            }
+        }
+    }
+
     private func playCopy(_ file: URL, of song: Song, on player: Player) async throws {
-        await endMacStream()
+        endMacStream()
         player.setDuration(try await player.engine.load(file))
         player.setStreaming(false)
         if let stems = macLink?.cache.stems(for: song) { player.engine.useStems(at: stems) }
@@ -68,10 +99,26 @@ extension AppModel {
     }
 
     /// Before the iPhone plays a file: the Mac pauses the song that it played for the iPhone, and its speakers play
-    /// again.
-    func endMacStream() async {
+    /// again. The file doesn't wait for the Mac's answer.
+    func endMacStream() {
         player.streamOutput = nil
-        await macLink?.endStream(pause: true)
+        macLink?.endStream(pause: true)
+    }
+
+    /// The Mac stopped answering while its song streams. The copy takes over from the moment that was heard when it
+    /// arrived already; otherwise the song stops, and the activity pill says Not reachable, with Retry.
+    func macStreamLost() {
+        guard player.streaming, let song = player.song else { return }
+        if case .mac = song.source, player.streamOutput == .iPhone, let file = mac?.cachedFile(for: song) {
+            Task { await switchToCopy(file, of: song, on: player) }
+            return
+        }
+        player.engine.pause()
+        player.setStreaming(false)
+        player.streamOutput = nil
+        macLink?.endStream(pause: false)
+        player.setActivity(.init(title: "Not reachable", progress: nil, failed: true))
+        player.refresh()
     }
 
     private func copyBehindStream(_ song: Song, on player: Player) {
@@ -109,7 +156,7 @@ extension AppModel {
         }
         // Lyrics that no source has and that no Mac could write can be written with the copy now.
         if lyrics == .unavailable { startWritingLyrics(song, audio: file) }
-        await macLink?.endStream(pause: true)
+        macLink?.endStream(pause: true)
     }
 
     /// The song started on the Mac: the iPhone's changes for it go there, or the Mac's own key and tempo come over when
@@ -175,5 +222,27 @@ extension AppModel {
                 player.refresh()
             }
         }
+    }
+}
+
+/// Something arrived from the Mac for a play, so the Mac answers and isn't checked.
+@MainActor
+final class MacArrival {
+    var any = false
+
+    nonisolated init() {}
+}
+
+/// A request of a play to a Mac, raced against a check of whether the Mac still answers: whichever ends first ends the
+/// play, once.
+@MainActor
+private final class MacOnce<T> {
+    var continuation: CheckedContinuation<T, Error>?
+    var finished: Bool { continuation == nil }
+
+    func finish(_ result: Result<T, Error>) {
+        guard let continuation else { return }
+        self.continuation = nil
+        continuation.resume(with: result)
     }
 }

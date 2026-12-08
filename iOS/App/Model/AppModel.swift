@@ -408,11 +408,13 @@ final class Player {
 
     func play(_ song: Song, context: PlaybackContext) async {
         endStartingOver()
+        // A failure left by an earlier song would read as this one's, from the songs face, the car or Next alike.
+        if activity?.failed == true { activity = nil }
         // Another album, artist or folder starts without the songs queued before it, which would otherwise take over as
         // soon as its first song ends. The next song of the same album keeps the Queue.
         if context.startsAfresh, context != self.context, !library.queueIDs.isEmpty { library.queueIDs = [] }
         // A song played from further down the Queue skips the songs before it, which leave the Queue.
-        if context == .queue, let i = library.queueIDs.firstIndex(of: song.id), i > 0 { library.queueIDs.removeFirst(i) }
+        if context == .queue, let i = library.queueIDs.firstIndex(of: song.id), i > 0 { dropQueue(before: i) }
         self.song = song
         self.context = context
         model?.voice.songChanged(song)
@@ -430,7 +432,8 @@ final class Player {
         do {
             try await model?.open(song, on: self)
         } catch {
-            activity = Activity(title: song.title, progress: nil, failed: true)
+            // A Mac that doesn't answer is named as the reason; another failure shows the song, and Retry plays it again.
+            activity = Activity(title: Self.unreachable(error) ? "Not reachable" : song.title, progress: nil, failed: true)
             return
         }
         if streaming {
@@ -452,6 +455,27 @@ final class Player {
     func adoptRemote(semitones: Int, speed: Double) {
         self.semitones = max(-12, min(12, semitones))
         self.speed = (max(0.5, min(1.5, speed)) * 100).rounded() / 100
+    }
+
+    /// Retry on the activity pill. A song whose Mac doesn't answer asks the Mac first, which the play itself doesn't,
+    /// and shows Connecting while it waits for the answer.
+    func retry() async {
+        guard let song else { return }
+        setActivity(nil)
+        if let model, !model.canPlay(song), let mac = model.mac, let info = mac.mac(id: song.macID) {
+            setActivity(.init(title: "Connecting", progress: nil))
+            _ = await mac.check(info)
+            model.macsChanged()
+            guard self.song?.id == song.id else { return }
+            setActivity(nil)
+        }
+        await play(song, context: context)
+    }
+
+    /// The error says that a Mac doesn't answer: the probe found no address, or a request to it failed on the network.
+    static func unreachable(_ error: Error) -> Bool {
+        if case MacLink.Failure.unreachable = error { return true }
+        return error is URLError
     }
 
     /// Called by `AppModel.open` while it prepares the song.
@@ -725,44 +749,60 @@ final class Player {
         }
     }
 
-    /// A song comes after this one in its list, so Next has somewhere to go.
-    var hasNext: Bool {
-        guard let song else { return false }
-        if context == .queue { return library.queue.contains { $0.id != song.id } }
-        let list = contextSongs
-        guard let i = list.firstIndex(where: { $0.id == song.id }) else { return false }
-        return i + 1 < list.count
+    /// The song can play now. Songs of a Mac that doesn't answer, without a copy on the iPhone, are skipped.
+    private func canPlay(_ song: Song) -> Bool { model?.canPlay(song) ?? true }
+
+    /// The first song of the Queue that can play now, other than the one that plays.
+    private var nextInQueue: Song? { library.queue.first { $0.id != song?.id && canPlay($0) } }
+
+    /// Takes the songs before `index` out of the Queue, except the ones that wait for a Mac that doesn't answer, which
+    /// play once it answers again.
+    func dropQueue(before index: Int) {
+        let ids = library.queueIDs
+        guard index > 0, index <= ids.count else { return }
+        let waiting = ids[..<index].filter { id in library.song(id: id).map { !canPlay($0) } ?? false }
+        library.queueIDs = Array(waiting) + ids[index...]
     }
 
-    /// Plays the next song of the list. Next on the last song does nothing; only the end of the last song stops it
-    /// and goes back to its start.
+    /// A song that can play comes after this one in its list, so Next has somewhere to go.
+    var hasNext: Bool {
+        guard let song else { return false }
+        if context == .queue { return nextInQueue != nil }
+        let list = contextSongs
+        guard let i = list.firstIndex(where: { $0.id == song.id }) else { return false }
+        return list[(i + 1)...].contains(where: canPlay)
+    }
+
+    /// Plays the next song of the list that can play. Next on the last one does nothing; only the end of the last song
+    /// stops it and goes back to its start.
     func next(ended: Bool = false) async {
         guard ended || hasNext else { return }
         if context == .queue {
             if let song, let i = library.queueIDs.firstIndex(of: song.id) { library.queueIDs.remove(at: i) }
-            if let first = library.queue.first { await play(first, context: .queue) } else { stop() }
+            if let first = nextInQueue { await play(first, context: .queue) } else { stop() }
             return
         }
         let list = contextSongs
         guard let song, let i = list.firstIndex(where: { $0.id == song.id }) else { return }
-        if i + 1 < list.count { await play(list[i + 1], context: context) }
-        else if case .album = context { stop() }
-        else if case .artist = context { stop() }
-        else { stop() }
+        if let following = list[(i + 1)...].first(where: canPlay) { await play(following, context: context) } else { stop() }
     }
 
-    /// Previous only goes back to the start of this song: a few seconds into it, or on the first song of the list.
+    /// Previous only goes back to the start of this song: a few seconds into it, or on the first song of the list that
+    /// can play.
     var previousRestarts: Bool {
         if (streaming ? time : engine.currentTime) > 3 { return true }
         guard let song, let i = contextSongs.firstIndex(where: { $0.id == song.id }) else { return true }
-        return i == 0
+        return !contextSongs[..<i].contains(where: canPlay)
     }
 
     func previous() async {
         if (streaming ? time : engine.currentTime) > 3 { seek(to: 0); return }
         let list = contextSongs
-        guard let song, let i = list.firstIndex(where: { $0.id == song.id }), i > 0 else { seek(to: 0); return }
-        await play(list[i - 1], context: context)
+        guard let song, let i = list.firstIndex(where: { $0.id == song.id }), let earlier = list[..<i].last(where: canPlay) else {
+            seek(to: 0)
+            return
+        }
+        await play(earlier, context: context)
     }
 
     func stop() {
@@ -783,7 +823,7 @@ final class Player {
             return
         }
         if repeatSong { engine.seek(to: 0); engine.play(); return }
-        if !library.queueIDs.isEmpty, context != .queue, let first = library.queue.first {
+        if context != .queue, let first = nextInQueue {
             Task { await play(first, context: .queue) }
             return
         }
@@ -893,6 +933,9 @@ final class AppModel {
     /// The lyrics written by ear for the song that plays (AppModel+Work.swift), and how far along they are.
     @ObservationIgnored var lyricsWrite: (song: String, id: UUID, task: Task<Void, Never>)?
     @ObservationIgnored var lyricsWriteProgress: Double?
+    /// How each paired Mac answers, by id, copied from the Mac link whenever it changes, since the link itself isn't
+    /// observable. The songs face and CarPlay dim the songs that need a Mac that doesn't answer.
+    private(set) var macStatuses: [String: MacStatus] = [:]
 
     init(engine: AudioEngine, mac: MacService?, lyrics: LyricsService?, analyzer: SongAnalyzer?,
          models: ModelStore? = nil, recorder: MicRecorder? = nil, notes: NotesTranscriber? = nil,
@@ -910,6 +953,46 @@ final class AppModel {
         artwork.mac = mac
         player.model = self
         self.voice.model = self
+        // Chained, so the songs face, which listens to the same Mac, still hears about changes.
+        if let mac {
+            let previous = mac.onChange
+            mac.onChange = { [weak self] in
+                previous?()
+                MainActor.assumeIsolated { self?.macsChanged() }
+            }
+        }
+        macsChanged()
+    }
+
+    /// Copies how each Mac answers from the Mac link.
+    func macsChanged() {
+        guard let mac else { return }
+        let now = Dictionary(mac.macs.map { ($0.id, mac.status(of: $0)) }, uniquingKeysWith: { first, _ in first })
+        if now != macStatuses { macStatuses = now }
+    }
+
+    /// The Mac answers, or nobody knows yet: its first probe runs. A Mac that isn't paired anymore doesn't.
+    func macAnswers(_ id: String?) -> Bool {
+        guard let id, let status = macStatuses[id] else { return false }
+        return status == .connected || status == .connecting
+    }
+
+    /// What a cover view asks the artwork for: the song's album, and whether its Mac answers, so that a cover that
+    /// couldn't be asked from a Mac that didn't answer is asked again once it does.
+    func coverRequest(_ song: Song?) -> String {
+        guard let song else { return "" }
+        guard let id = song.macID else { return song.albumID }
+        return song.albumID + (macStatuses[id] == .connected ? "|answers" : "|away")
+    }
+
+    /// The song can play now: a song of the iPhone, a Mac song with a copy on the iPhone, or a song of a Mac that
+    /// answers. The others are dimmed, and skipped by Next and at the end of a song, until their Mac answers again.
+    func canPlay(_ song: Song) -> Bool {
+        switch song.source {
+        case .local: true
+        case .mac: macAnswers(song.macID) || mac?.cachedFile(for: song) != nil
+        case .macStream: macAnswers(song.macID)
+        }
     }
 
     /// Prepares a song: copies or streams Mac songs by the size rule, then loads it in the engine.
@@ -917,7 +1000,7 @@ final class AppModel {
         lyrics = .loading
         switch song.source {
         case let .local(path):
-            await endMacStream()
+            endMacStream()
             let url = Library.folder.appendingPathComponent(path)
             player.setDuration(try await player.engine.load(url))
             player.setStreaming(false)

@@ -5,9 +5,9 @@ import UIKit
 private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "Stems")
 
 /// Where the song's instruments are separated, when Vocals or another instrument changes for the first time. Without a
-/// paired Mac, the iPhone separates them as before. With one, StemsPlanner weighs the iPhone against each Mac that can
-/// be reached, and the stems of a Mac replace the song's sound once they arrive. When the Mac fails or stops moving, the
-/// iPhone separates the song itself.
+/// paired Mac, the iPhone separates them as before. With one, StemsPlanner weighs the iPhone against each Mac that
+/// answers now, and the stems of a Mac replace the song's sound once they arrive. A Mac that doesn't answer is left
+/// out, and when the Mac fails or stops moving, the iPhone separates the song itself.
 extension AppModel {
     /// The last choice of the planner, for the self-test.
     static var lastStemsPlan: String?
@@ -48,6 +48,10 @@ extension AppModel {
         let onDisk = await player.engine.stemsOnDisk()
         var hash = song.contentHash
         if hash == nil, let file, !onDisk { hash = await Task.detached(priority: .userInitiated) { ContentHash.of(file) }.value }
+        guard player.song?.id == song.id, !player.streaming, !Task.isCancelled else { return }
+        // A Mac that answered a while ago is asked again first, for two seconds at most, so the iPhone never waits long
+        // for a Mac that went away before it separates the song itself.
+        await link.freshen(within: StemsPlanner.freshenWait)
         guard player.song?.id == song.id, !player.streaming, !Task.isCancelled else { return }
         let bytes = file.flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize }.map(Int64.init) ?? song.size
         let job = StemsPlanner.Job(duration: player.duration > 0 ? player.duration : song.duration, position: player.time, speed: player.speed,

@@ -97,6 +97,10 @@ enum StemsPlanner {
     static let defaultMacColdStartup: TimeInterval = 15
     /// The iPhone asks how the job goes once a second, so a finished job is seen half a second late on average.
     static let poll: TimeInterval = 1
+    /// The longest that a plan waits for a Mac that answered a while ago to answer again. A Mac on the same network
+    /// answers in a tenth of a second and one over Tailscale in about one, while a Mac that went away only fails once
+    /// the probe's timeout of up to 8 seconds runs out, which the iPhone doesn't wait for.
+    static let freshenWait: TimeInterval = 2
 
     /// The first guesses, until a device has separated whole songs. A Mac with Apple silicon separates about three
     /// seconds of song in a second with both models; an iPhone keeps up with the song on its GPU, and falls far

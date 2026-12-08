@@ -26,6 +26,8 @@ extension AppModel {
         let duration = player.duration > 0 ? player.duration : song.duration
         let heard = range.map { max(0, $0.lowerBound - LiveNotesTranscriber.context) ... min(duration, $0.upperBound + LiveNotesTranscriber.context) }
         let hash = await hash(of: song, file: audio)
+        // A Mac that answered a while ago is asked again first, for two seconds at most (AppModel+Stems.swift).
+        await link.freshen(within: StemsPlanner.freshenWait)
         let bytes = audio.flatMap { Self.bytes(of: $0) } ?? song.size
         let job = WorkPlanner.Job(kind: .notes, duration: duration, heard: heard.map { $0.upperBound - $0.lowerBound } ?? duration, bytes: bytes,
                                   phoneHasFile: audio != nil)
@@ -69,6 +71,7 @@ extension AppModel {
         defer { macLyricsTiming.remove(song.id) }
         let duration = song.duration > 0 ? song.duration : player.duration
         let hash = await hash(of: song, file: audio)
+        await link.freshen(within: StemsPlanner.freshenWait)
         let bytes = audio.flatMap { Self.bytes(of: $0) } ?? song.size
         let job = WorkPlanner.Job(kind: .lyrics, duration: duration, heard: duration, bytes: bytes, phoneHasFile: audio != nil)
         let phone = audio.map { Self.lyricsPhone(stems: StemsLookup.file(for: $0) != nil, tried: untimed.tried) }
@@ -123,6 +126,7 @@ extension AppModel {
         var macFailed = false
         if let link = macLink, !link.macs.isEmpty, audio != nil || Self.inMacFolders(song) {
             let hash = await hash(of: song, file: audio)
+            await link.freshen(within: StemsPlanner.freshenWait)
             let bytes = audio.flatMap { Self.bytes(of: $0) } ?? song.size
             let job = WorkPlanner.Job(kind: .write, duration: duration, heard: duration, bytes: bytes, phoneHasFile: audio != nil)
             let phone = WorkPlanner.Phone(speed: phoneCan ? PhoneWorkSpeed.load().heardSpeed : 0, stemsWait: 0, method: .heard)

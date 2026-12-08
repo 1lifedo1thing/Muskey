@@ -260,13 +260,73 @@ final class MockMac: MacService {
     var nowPlayingSong: Song?
     var cached: Set<String> = []
 
-    /// `--no-mac` stands for an iPhone that no Mac was paired with.
+    /// Whether the Studio Mac answers. The app learns it from `statuses`, as from the Mac link's probes: a check, a
+    /// request that fails, or `answer(_:)` in a test.
+    var reachable = true
+
+    /// `--no-mac` stands for an iPhone that no Mac was paired with. `--mac-offline` for a Studio Mac that doesn't answer
+    /// from launch and that the app remembers as away, `--mac-offline-after=N` for one that stops answering N seconds
+    /// after launch, which the app learns from its next request, and `--mac-online-after=N` for one that answers again
+    /// N seconds after launch, which the app learns from its next check.
     init() {
-        if ProcessInfo.processInfo.arguments.contains("--no-mac") { macs = [] }
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--no-mac") { macs = [] }
         current = macs.first
+        func seconds(_ flag: String) -> Double? { args.first { $0.hasPrefix(flag) }.flatMap { Double($0.dropFirst(flag.count)) } }
+        if args.contains("--mac-offline") {
+            reachable = false
+            statuses["mock"] = .unreachable
+        }
+        if let after = seconds("--mac-offline-after=") {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(after))
+                self?.reachable = false
+                // A song that streams asks the Mac what it plays every second, as the Mac link does, and so learns
+                // that the Mac went away once that request's timeout runs out.
+                guard AppModel.shared?.player.streaming == true else { return }
+                try? await Task.sleep(for: .seconds(3))
+                self?.setStatus(.unreachable)
+                AppModel.shared?.macStreamLost()
+            }
+        }
+        if let after = seconds("--mac-online-after=") {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(after))
+                self?.reachable = true
+            }
+        }
     }
 
     func status(of mac: MacInfo) -> MacStatus { statuses[mac.id] ?? .connected }
+
+    /// The Studio Mac answers or stops answering, and the app learns it at once, as from a probe of the Mac link.
+    func answer(_ answers: Bool) {
+        reachable = answers
+        setStatus(answers ? .connected : .unreachable)
+    }
+
+    private func setStatus(_ status: MacStatus) {
+        guard statuses["mock"] != status else { return }
+        statuses["mock"] = status
+        onChange?()
+    }
+
+    /// A request to the Studio Mac, as the Mac link makes it: one that the app knows is away fails at once, and one
+    /// that went away since its last answer fails once the request's timeout runs out, shortened here to 3 seconds.
+    private func request() async throws {
+        if statuses["mock"] == .unreachable { throw MacLink.Failure.unreachable("Studio Mac") }
+        guard !reachable else { return }
+        try await Task.sleep(for: .seconds(3))
+        setStatus(.unreachable)
+        throw MacLink.Failure.unreachable("Studio Mac")
+    }
+
+    /// Takes about as long as a probe, long enough for a UI test to see what shows while it runs.
+    func check(_ mac: MacInfo) async -> MacStatus {
+        try? await Task.sleep(for: .milliseconds(1500))
+        if mac.id == "mock" { setStatus(reachable ? .connected : .unreachable) }
+        return status(of: mac)
+    }
     func pair(with url: URL) async throws -> MacInfo {
         try await Task.sleep(for: .milliseconds(300))
         if MockServices.failing.contains("pair") { throw URLError(.cannotConnectToHost) }
@@ -276,15 +336,18 @@ final class MockMac: MacService {
     func forget(_ mac: MacInfo) { macs.removeAll { $0.id == mac.id } }
     func songs() async throws -> [Song] {
         guard current?.id == "mock" else { throw URLError(.cannotConnectToHost) }
+        // The songs of the last answer, as the Mac link gives them while the Mac doesn't answer.
         return songList ?? MockServices.songs.filter { !$0.isLocal }
     }
     func copy(_ song: Song, progress: @Sendable @escaping (Double) -> Void) async throws -> URL {
+        try await request()
         try failPlay(song)
         for i in 1 ... 5 { try await Task.sleep(for: .milliseconds(60)); progress(Double(i) / 5) }
         return URL(fileURLWithPath: "/mock/" + (song.source.path ?? song.id))
     }
 
     func stream(_ song: Song) async throws -> (url: URL, headers: [String: String]) {
+        try await request()
         try failPlay(song)
         return (URL(fileURLWithPath: "/mock/stream"), [:])
     }
@@ -326,10 +389,11 @@ final class MockMac: MacService {
     private(set) var sent: [RemoteCommand] = []
     var kept: Set<String> = []
     func send(_ command: RemoteCommand) async { sent.append(command) }
-    func nowPlaying() async -> Song? { nowPlayingSong }
-    func cover(for song: Song) async -> Data? { MockServices.cover(for: song.album) }
+    func nowPlaying() async -> Song? { statuses["mock"] == .unreachable ? nil : nowPlayingSong }
+    func cover(for song: Song) async -> Data? { statuses["mock"] == .unreachable ? nil : MockServices.cover(for: song.album) }
     func stems(for song: Song) async -> URL? { nil }
     func keep(_ song: Song) async throws {
+        try await request()
         try await Task.sleep(for: .milliseconds(400))
         if MockServices.failing.contains("keep") { throw URLError(.networkConnectionLost) }
         if MockServices.failing.contains("refused") { throw MacLink.Failure.refused }
@@ -338,7 +402,10 @@ final class MockMac: MacService {
         onChange?()
     }
     func isKept(_ song: Song) -> Bool { kept.contains(song.id) }
-    func cachedFile(for song: Song) -> URL? { cached.contains(song.id) ? URL(fileURLWithPath: "/mock/cache/" + (song.source.path ?? song.id)) : nil }
+    /// A kept song has its copy on the iPhone too.
+    func cachedFile(for song: Song) -> URL? {
+        cached.contains(song.id) || kept.contains(song.id) ? URL(fileURLWithPath: "/mock/cache/" + (song.source.path ?? song.id)) : nil
+    }
 }
 
 @MainActor

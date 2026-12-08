@@ -64,8 +64,20 @@ final class ArtworkStore {
         pending[key] = task
         let image = await task.value
         pending[key] = nil
-        if let image { large.setObject(image, forKey: key as NSString, cost: Self.cost(of: image)) } else { missing.insert(key) }
+        if let image {
+            large.setObject(image, forKey: key as NSString, cost: Self.cost(of: image))
+        } else if asked(song) {
+            missing.insert(key)
+        }
         return image
+    }
+
+    /// The cover's source was asked: the song's file, or a Mac that answers. A cover of a Mac that doesn't answer
+    /// isn't counted as missing, so it is asked again once the Mac answers.
+    private func asked(_ song: Song) -> Bool {
+        guard let id = song.macID else { return true }
+        guard let mac, let info = mac.mac(id: id) else { return false }
+        return mac.status(of: info) == .connected
     }
 
     /// The cover at up to `smallPixels`, for song rows, album sleeves and the mini player.

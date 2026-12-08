@@ -261,7 +261,7 @@ enum MacSelfTest {
             link.output = .iPhone
             _ = await waitUntil(5) { model.player.streamOutput == .iPhone }
             log("output iPhone: stream output \(String(describing: model.player.streamOutput)) streaming \(model.player.streaming)")
-            await model.endMacStream()
+            model.endMacStream()
             model.player.stop()
 
         case "download":
@@ -300,6 +300,82 @@ enum MacSelfTest {
             await link.refreshSongs()
             model.face = .songs
             log("songs face with \(model.library.allSongs.count) songs, \(model.library.macSongs.count) from the Mac")
+
+        case "offline":
+            // A paired Mac that doesn't answer: how long each step that could ask it takes, what plays, and where the
+            // stems are separated. Run with `--mac-no-sync`, after a `pair` step with a link to an address that
+            // nothing answers at.
+            func ms(_ start: Date) -> String { String(format: "%.0f ms", Date().timeIntervalSince(start) * 1000) }
+            for mac in link.macs { log("mac \(mac.name) status at launch \(link.status(of: mac))") }
+            var start = Date()
+            let songs = (try? await link.songs()) ?? []
+            log("songs \(songs.count) in \(ms(start))")
+            log("library macSongs \(model.library.macSongs.count)")
+            for song in songs { log("song \(song.title) can play \(model.canPlay(song)) copy \(link.cachedFile(for: song) != nil)") }
+            if let away = songs.first(where: { !model.canPlay($0) }) {
+                start = Date()
+                await model.player.play(away, context: .single)
+                log("play \(away.title): \(model.player.activity?.title ?? "no activity") in \(ms(start))")
+            }
+            if let kept = songs.first(where: { link.cachedFile(for: $0) != nil }) {
+                start = Date()
+                await model.player.play(kept, context: .single)
+                log("play \(kept.title): activity \(model.player.activity?.title ?? "none") streaming \(model.player.streaming) "
+                    + "playing \(model.player.isPlaying) in \(ms(start))")
+                AppModel.lastStemsPlan = nil
+                start = Date()
+                model.player.setVolume(0, of: .vocals)
+                let planned = await waitUntil(15) { AppModel.lastStemsPlan != nil }
+                log("stems planned \(planned) in \(ms(start)): \(AppModel.lastStemsPlan ?? "-")")
+                model.player.setVolume(1, of: .vocals)
+                model.player.engine.pause()
+            }
+            start = Date()
+            await link.freshen(within: StemsPlanner.freshenWait)
+            log("freshen in \(ms(start))")
+            for mac in link.macs {
+                start = Date()
+                let status = await link.check(mac)
+                log("check \(mac.name): \(status) in \(ms(start))")
+            }
+            start = Date()
+            _ = try? await link.songs()
+            log("songs again in \(ms(start))")
+
+        case "gone":
+            // A Mac that answered, then stops answering. The test stops the Mac's server after READY and writes the
+            // file `gone` next to this log. `--gone=watch` logs when the app learns it without any action, and
+            // `--gone=play` plays two of its songs right away, the first one copied, and `--gone=stream` the same with
+            // the first one streamed.
+            func ms(_ start: Date) -> String { String(format: "%.0f ms", Date().timeIntervalSince(start) * 1000) }
+            guard let mac = link.current else { throw MacLink.Failure.noMac }
+            _ = await link.probe(mac)
+            await link.refreshSongs()
+            let songs = model.library.macSongs.filter { $0.macID == mac.id }
+            log("status \(link.status(of: mac)) songs \(songs.count)")
+            let marker = logURL.deletingLastPathComponent().appendingPathComponent("gone")
+            try? FileManager.default.removeItem(at: marker)
+            log("READY")
+            guard await waitUntil(120, { FileManager.default.fileExists(atPath: marker.path) }) else { throw MacLink.Failure.mac("no marker") }
+            let stopped = Date()
+            log("the Mac stopped answering")
+            if value("--gone=") != "watch", songs.count >= 2 {
+                let songs = value("--gone=") == "stream" ? Array(songs.reversed()) : songs
+                var start = Date()
+                await model.player.play(songs[0], context: .single)
+                log("play \(songs[0].title) right away: \(model.player.activity?.title ?? "none") in \(ms(start)), status \(link.status(of: mac))")
+                start = Date()
+                await model.player.play(songs[1], context: .single)
+                log("play \(songs[1].title) next: \(model.player.activity?.title ?? "none") in \(ms(start))")
+            } else {
+                _ = await waitUntil(60) { link.status(of: mac) == .unreachable }
+                log("learned \(link.status(of: mac)) after \(ms(stopped)) without any action")
+                if let song = songs.first {
+                    let start = Date()
+                    await model.player.play(song, context: .single)
+                    log("play \(song.title) then: \(model.player.activity?.title ?? "none") in \(ms(start))")
+                }
+            }
 
         case "remote":
             guard let mac = link.current else { throw MacLink.Failure.noMac }
@@ -468,7 +544,7 @@ enum MacSelfTest {
                 }
             }
             // The Mac's speakers stop playing the song.
-            if onMac { await model.endMacStream() }
+            if onMac { model.endMacStream() }
 
         case "write":
             try await write(model: model, link: link)

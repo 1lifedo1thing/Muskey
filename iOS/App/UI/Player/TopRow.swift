@@ -191,9 +191,7 @@ struct ActivityPill: View {
                         Text(activity.title)
                             .lineLimit(1)
                         Button("Retry") {
-                            guard let song = player.song else { return }
-                            player.setActivity(nil)
-                            Task { await player.play(song, context: player.context) }
+                            Task { await player.retry() }
                         }
                         .buttonStyle(.plain)
                         .font(Theme.font(13, .bold))

@@ -219,6 +219,8 @@ protocol MacService: AnyObject {
     var macs: [MacInfo] { get }
     var current: MacInfo? { get set }
     func status(of mac: MacInfo) -> MacStatus
+    /// Asks the Mac whether it answers now, also right after it didn't, and waits for its answer.
+    func check(_ mac: MacInfo) async -> MacStatus
     /// Pairs from the URL in the Mac's QR code.
     func pair(with url: URL) async throws -> MacInfo
     func forget(_ mac: MacInfo)
@@ -258,6 +260,9 @@ extension MacService {
     func download(link: URL, progress: @Sendable @escaping (Double) -> Void) async throws -> URL {
         try await download(link: link, names: nil, progress: progress)
     }
+
+    /// The paired Mac with this id.
+    func mac(id: String?) -> MacInfo? { macs.first { $0.id == id } }
 }
 
 /// The downloadable Core ML models.

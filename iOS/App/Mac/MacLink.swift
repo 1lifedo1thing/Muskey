@@ -82,7 +82,11 @@ final class MacLink: MacService {
     private let session: URLSession
     private var routes: [String: Route] = [:]
     private var statuses: [String: MacStatus] = [:]
-    private var probing: [String: Task<Probe, Never>] = [:]
+    private var probing: [String: Task<Route?, Never>] = [:]
+    /// When each Mac last answered anything, by id.
+    private var answered: [String: Date] = [:]
+    /// When the last probe of each Mac ended, by id.
+    private var probed: [String: Date] = [:]
     private var speeds: TransferSpeeds
     private var listings: [String: MacWire.Library] = [:]
     private var copies: [String: Task<URL, Error>] = [:]
@@ -123,6 +127,16 @@ final class MacLink: MacService {
             copyDelay = Double(arg.dropFirst("--mac-copy-delay=".count)) ?? 0
         }
         loadMacs()
+        // A Mac that didn't answer when the app last asked starts as not reachable, so its songs don't wait for it
+        // while the first probe of this launch runs.
+        let remembered = defaults.dictionary(forKey: "macStatuses") as? [String: String] ?? [:]
+        for mac in macs {
+            switch remembered[mac.id] {
+            case "unreachable": statuses[mac.id] = .unreachable
+            case "refused": statuses[mac.id] = .refused
+            default: break
+            }
+        }
         let currentID = defaults.string(forKey: "macCurrent")
         current = macs.first { $0.id == currentID } ?? macs.first
         for mac in macs { listings[mac.id] = Self.loadListing(mac.id) }
@@ -164,6 +178,7 @@ final class MacLink: MacService {
             mac = Self.adopting(hello, into: mac)
             routes[mac.id] = route
             statuses[mac.id] = .connected
+            answered[mac.id] = Date()
         case .refused:
             throw Failure.refused
         case .unreachable:
@@ -180,6 +195,7 @@ final class MacLink: MacService {
         macs.removeAll { old.contains($0) }
         macs.insert(mac, at: min(index, macs.endIndex))
         saveMacs()
+        rememberStatuses()
         current = mac
         onChange?()
         if !noSync { Task { try? await sync() } }
@@ -191,6 +207,8 @@ final class MacLink: MacService {
         macs.removeAll { $0.id == mac.id }
         routes[mac.id] = nil
         statuses[mac.id] = nil
+        answered[mac.id] = nil
+        rememberStatuses()
         listings[mac.id] = nil
         try? FileManager.default.removeItem(at: Self.listingURL(mac.id))
         saveMacs()
@@ -284,26 +302,50 @@ final class MacLink: MacService {
 
     @discardableResult
     func probe(_ mac: MacInfo) async -> Route? {
-        if let task = probing[mac.id] {
-            if case let .found(route, _) = await task.value { return route }
-            return nil
-        }
+        await startProbe(mac).value
+    }
+
+    /// The probe of the Mac that runs now, or a new one. It is registered before this returns, so a caller can wait
+    /// for it without starting another.
+    private func startProbe(_ mac: MacInfo) -> Task<Route?, Never> {
+        if let task = probing[mac.id] { return task }
         if routes[mac.id] == nil, statuses[mac.id] != .unreachable, statuses[mac.id] != .refused { setStatus(.connecting, of: mac.id) }
         let candidates = candidates(for: mac)
         let session = session
-        let task = Task { await Self.probe(candidates, key: mac.key, session: session) }
+        let task = Task { @MainActor [weak self] () -> Route? in
+            let result = await Self.probe(candidates, key: mac.key, session: session)
+            guard let self else { return nil }
+            probing[mac.id] = nil
+            probed[mac.id] = Date()
+            return finishProbe(mac, result)
+        }
         probing[mac.id] = task
-        let result = await task.value
-        probing[mac.id] = nil
+        return task
+    }
+
+    private func finishProbe(_ mac: MacInfo, _ result: Probe) -> Route? {
         guard case let .found(route, hello) = result else {
             routes[mac.id] = nil
             if case .refused = result { setStatus(.refused, of: mac.id) } else { setStatus(.unreachable, of: mac.id) }
             return nil
         }
         routes[mac.id] = route
+        answered[mac.id] = Date()
+        let away = statuses[mac.id] == .unreachable || statuses[mac.id] == .refused
         update(mac, with: hello)
+        answered[hello.id] = Date()
         setStatus(.connected, of: hello.id)
+        // The songs shown while the Mac was away are the ones of its last answer, so a Mac that answers again lists
+        // them anew.
+        if away, current?.id == hello.id { Task { await refreshSongs() } }
         return route
+    }
+
+    /// Asks the Mac whether it answers now, also when it didn't answer a moment ago, and waits for its answer: Retry
+    /// beside Not reachable, and the car's screen that just connected.
+    func check(_ mac: MacInfo) async -> MacStatus {
+        await probe(mac)
+        return status(of: macs.first { $0.id == mac.id } ?? mac)
     }
 
     private func update(_ mac: MacInfo, with hello: MacWire.Hello) {
@@ -329,17 +371,96 @@ final class MacLink: MacService {
     private func setStatus(_ status: MacStatus, of id: String) {
         guard statuses[id] != status else { return }
         statuses[id] = status
+        rememberStatuses()
         onChange?()
     }
 
-    func probeAll() {
-        for mac in macs { Task { await probe(mac) } }
+    /// Keeps the Macs that didn't answer or refused the pairing key for the next launch.
+    private func rememberStatuses() {
+        var remembered: [String: String] = [:]
+        for mac in macs {
+            switch statuses[mac.id] {
+            case .unreachable: remembered[mac.id] = "unreachable"
+            case .refused: remembered[mac.id] = "refused"
+            default: break
+            }
+        }
+        defaults.set(remembered, forKey: "macStatuses")
     }
 
-    func route(for mac: MacInfo) async throws -> Route {
-        if let route = routes[mac.id] { return route }
-        if let route = await probe(mac) { return route }
-        throw Failure.unreachable(mac.name)
+    func probeAll() {
+        // Registered before this returns, so a request made right after waits for the probe instead of failing on the
+        // status that the app remembered from its last launch.
+        for mac in macs { _ = startProbe(mac) }
+    }
+
+    /// Seconds since a Mac's last answer within which a request goes straight to the address that answered. Later, the
+    /// Mac is asked first, with the probe's short timeouts of 3 or 8 seconds, instead of holding a play or a copy until
+    /// the request's own timeout of 20 or 30 seconds runs out. Asking costs one round trip to a Mac that answers, and
+    /// the open app asks every 20 seconds anyway, so a Mac that went away holds a request only within this many seconds
+    /// of its last answer.
+    nonisolated static let freshness: TimeInterval = 10
+
+    /// How a request reaches a Mac.
+    enum Reach: Equatable, Sendable {
+        /// At the address that answered a moment ago.
+        case route(Route)
+        /// After asking each address of the Mac, or waiting for the probe that does it now.
+        case probe
+        /// Not now: the Mac didn't answer the last probe or refused the pairing key.
+        case offline
+    }
+
+    /// How a request reaches a Mac from what the iPhone knows of it. Only requests that `ask` (a sync, Retry) probe a
+    /// Mac that didn't answer; the others fail at once, so nothing on screen waits for a Mac that is away. The ticker,
+    /// Bonjour and Retry probe it again, and its songs come back as soon as it answers.
+    nonisolated static func reach(route: Route?, status: MacStatus?, answered: Date?, probing: Bool, asks: Bool, now: Date = Date()) -> Reach {
+        if !asks, status == .unreachable || status == .refused { return .offline }
+        if probing { return .probe }
+        if let route, status == .connected, let answered, now.timeIntervalSince(answered) < freshness { return .route(route) }
+        return .probe
+    }
+
+    private func reach(_ mac: MacInfo, asks: Bool) -> Reach {
+        Self.reach(route: routes[mac.id], status: statuses[mac.id], answered: answered[mac.id], probing: probing[mac.id] != nil, asks: asks)
+    }
+
+    /// Where a request finds the Mac now. A Mac that didn't answer fails at once unless the request `asks`.
+    func route(for mac: MacInfo, asks: Bool = false) async throws -> Route {
+        switch reach(mac, asks: asks) {
+        case let .route(route):
+            return route
+        case .offline:
+            // The request fails at once, and the Mac is asked again behind it, so one that came back answers the next.
+            if probing[mac.id] == nil, Date().timeIntervalSince(probed[mac.id] ?? .distantPast) > 10 { _ = startProbe(mac) }
+            throw statuses[mac.id] == .refused ? Failure.refused : Failure.unreachable(mac.name)
+        case .probe:
+            if let route = await probe(mac) { return route }
+            throw statuses[mac.id] == .refused ? Failure.refused : Failure.unreachable(mac.name)
+        }
+    }
+
+    /// The Mac answered a moment ago at its last address, and no probe asks it now, so a planner can count on it.
+    private func answers(_ mac: MacInfo) -> Route? {
+        guard case let .route(route) = reach(mac, asks: false) else { return nil }
+        return route
+    }
+
+    /// Asks the Macs that answered before, but not within `freshness`, whether they still answer, and waits at most
+    /// `seconds` for them, so a planner only weighs Macs that answer now. A Mac that answers later isn't waited for: the
+    /// iPhone does the work.
+    func freshen(within seconds: TimeInterval) async {
+        // A Mac known to be away isn't waited for, even while a probe asks it again: the iPhone does the work.
+        let stale = macs.filter { mac in
+            guard statuses[mac.id] == .connected || statuses[mac.id] == .connecting else { return false }
+            return answers(mac) == nil
+        }
+        guard !stale.isEmpty else { return }
+        for mac in stale { _ = startProbe(mac) }
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline, stale.contains(where: { probing[$0.id] != nil }), !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     func makeRequest(_ path: String, query: [URLQueryItem] = [], method: String = "GET", json: [String: Any]? = nil, mac: MacInfo,
@@ -360,13 +481,13 @@ final class MacLink: MacService {
     }
 
     /// One request to the Mac. A request that can't reach the address that worked last looks for the Mac again and
-    /// tries once more.
+    /// tries once more. A Mac that didn't answer the last probe isn't asked unless the request `asks`.
     func call(_ path: String, query: [URLQueryItem] = [], method: String = "GET", json: [String: Any]? = nil, mac: MacInfo? = nil,
-              timeout: TimeInterval = 20) async throws -> (Data, HTTPURLResponse) {
+              timeout: TimeInterval = 20, asks: Bool = false) async throws -> (Data, HTTPURLResponse) {
         guard let mac = mac ?? current else { throw Failure.noMac }
         var attempt = 0
         while true {
-            let route = try await route(for: mac)
+            let route = try await route(for: mac, asks: asks)
             var request = makeRequest(path, query: query, method: method, json: json, mac: mac, route: route)
             request.timeoutInterval = timeout
             do {
@@ -379,10 +500,12 @@ final class MacLink: MacService {
                     setStatus(.refused, of: mac.id)
                     throw Failure.refused
                 }
+                // Any other answer, a failed one too, says that the Mac is there.
+                answered[mac.id] = Date()
+                setStatus(.connected, of: mac.id)
                 guard (200 ..< 300).contains(http.statusCode) else {
                     throw Failure.mac(String(data: data, encoding: .utf8).flatMap { $0.isEmpty ? nil : $0 } ?? "The Mac answered \(http.statusCode)")
                 }
-                setStatus(.connected, of: mac.id)
                 return (data, http)
             } catch let error as URLError where attempt == 0 && error.code != .cancelled {
                 attempt += 1
@@ -391,24 +514,31 @@ final class MacLink: MacService {
         }
     }
 
-    func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], mac: MacInfo? = nil) async throws -> T {
-        let (data, _) = try await call(path, query: query, mac: mac)
+    func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], mac: MacInfo? = nil, timeout: TimeInterval = 20, asks: Bool = false) async throws -> T {
+        let (data, _) = try await call(path, query: query, mac: mac, timeout: timeout, asks: asks)
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    func post<T: Decodable>(_ path: String, _ json: [String: Any], mac: MacInfo? = nil) async throws -> T {
-        let (data, _) = try await call(path, method: "POST", json: json, mac: mac)
+    func post<T: Decodable>(_ path: String, _ json: [String: Any], mac: MacInfo? = nil, asks: Bool = false) async throws -> T {
+        let (data, _) = try await call(path, method: "POST", json: json, mac: mac, asks: asks)
         return try JSONDecoder().decode(T.self, from: data)
     }
 
     @discardableResult
-    func post(_ path: String, _ json: [String: Any], mac: MacInfo? = nil) async throws -> Data {
-        try await call(path, method: "POST", json: json, mac: mac).0
+    func post(_ path: String, _ json: [String: Any], mac: MacInfo? = nil, asks: Bool = false) async throws -> Data {
+        try await call(path, method: "POST", json: json, mac: mac, asks: asks).0
     }
 
     private func mac(_ id: String?) -> MacInfo? { macs.first { $0.id == id } }
 
     // MARK: Songs
+
+    /// The current Mac's songs from its last answer, which show at launch before the Mac is asked, and while it doesn't
+    /// answer.
+    func listedSongs() -> [Song] {
+        guard let mac = current, let listing = listings[mac.id] else { return [] }
+        return listing.songs.map { $0.song(macID: mac.id) }
+    }
 
     func songs() async throws -> [Song] {
         guard let mac = current else { throw Failure.noMac }
@@ -469,19 +599,21 @@ final class MacLink: MacService {
         return listings[macID]?.songs.first { $0.path == path }
     }
 
+    /// A cover is only asked from a Mac that answered: one that doesn't, or that the first probe of the launch still
+    /// asks, would hold up the covers queued behind it, and the covers are asked again once the Mac answers.
     func cover(for song: Song) async -> Data? {
         switch song.source {
         case .local:
             return nil
         case let .mac(macID, _):
-            guard let mac = mac(macID) else { return nil }
+            guard let mac = mac(macID), statuses[macID] == .connected else { return nil }
             // Albums without a cover in any of their songs aren't asked for.
             let songs = listings[macID]?.songs ?? []
             guard songs.isEmpty || songs.contains(where: { $0.cover && $0.song(macID: macID).albumID == song.albumID }) else { return nil }
             return try? await call("/api/albumcover", query: [URLQueryItem(name: "artist", value: song.artist), URLQueryItem(name: "album", value: song.album)],
                                    mac: mac).0
         case let .macStream(macID):
-            guard let mac = mac(macID) else { return nil }
+            guard let mac = mac(macID), statuses[macID] == .connected else { return nil }
             return try? await call("/api/nowcover", mac: mac).0
         }
     }
@@ -542,12 +674,14 @@ final class MacLink: MacService {
     }
 
     /// A transfer that looks for the Mac again and tries once more when the address that worked last fails.
-    private func transfer(_ mac: MacInfo, _ run: (Route) async throws -> MacTransfer.Result) async throws -> (MacTransfer.Result, Route) {
+    private func transfer(_ mac: MacInfo, asks: Bool = false, _ run: (Route) async throws -> MacTransfer.Result) async throws -> (MacTransfer.Result, Route) {
         var attempt = 0
         while true {
-            let route = try await route(for: mac)
+            let route = try await route(for: mac, asks: asks)
             do {
-                return (try await run(route), route)
+                let result = try await run(route)
+                answered[mac.id] = Date()
+                return (result, route)
             } catch let error as URLError where attempt == 0 && error.code != .cancelled {
                 attempt += 1
                 routes[mac.id] = nil
@@ -591,11 +725,12 @@ final class MacLink: MacService {
         var planner: StemsPlanner.Mac
     }
 
-    /// The Macs that can separate the song now: paired, reached at their last address and new enough to separate for
-    /// the iPhone. A Mac that can't be reached or refused the pairing key is left out.
+    /// The Macs that can separate the song now: paired, answering at their last address within `freshness` and new
+    /// enough to separate for the iPhone. A Mac that doesn't answer, refused the pairing key or is being asked again is
+    /// left out, so the iPhone never waits for it before it separates the song.
     func stemsCandidates(for song: Song, hash: String?) -> [StemsCandidate] {
         macs.compactMap { mac in
-            guard let route = routes[mac.id], statuses[mac.id] != .refused, let compute = computes[mac.id] else { return nil }
+            guard let route = answers(mac), let compute = computes[mac.id] else { return nil }
             let entry = libraryEntry(of: song, on: mac.id, hash: hash)
             let sent = hash.map { sentForStems.contains("\(mac.id)|\($0)") } ?? false
             let startup = compute.warm == true ? StemsPlanner.macOverhead : StemsPlanner.macOverhead + (compute.startup ?? StemsPlanner.defaultMacColdStartup)
@@ -677,11 +812,11 @@ final class MacLink: MacService {
         var planner: WorkPlanner.Mac
     }
 
-    /// The Macs that can transcribe the song's notes, time its lyrics or write them now: reached at their last address,
-    /// with the model for the work, and with the song's stems or the model that separates them.
+    /// The Macs that can transcribe the song's notes, time its lyrics or write them now: answering at their last address
+    /// within `freshness`, with the model for the work, and with the song's stems or the model that separates them.
     func workCandidates(for song: Song, hash: String?, kind: WorkPlanner.Kind) -> [WorkCandidate] {
         macs.compactMap { mac in
-            guard let route = routes[mac.id], statuses[mac.id] != .refused, let compute = computes[mac.id] else { return nil }
+            guard let route = answers(mac), let compute = computes[mac.id] else { return nil }
             let model = switch kind {
             case .notes: compute.notesModel
             case .lyrics: compute.lyricsModel
@@ -863,11 +998,22 @@ final class MacLink: MacService {
         }
     }
 
+    /// Asks the Mac every second what it plays. A Mac that stops answering while the song streams ends the stream: the
+    /// player plays the copy if it arrived, or stops with Not reachable. The short timeout and the probe after it find
+    /// that out within 7 seconds on the same network and 12 from afar, where the stream itself would only stall.
     private func startPolling() {
         poller?.cancel()
         poller = Task {
             while !Task.isCancelled, let mac = streaming?.mac {
-                if let state: MacWire.State = try? await get("/api/state", mac: mac), !Task.isCancelled { take(state) }
+                do {
+                    let state: MacWire.State = try await get("/api/state", mac: mac, timeout: 4)
+                    if !Task.isCancelled { take(state) }
+                } catch {
+                    if !Task.isCancelled, streaming?.mac.id == mac.id, statuses[mac.id] == .unreachable || statuses[mac.id] == .refused {
+                        AppModel.shared?.macStreamLost()
+                        return
+                    }
+                }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -886,7 +1032,7 @@ final class MacLink: MacService {
 
     /// Stops following the Mac: pauses the song there when asked, and closes this phone's stream, which unmutes the
     /// Mac's speakers.
-    func endStream(pause: Bool) async {
+    func endStream(pause: Bool) {
         guard let mac = streaming?.mac else { return }
         streaming = nil
         poller?.cancel()
@@ -894,9 +1040,12 @@ final class MacLink: MacService {
         liveTask?.cancel()
         liveTask = nil
         pendingLive = (nil, nil)
-        if pause { _ = try? await post("/api/transport", ["action": "pause"], mac: mac) }
-        await leave(mac)
         playback = nil
+        // The Mac's answers aren't waited for: a Mac that went away would hold up the song that the iPhone plays next.
+        Task {
+            if pause { _ = try? await post("/api/transport", ["action": "pause"], mac: mac) }
+            await leave(mac)
+        }
     }
 
     /// Closes this phone's stream, so the Mac plays aloud again.
@@ -1071,7 +1220,8 @@ final class MacLink: MacService {
         guard let mac = current else { throw Failure.noMac }
         let remote: MacWire.SyncListing
         do {
-            remote = try await get("/api/sync", mac: mac)
+            // Nothing on screen waits for a sync, so it asks a Mac that didn't answer the last probe.
+            remote = try await get("/api/sync", mac: mac, asks: true)
         } catch Failure.mac(let text) where text.hasPrefix("No synced folder") {
             setHasSyncedFolder(false)
             AppModel.shared?.settings.syncedFolder = nil
@@ -1100,11 +1250,11 @@ final class MacLink: MacService {
                 case let .deleteLocal(path):
                     if let url = LocalFolder.resolve(path, in: root) { try? FileManager.default.removeItem(at: url) }
                 case let .deleteRemote(path):
-                    try await post("/api/sync/delete", ["path": path], mac: mac)
+                    try await post("/api/sync/delete", ["path": path], mac: mac, asks: true)
                     // Done its job: a file that comes back to the Mac later comes down again.
                     state.tombstones[path] = nil
                 case let .conflict(path, keptAs):
-                    try await post("/api/sync/move", ["from": path, "to": keptAs], mac: mac)
+                    try await post("/api/sync/move", ["from": path, "to": keptAs], mac: mac, asks: true)
                     try await fetch(keptAs, modified: remoteFiles[path]?.modified, root: root, mac: mac)
                     try await upload(path, root: root, mac: mac)
                 }
@@ -1114,7 +1264,7 @@ final class MacLink: MacService {
         }
         // What both sides hold now is the base of the next sync.
         let after = LocalFolder.list(root, known: Dictionary(local.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a }))
-        let remoteAfter: MacWire.SyncListing = actions.isEmpty ? remote : try await get("/api/sync", mac: mac)
+        let remoteAfter: MacWire.SyncListing = actions.isEmpty ? remote : try await get("/api/sync", mac: mac, asks: true)
         let theirs = Dictionary(remoteAfter.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
         var base: [String: String] = [:]
         for entry in after where theirs[entry.path] == entry.hash { base[entry.path] = entry.hash }
@@ -1131,7 +1281,7 @@ final class MacLink: MacService {
     private func upload(_ path: String, root: URL, mac: MacInfo) async throws {
         guard let file = LocalFolder.resolve(path, in: root) else { return }
         let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0
-        _ = try await transfer(mac) { [self] route in
+        _ = try await transfer(mac, asks: true) { [self] route in
             var request = makeRequest("/api/sync/file", method: "PUT", mac: mac, route: route)
             request.setValue(path.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? path, forHTTPHeaderField: "x-sync-path")
             request.setValue(String(modified), forHTTPHeaderField: "x-modified")
@@ -1143,7 +1293,7 @@ final class MacLink: MacService {
     private func fetch(_ path: String, modified: Double?, root: URL, mac: MacInfo) async throws {
         guard let target = LocalFolder.resolve(path, in: root) else { return }
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("sync-\(UUID().uuidString)")
-        _ = try await transfer(mac) { [self] route in
+        _ = try await transfer(mac, asks: true) { [self] route in
             try await MacTransfer.download(makeRequest("/api/sync/file", query: [URLQueryItem(name: "path", value: path)], mac: mac, route: route), to: temporary)
         }
         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)

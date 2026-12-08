@@ -48,6 +48,9 @@ enum Services {
                                    recorder: LiveServices.recorder(), notes: LiveServices.notes())
         // No song is loaded at launch, so the app opens on the songs instead of an empty record.
         AppModel.shared.face = .songs
+        // The Mac's songs of its last answer show at once, also in the car when the app starts in the background, and
+        // whether the Mac answers or not. Its kept and cached songs play from the iPhone either way.
+        if let link = AppModel.shared.macLink { AppModel.shared.library.macSongs = link.listedSongs() }
         Task { await AppModel.shared.library.scanLocal() }
     }
 }
