@@ -312,4 +312,35 @@ final class LibraryOrderTests: XCTestCase {
         ]
         XCTAssertEqual(library.artists.map(\.name), ["Jason Mraz", "Weezer", "2026-07-25_15-05-44", "Suno"])
     }
+
+    private func copy(_ title: String, file: String, size: Int64, hash: String?, local: Bool) -> Song {
+        let path = "Jason Mraz/We Sing/\(file)"
+        return Song(id: local ? "local:\(path)" : "mac:m:Music/\(path)", source: local ? .local(path: path) : .mac(macID: "m", songID: "Music/\(path)"),
+                    title: title, artist: "Jason Mraz", album: "We Sing", trackNumber: 0, discNumber: 1, duration: 200, size: size,
+                    contentHash: hash, untagged: false)
+    }
+
+    /// A song of the Mac's Synced folder that is also in the iPhone's Muskey folder shows once, from the iPhone, matched
+    /// by its content hash or, while the Mac hasn't hashed it yet, by its file name and size.
+    func testSyncedSongsShowOnce() {
+        let library = Library()
+        library.localSongs = [
+            copy("Lucky", file: "01 Lucky.m4a", size: 100, hash: "aa", local: true),
+            copy("Butterfly", file: "02 Butterfly.m4a", size: 200, hash: "bb", local: true),
+        ]
+        library.macSongs = [
+            copy("Lucky", file: "01 Lucky.m4a", size: 100, hash: "aa", local: false),
+            copy("Butterfly", file: "02 Butterfly.m4a", size: 200, hash: nil, local: false),
+            copy("Only on the Mac", file: "03 Only.m4a", size: 300, hash: "cc", local: false),
+            // Same name but other content: a different file.
+            copy("Lucky (edit)", file: "01 Lucky.m4a", size: 150, hash: "dd", local: false),
+        ]
+        let songs = library.artists.flatMap(\.albums).flatMap(\.songs)
+        XCTAssertEqual(songs.count, 4)
+        XCTAssertEqual(songs.filter(\.isLocal).map(\.title).sorted(), ["Butterfly", "Lucky"])
+        XCTAssertEqual(songs.filter { !$0.isLocal }.map(\.title).sorted(), ["Lucky (edit)", "Only on the Mac"])
+        XCTAssertEqual(library.search("lucky").count, 2)
+        // The Mac's entry still answers by id, for Recents and the Queue.
+        XCTAssertNotNil(library.song(id: "mac:m:Music/Jason Mraz/We Sing/01 Lucky.m4a"))
+    }
 }

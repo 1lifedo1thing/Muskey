@@ -139,7 +139,29 @@ final class Library {
     private func songsChanged() {
         let all = allSongs
         byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        artists = Self.artists(of: all)
+        artists = Self.artists(of: localSongs + Self.withoutCopies(macSongs, of: localSongs))
+    }
+
+    /// The Mac songs that have no copy in the iPhone's Muskey folder. A sync copies the Mac's Synced folder to the
+    /// iPhone while the Mac keeps listing the same files, so without this every synced song shows twice in its album.
+    /// The iPhone's copy is the one kept, since it plays without the Mac. Recents and the Queue still find the Mac's
+    /// entry by its id, and the Mac's folders still list it.
+    nonisolated static func withoutCopies(_ macSongs: [Song], of localSongs: [Song]) -> [Song] {
+        guard !localSongs.isEmpty, !macSongs.isEmpty else { return macSongs }
+        let hashes = Set(localSongs.compactMap(\.contentHash))
+        let files = Set(localSongs.compactMap(fileKey))
+        return macSongs.filter { song in
+            if let hash = song.contentHash, hashes.contains(hash) { return false }
+            if let key = fileKey(song), files.contains(key) { return false }
+            return true
+        }
+    }
+
+    /// The file name and size of a song, which match between a Mac song and its synced copy while the Mac hasn't
+    /// hashed the file yet.
+    private nonisolated static func fileKey(_ song: Song) -> String? {
+        guard song.size > 0, let path = song.source.path else { return nil }
+        return "\((path as NSString).lastPathComponent)\u{1F}\(song.size)"
     }
 
     private static func artists(of songs: [Song]) -> [(name: String, albums: [Album])] {
