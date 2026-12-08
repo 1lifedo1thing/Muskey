@@ -589,6 +589,98 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertFalse(badge.waitForExistence(timeout: 1))
     }
 
+    // MARK: A Mac that doesn't answer
+
+    /// The songs of a Mac that doesn't answer and have no copy are dimmed, and a tap says Not reachable at once,
+    /// without turning to the record. Retry asks the Mac again.
+    func testSongOfAMacThatDoesNotAnswerSaysNotReachable() {
+        launch("songs", ["--mac-offline"])
+        shot("offline-songs")
+        openAlbum("Field Notes")
+        let row = reveal(app.buttons["album.Copper Sky"])
+        XCTAssertEqual(row.value as? String, "Not reachable")
+        shot("offline-album-open")
+        let start = Date()
+        row.tap()
+        XCTAssertTrue(waitForLabel(row, "Not reachable", timeout: 2), row.label)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+        XCTAssertTrue(app.textFields["search"].isHittable, "the songs face stays")
+        XCTAssertTrue(app.buttons["row-retry"].exists)
+        shot("offline-row-tap")
+        app.buttons["row-retry"].tap()
+        XCTAssertTrue(app.buttons["row-retry"].waitForExistence(timeout: 4), "still away after the check")
+        app.buttons["row-dismiss"].tap()
+        XCTAssertFalse(app.buttons["row-retry"].waitForExistence(timeout: 1))
+        waitForProbe("song=Paper Lanterns")
+    }
+
+    func testRetryPlaysOnceTheMacAnswers() {
+        launch("songs", ["--mac-offline", "--mac-online-after=1"])
+        openAlbum("Field Notes")
+        let row = reveal(app.buttons["album.Copper Sky"])
+        row.tap()
+        XCTAssertTrue(waitForLabel(row, "Not reachable", timeout: 2), row.label)
+        app.buttons["row-retry"].tap()
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Copper Sky|context=album:the wending")
+        XCTAssertNotEqual(app.buttons["album.Wireless"].value as? String, "Not reachable", "the songs of the Mac are not dimmed anymore")
+    }
+
+    /// Kept and cached songs of the Mac play from the iPhone while the Mac doesn't answer.
+    func testKeptSongPlaysWhileTheMacIsAway() {
+        launch("library", ["--mac-offline"])
+        openAlbum("Field Notes")
+        let kept = reveal(app.buttons["album.Small Hours"])
+        XCTAssertNotEqual(kept.value as? String, "Not reachable")
+        kept.tap()
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Small Hours")
+    }
+
+    /// The song that plays at launch needs the Mac: the record says Not reachable, with Retry, which asks the Mac.
+    func testPlayerSaysNotReachable() {
+        launch("library", ["--mac-offline"])
+        let mini = app.buttons["miniPlayer"]
+        XCTAssertTrue(mini.waitForExistence(timeout: 4))
+        mini.tap()
+        XCTAssertTrue(onPlayerFace())
+        // The pill is a group, so its text is read from inside it.
+        let activity = app.descendants(matching: .any)["activity"]
+        XCTAssertTrue(activity.staticTexts["Not reachable"].waitForExistence(timeout: 3))
+        shot("offline-player")
+        app.buttons["activityRetry"].tap()
+        XCTAssertTrue(activity.staticTexts["Connecting"].waitForExistence(timeout: 2))
+        shot("offline-player-connecting")
+        XCTAssertTrue(activity.staticTexts["Not reachable"].waitForExistence(timeout: 4))
+    }
+
+    func testRecentOfAMacThatDoesNotAnswer() {
+        launch("library", ["--mac-offline"])
+        let recent = reveal(app.buttons["recent.Copper Sky"])
+        XCTAssertTrue((recent.value as? String ?? "").contains("Not reachable"))
+        recent.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["recent-failure"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.textFields["search"].isHittable, "the songs face stays")
+        shot("offline-recents")
+        reveal(app.buttons["folder.Music"])
+        XCTAssertEqual(app.buttons["folder.Music"].value as? String, "Not reachable")
+        shot("offline-folders")
+    }
+
+    /// The Mac stops answering while its song streams: the stream ends and the record says Not reachable.
+    func testStreamEndsWhenTheMacStopsAnswering() {
+        launch("library", ["--mac-offline-after=7"])
+        let row = app.buttons["nowplaying.Midnight Radio"]
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.tap()
+        XCTAssertTrue(onPlayerFace())
+        let activity = app.descendants(matching: .any)["activity"]
+        XCTAssertTrue(activity.staticTexts["Not reachable"].waitForExistence(timeout: 14))
+        shot("offline-stream-lost")
+    }
+
     // MARK: Link, microphone
 
     /// Types a link into the search bar.
