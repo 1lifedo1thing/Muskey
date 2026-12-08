@@ -159,6 +159,22 @@ final class WorkPlannerTests: XCTestCase {
         XCTAssertFalse(plan.estimate(.iPhone)!.total.isFinite)
     }
 
+    @MainActor func testMacProgressWaitsForTheSeparation() {
+        // The Mac's job names the transcription first, then separates, then transcribes.
+        var shown: [Double] = []
+        let estimate = WorkPlanner.Estimate(device: .mac("studio"), total: 100, method: .fitVocals, upload: 0, separation: 60, work: 39.7, download: 0.3)
+        let report = AppModel.weighted(estimate) { shown.append($0) }
+        report(.work, 0)
+        report(.separation, 0.5)
+        report(.work, 0)
+        report(.work, 0.5)
+        XCTAssertEqual(shown.count, 4)
+        XCTAssertEqual(shown[0], 0, accuracy: 0.001)
+        XCTAssertEqual(shown[1], 0.3, accuracy: 0.001)
+        XCTAssertEqual(shown[2], 0.6, accuracy: 0.001)
+        XCTAssertEqual(shown[3], 0.7985, accuracy: 0.001)
+    }
+
     @MainActor func testLyricsOnTheIPhoneByWhatItHasAndTried() {
         let speeds = PhoneWorkSpeed(notes: [], fit: [10], heard: [3])
         XCTAssertEqual(AppModel.lyricsPhone(stems: true, tried: [], aligner: true, speeds: speeds), .init(speed: 10, stemsWait: 0, method: .fitVocals))

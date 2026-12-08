@@ -276,8 +276,12 @@ enum MacSelfTest {
             // `--notes-from=` to `--notes-to=` when given), or the lyrics timed by a Mac when the planner picks one.
             // Synced lyrics are made to wait for a timing for the test, and their times are the reference.
             // `--output=mac` plays a Mac's song on the Mac, with no copy on the iPhone: the notes go to a Mac, and the
-            // play itself times the lyrics.
-            let onMac = value("--output=") == "mac"
+            // play itself times the lyrics. `--output=stream` streams it to the iPhone instead, with the copy held back
+            // by `--mac-copy-delay=`, and shows whether the iPhone timed the lyrics again after the copy arrived.
+            let streams = value("--output=") == "stream"
+            let onMac = value("--output=") == "mac" || streams
+            let sizeLimit = model.settings.sizeLimitMB
+            defer { model.settings.sizeLimitMB = sizeLimit }
             let picked: Song
             if let name = value("--local-song=") {
                 await model.library.scanLocal()
@@ -286,7 +290,16 @@ enum MacSelfTest {
             } else {
                 guard let title = value("--mac-song=") else { throw MacLink.Failure.mac("no --mac-song") }
                 picked = try await song(title, model, link)
-                if onMac { link.output = .mac } else { _ = try await link.copy(picked) { _ in } }
+                if streams {
+                    // A song small enough to be copied first would play from its copy.
+                    link.output = .iPhone
+                    link.cache.remove(picked)
+                    model.settings.sizeLimitMB = 1
+                } else if onMac {
+                    link.output = .mac
+                } else {
+                    _ = try await link.copy(picked) { _ in }
+                }
             }
             guard let mac = link.current else { throw MacLink.Failure.noMac }
             _ = await link.probe(mac)
@@ -337,11 +350,16 @@ enum MacSelfTest {
                 let timed: LyricsState?
                 if onMac {
                     var shown = -1
+                    var copied = false
                     let done = await waitUntil(900) {
                         let second = Int(Date().timeIntervalSince(start))
                         if second % 10 == 0, second != shown {
                             shown = second
-                            log("\(second) s: timing on a Mac \(model.macLyricsTiming.contains(picked.id))")
+                            log("\(second) s: timing on a Mac \(model.macLyricsTiming.contains(picked.id)) streaming \(model.player.streaming)")
+                        }
+                        if streams, !copied, !model.player.streaming {
+                            copied = true
+                            log("copy playing after " + String(format: "%.1f s", Date().timeIntervalSince(start)) + ", timing on a Mac \(model.macLyricsTiming.contains(picked.id))")
                         }
                         if case .ready(_, _, false) = model.lyrics { return true }
                         return false
@@ -352,7 +370,8 @@ enum MacSelfTest {
                     timed = await model.timeLyricsOnMac(picked, audio: audio)
                 }
                 log("plan \(AppModel.lastLyricsPlan ?? "-")")
-                log("lyrics from the Mac \(timed != nil) after " + String(format: "%.1f s", Date().timeIntervalSince(start)) + " by \(service.cache[key]?.timedBy ?? "-")")
+                log("lyrics from the Mac \(timed != nil) after " + String(format: "%.1f s", Date().timeIntervalSince(start)) + " by \(service.cache[key]?.timedBy ?? "-")"
+                    + ", ways tried \(service.cache[key]?.tried ?? [])")
                 if let reference, !reference.estimated, case let .ready(found, _, _)? = timed, found.count == reference.lines.count {
                     // How far the fitted times are from the synced ones, over the lines with words.
                     let gaps = zip(found, reference.lines).filter { !$1.text.trimmingCharacters(in: .whitespaces).isEmpty }.map { abs($0.time - $1.time) }

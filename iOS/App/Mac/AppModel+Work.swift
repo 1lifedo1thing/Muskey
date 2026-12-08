@@ -133,19 +133,30 @@ extension AppModel {
     }
 
     /// The Mac's progress across its steps, weighed by the seconds that the planner expected for each.
-    private static func weighted(_ estimate: WorkPlanner.Estimate?, _ progress: @escaping @MainActor (Double) -> Void)
+    static func weighted(_ estimate: WorkPlanner.Estimate?, _ progress: @escaping @MainActor (Double) -> Void)
         -> @MainActor (MacLink.WorkStep, Double) -> Void {
         let steps = (upload: estimate?.upload ?? 0, separation: estimate?.separation ?? 0, work: estimate?.work ?? 1, download: estimate?.download ?? 0)
         let total = max(0.001, steps.upload + steps.separation + steps.work + steps.download)
+        let seen = SeenSteps()
         return { step, value in
-            let done = switch step {
-            case .upload: steps.upload * value
-            case .separation: steps.upload + steps.separation * value
-            case .work: steps.upload + steps.separation + steps.work * value
-            case .download: total
+            let done: Double
+            switch step {
+            case .upload: done = steps.upload * value
+            case .separation:
+                seen.separation = true
+                done = steps.upload + steps.separation * value
+            case .work where steps.separation > 0 && !seen.separation && value <= 0:
+                // The Mac names the work before it starts the separation that the work waits for.
+                done = steps.upload
+            case .work: done = steps.upload + steps.separation + steps.work * value
+            case .download: done = total
             }
             progress(min(0.99, done / total))
         }
+    }
+
+    private final class SeenSteps {
+        var separation = false
     }
 
     private static func forced(_ plan: WorkPlanner.Plan) -> WorkPlanner.Plan {
