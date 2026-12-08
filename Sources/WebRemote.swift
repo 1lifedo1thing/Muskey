@@ -50,6 +50,8 @@ struct WebNotes: Encodable {
     var loop: (WebLoop) -> String? = { _ in nil }
     /// Sets an instrument's volume, from 0 to 1.5, as a scroll over its circle does in the HUD.
     var volume: (Stem, Double) -> Void = { _, _ in }
+    /// The phone changes the instruments, before the change itself: the steps back of their stems fade.
+    var phoneStems: () -> Void = {}
     /// The waveform of the song that plays, as the HUD draws it.
     var waveform: () -> SongWaveform? = { nil }
     /// The instruments that get a waveform each on the phone, from the rows of the waveform's stems.
@@ -520,6 +522,7 @@ struct WebNotes: Encodable {
             if let key = action.key, Int(key) == nil, key.range(of: #"^[A-G](#|b)?m?$"#, options: .regularExpression) == nil { return .text("Wrong key", status: 400) }
             if let speed = action.speed, !(0.5 ... 1.5).contains(speed) { return .text("Wrong speed", status: 400) }
             if let stems = action.stems, !stems.allSatisfy(muskeyStemNames.contains) { return .text("Wrong instruments", status: 400) }
+            if action.stems != nil { await MainActor.run { shared.phoneStems() } }
             var play = CLIRequest(command: .play, headless: WebRemote.headless)
             play.key = action.key
             play.speed = action.speed
@@ -587,7 +590,10 @@ struct WebNotes: Encodable {
             guard let body = try? JSONDecoder().decode(WebVolume.self, from: request.body), let stem = Stem.allCases.first(where: { $0.name.lowercased() == body.stem }),
                   body.volume.isFinite, (0 ... 1.5).contains(body.volume)
             else { return .text("Unreadable request", status: 400) }
-            await MainActor.run { shared.volume(stem, body.volume) }
+            await MainActor.run {
+                shared.phoneStems()
+                shared.volume(stem, body.volume)
+            }
             return WebResponse(status: 204)
         case "api/waveform" where reads && parts.count == 2:
             // The levels as the HUD keeps them, 50 a second and one byte each, 0 for a moment that wasn't heard yet.

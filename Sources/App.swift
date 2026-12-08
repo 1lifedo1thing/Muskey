@@ -2153,7 +2153,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// > Rewind effect has for the other steps back: a backspin all the way to the start felt like too much. Set until
     /// that one step back is heard.
     private var fadeToStart = false {
-        didSet { pitch.fadeSteps = prefs.rewindEffect == .fade || fadeToStart }
+        didSet { pitch.fadeSteps = prefs.rewindEffect == .fade || fadeToStart || fadeForPhone }
+    }
+    /// A phone changed the instruments: the song steps back with a fade once their stems are ready, whatever the Rewind
+    /// effect setting is, as the iPhone app plays it. Kept until the stems stop, so the next songs of the same change
+    /// fade as well.
+    private var fadeForPhone = false {
+        didSet { pitch.fadeSteps = prefs.rewindEffect == .fade || fadeToStart || fadeForPhone }
     }
     private var karaokeRestartTimeout: DispatchWorkItem?
 
@@ -2770,7 +2776,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.$shown.dropFirst().removeDuplicates().sink { [weak self] _ in DispatchQueue.main.async { self?.syncWaveform() } }.store(in: &prefChanges)
         prefs.$rewindEffect.sink { [weak self] effect in
             guard let self else { return }
-            pitch.fadeSteps = effect == .fade || fadeToStart
+            pitch.fadeSteps = effect == .fade || fadeToStart || fadeForPhone
         }.store(in: &prefChanges)
         // A changed timeout counts from the change.
         prefs.$pauseStop.combineLatest(prefs.$pauseStopSeconds).sink { [weak self] _ in
@@ -3396,6 +3402,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WebRemote.shared.loop = { [weak self] in self?.remoteLoop($0) }
         WebRemote.shared.mic = { [weak self] in self?.remoteMic($0) }
         WebRemote.shared.volume = { [weak self] stem, volume in self?.setStemVolume(stem, (volume * 100).rounded() / 100) }
+        WebRemote.shared.phoneStems = { [weak self] in self?.fadeForPhone = true }
         WebRemote.shared.waveform = { [weak self] in self?.model.wave.waveform }
         WebRemote.shared.waveLanes = { [weak self] in self?.remoteLanes($0) ?? [] }
         WebRemote.shared.known = { [weak self] songs in songs.map { self?.knownSong($0) } }
@@ -7654,6 +7661,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.stemsProgress = nil
             model.karaokeCountdown = nil
             endKaraokeRestart()
+            if fadeForPhone { fadeForPhone = false }
         }
         updateWatching(shown: model.shown)
         updateStemMeters(shown: model.shown)
@@ -8288,7 +8296,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard spins != spinsSeen else { return }
         // A new shifter counts from 0 again.
         if spins > spinsSeen {
-            log("the output stepped back in the song" + (fadeToStart ? ", with a fade to the start" : ""))
+            log("the output stepped back in the song" + (fadeToStart ? ", with a fade to the start" : pitch.fadeSteps ? ", with a fade" : ", with a backspin"))
             model.seekWait = nil
             recordRewound()
             if fadeToStart { fadeToStart = false }

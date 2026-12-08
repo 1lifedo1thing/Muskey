@@ -712,6 +712,7 @@
         }
         // The notes need the song's file, which links and files have, and other players' songs don't.
         $("notes-section").hidden = !state.song;
+        if ((state.separating ?? null) !== drawnSeparating) drawStems();
         drawSaveAndNotes();
         drawTransport();
         drawOutput();
@@ -1256,15 +1257,27 @@
     // The ring around a circle sweeps 270° from 0 to 150%, with a tick at 100%, as in the HUD.
     const SWEEP = 0.75, RADIUS = 21, AROUND = 2 * Math.PI * RADIUS;
 
-    /** The circles are made once and updated in place, so a hold or a slide keeps its button under the finger. */
+    /** How far the Mac separated the song when the circles were drawn. */
+    let drawnSeparating = null;
+
+    /**
+     * The circles are made once and updated in place, so a hold or a slide keeps its button under the finger. While
+     * the Mac separates the song for a muted instrument, the instrument still plays, so its circle keeps its usual look
+     * with a faint full ring and the progress in honey around it, and looks muted only once its stem stops.
+     */
     function drawStems() {
         const row = $("stems");
         if (!row.children.length) row.append(...STEMS.map(stemButton));
+        const separating = state?.separating ?? null;
+        drawnSeparating = separating;
         for (const button of row.children) {
             const stem = STEMS.find((s) => s.name === button.dataset.stem);
             const on = !muted.has(stem.name);
             const volume = volumeOf(stem.name);
-            button.classList.toggle("muted", !on);
+            const pending = !on && separating != null;
+            button.classList.toggle("muted", !on && !pending);
+            button.classList.toggle("pending", pending);
+            if (pending) button.querySelector(".done").setAttribute("stroke-dasharray", `${Math.max(0.03, separating) * AROUND} ${AROUND}`);
             button.setAttribute("aria-pressed", String(on));
             button.setAttribute("aria-label", `${stem.label} ${Math.round(volume * 100)}%`);
             button.querySelector(".arc").setAttribute("stroke-dasharray", `${(Math.min(1.5, volume) / 1.5) * SWEEP * AROUND} ${AROUND}`);
@@ -1287,6 +1300,9 @@
         ring.append(svgElement("circle", { class: "arc", cx: 24, cy: 24, r: RADIUS, transform: "rotate(135 24 24)" }));
         const tick = ((135 + 270 / 1.5) * Math.PI) / 180;
         ring.append(svgElement("line", { class: "tick", x1: 24 + Math.cos(tick) * 18.5, y1: 24 + Math.sin(tick) * 18.5, x2: 24 + Math.cos(tick) * 23.5, y2: 24 + Math.sin(tick) * 23.5 }));
+        // The separation's progress, from the top, while the instrument waits for its stem.
+        ring.append(svgElement("circle", { class: "whole", cx: 24, cy: 24, r: RADIUS }));
+        ring.append(svgElement("circle", { class: "done", cx: 24, cy: 24, r: RADIUS, transform: "rotate(-90 24 24)" }));
         const disc = document.createElement("span");
         disc.className = "disc";
         disc.append(icon(stem.symbol));
