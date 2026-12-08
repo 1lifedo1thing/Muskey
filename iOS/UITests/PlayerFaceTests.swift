@@ -468,10 +468,14 @@ final class PlayerFaceTests: XCTestCase {
         launch("--scenario=dock")
         let bass = element("stem-bass")
         XCTAssertTrue(bass.waitForExistence(timeout: 3))
-        drag(bass, by: CGVector(dx: 0, dy: -45))
-        waitFor { (self.percent("stem-bass") ?? 0) > 115 }
-        drag(bass, by: CGVector(dx: 0, dy: 120))
-        waitFor { (self.percent("stem-bass") ?? 100) < 60 }
+        // The first 8 points only start the slide, and a synthesized drag reports its moves unevenly, so the slides are
+        // long and the checks leave room. The finger rests a moment first, as it does on a slide: the instruments sit
+        // in the dock's scroll view, which takes a drag that moves at once.
+        drag(bass, by: CGVector(dx: 0, dy: -70), press: 0.2)
+        waitFor { (self.percent("stem-bass") ?? 0) > 110 }
+        let raised = percent("stem-bass") ?? 0
+        drag(bass, by: CGVector(dx: 0, dy: 120), press: 0.2)
+        waitFor { (self.percent("stem-bass") ?? 100) < raised - 40 }
     }
 
     func testTapOnInstrumentMutesAndPlays() {
@@ -634,8 +638,8 @@ final class PlayerFaceTests: XCTestCase {
         start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .fast, thenHoldForDuration: 0)
     }
 
-    private func drag(_ element: XCUIElement, by offset: CGVector) {
+    private func drag(_ element: XCUIElement, by offset: CGVector, press: TimeInterval = 0.05) {
         let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(offset), withVelocity: .default, thenHoldForDuration: 0.05)
+        start.press(forDuration: press, thenDragTo: start.withOffset(offset), withVelocity: .default, thenHoldForDuration: 0.05)
     }
 }
