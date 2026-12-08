@@ -2,8 +2,9 @@ import Foundation
 
 /// Chooses where the instruments of a song are separated: on the iPhone, or on a paired Mac.
 ///
-/// The iPhone separates from the moment heard, so its first stems play after one window, and then it keeps up with
-/// the song when it separates faster than the song plays. A Mac separates the whole song, usually several times faster
+/// The iPhone separates from the moment heard, so its first stems play after one window when it separates faster than
+/// the song plays. Slower than the song, it has to separate far enough ahead that the stems last to the end of the song
+/// before the song starts again with them (`LiveEngine.stemsRestart`). A Mac separates the whole song, usually several times faster
 /// than the iPhone, but it has to receive the song first when it doesn't have it, and the iPhone then downloads about
 /// 1.2 MB of stems for each second of the song. The planner estimates for each device how many seconds of this play
 /// are heard without the stems that were asked for, and picks the device with the fewest.
@@ -123,12 +124,14 @@ enum StemsPlanner {
     static func phoneEstimate(_ job: Job, phone: Phone, playing: TimeInterval) -> Estimate {
         if phone.hasStems { return Estimate(device: .iPhone, firstStems: 0, missing: 0) }
         guard phone.speed > 0 else { return Estimate(device: .iPhone, firstStems: .infinity, missing: playing) }
-        let first = phone.firstStems
-        // After its first stems, the iPhone separates `speed` seconds of song in each second while the song plays
-        // `job.speed`: the part that it can't separate in time plays without the stems.
-        let behind = max(0, 1 - phone.speed / max(0.1, job.speed))
-        let missing = min(playing, first + max(0, playing - first) * behind)
-        return Estimate(device: .iPhone, firstStems: first, missing: missing)
+        let ratio = phone.speed / max(0.1, job.speed)
+        guard ratio < 1 else { return Estimate(device: .iPhone, firstStems: phone.firstStems, missing: min(playing, phone.firstStems)) }
+        // Slower than the song, the stems play once the part separated after the moment heard lasts to the end of the
+        // song: the part that the song would catch up with, and 3 seconds more, as `LiveEngine.leadNeeded` asks.
+        let remaining = max(0, job.duration - job.position)
+        let ahead = min(remaining, remaining * (1 - ratio) + 3)
+        let first = phone.firstStems + ahead / phone.speed
+        return Estimate(device: .iPhone, firstStems: first, missing: min(playing, first))
     }
 
     static func macEstimate(_ job: Job, mac: Mac, playing: TimeInterval) -> Estimate? {

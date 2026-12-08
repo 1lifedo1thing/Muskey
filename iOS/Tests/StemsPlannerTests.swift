@@ -55,15 +55,29 @@ final class StemsPlannerTests: XCTestCase {
         XCTAssertEqual(plan.estimate(.iPhone)?.missing, 240)
     }
 
-    /// An iPhone that separates slower than the song plays starts at once, and a Mac whose stems arrive while the song
-    /// still plays separates the whole song next to it.
+    /// An iPhone that separates slower than the song plays the stems only once they last to the end of the song, so a
+    /// Mac that separates the whole song and sends it over the network wins, and the iPhone doesn't separate at all.
+    func testSlowIPhoneLosesToAMac() throws {
+        let slow = StemsPlanner.Phone(speed: 0.43, firstStems: 15, hasStems: false)
+        let plan = StemsPlanner.plan(song, phone: slow, macs: [mac(speed: 3.2, download: 3_900_000)])
+        XCTAssertEqual(plan.device, .mac("m"))
+        XCTAssertNil(plan.backup)
+        // 240 s of song with the iPhone at 43% of the song's speed: 57% of it, and 3 s, separated before the restart.
+        XCTAssertEqual(try XCTUnwrap(plan.estimate(.iPhone)).firstStems, 15 + (240 * 0.57 + 3) / 0.43, accuracy: 0.01)
+    }
+
+    /// Late in the song, the slow iPhone has little left to separate and wins, and a Mac whose stems can still arrive
+    /// while the song plays separates the whole song next to it.
     func testSlowIPhoneGetsAMacBackup() throws {
         let slow = StemsPlanner.Phone(speed: 0.5, firstStems: 8, hasStems: false)
-        let plan = StemsPlanner.plan(song, phone: slow, macs: [mac(download: 40_000_000)])
+        let late = StemsPlanner.Job(duration: 240, position: 110, speed: 1, bytes: 8_000_000)
+        let plan = StemsPlanner.plan(late, phone: slow, macs: [mac(download: 4_000_000)])
         XCTAssertEqual(plan.device, .iPhone)
         XCTAssertEqual(plan.backup, "m")
-        // Half of the song after the first stems plays without them.
-        XCTAssertEqual(try XCTUnwrap(plan.estimate(.iPhone)).missing, 8 + (240 - 8) * 0.5, accuracy: 0.01)
+        let estimate = try XCTUnwrap(plan.estimate(.iPhone))
+        XCTAssertEqual(estimate.firstStems, 8 + (130 * 0.5 + 3) / 0.5, accuracy: 0.01)
+        // The 130 seconds left of the song end before the restart, so all of them play without the stems.
+        XCTAssertEqual(estimate.missing, 130, accuracy: 0.01)
     }
 
     func testNoBackupWhenTheMacArrivesAfterTheSong() {
@@ -131,7 +145,7 @@ final class StemsPlannerTests: XCTestCase {
         let iPhone = StemsPlanner.Phone(speed: 1.2, firstStems: 6, hasStems: false)
         let plan = StemsPlanner.plan(fast, phone: iPhone, macs: [mac(download: 40_000_000)])
         XCTAssertEqual(plan.backup, "m")
-        XCTAssertEqual(try XCTUnwrap(plan.estimate(.iPhone)).missing, 6 + (160 - 6) * 0.2, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(plan.estimate(.iPhone)).missing, 6 + (240 * 0.2 + 3) / 1.2, accuracy: 0.01)
     }
 
     func testPhoneSpeedLearnsAndFallsBack() {
