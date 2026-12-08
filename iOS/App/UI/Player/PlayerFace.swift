@@ -138,7 +138,8 @@ private struct RaisedCenter: Layout {
     }
 }
 
-/// The key of the song, and the key that plays once it changed, with the reset button before it.
+/// The key that plays once it changed, after the song's key and with the reset button before it. Under the title the row
+/// stays empty while the song plays in its key; between Key down and Key up it always shows the key.
 struct KeyChangeRow: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
@@ -159,7 +160,7 @@ struct KeyChangeRow: View {
                 .accessibilityIdentifier("resetKey")
                 .transition(.scale.combined(with: .opacity))
             }
-            if let key = player.originalKey {
+            if let key = player.originalKey, changed || large {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     KeyNameText(key: key, size: large ? 18 : 13, weight: .bold)
                     if changed {

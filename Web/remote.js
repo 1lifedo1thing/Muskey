@@ -981,9 +981,9 @@
                 { duration: FLIP_SPRING.duration, easing: FLIP_SPRING.easing, delay, fill: "backwards" },
             ).finished.then(() => card.style.removeProperty("z-index"), () => {});
         }
-        // The key of the song, and the key that plays once it changed.
+        // The key that plays once it changed, after the song's key. The row stays empty while the song plays in its key.
         const change = $("change-pill");
-        change.hidden = !key;
+        change.hidden = !key || (shift === 0 && !relative);
         $("key-reset").hidden = shift === 0 && !relative;
         change.classList.toggle("honey", Boolean(key) && (shift !== 0 || relative));
         if (key && shift === 0 && !relative) change.replaceChildren(keyName(key));
@@ -1366,10 +1366,10 @@
             const stem = STEMS.find((s) => s.name === button.dataset.stem);
             const on = !muted.has(stem.name);
             const volume = volumeOf(stem.name);
+            // A muted instrument still plays while its stem is separated, so it keeps the look of one that plays. The
+            // progress shows in the Instruments header, apart from the volume rings.
             const pending = !on && separating != null;
             button.classList.toggle("muted", !on && !pending);
-            button.classList.toggle("pending", pending);
-            if (pending) button.querySelector(".done").setAttribute("stroke-dasharray", `${Math.max(0.03, separating) * AROUND} ${AROUND}`);
             button.setAttribute("aria-pressed", String(on));
             button.setAttribute("aria-label", `${stem.label} ${Math.round(volume * 100)}%`);
             button.querySelector(".arc").setAttribute("stroke-dasharray", `${(Math.min(1.5, volume) / 1.5) * SWEEP * AROUND} ${AROUND}`);
@@ -1385,6 +1385,9 @@
             button.querySelector(".name").textContent = percent ? `${Math.round(volume * 100)}%` : stem.label;
         }
         $("play-all").hidden = muted.size === 0 && STEMS.every((s) => Math.abs(volumeOf(s.name) - 1) < 0.001);
+        const waiting = separating != null && (muted.size > 0 || STEMS.some((s) => Math.abs(volumeOf(s.name) - 1) > 0.001));
+        $("separating").hidden = !waiting;
+        if (waiting) $("separating").style.setProperty("--done", `${(Math.max(0.04, Math.min(1, separating)) * 100).toFixed(1)}%`);
         drawTranscribeLabel();
     }
 
@@ -1402,9 +1405,6 @@
         ring.append(svgElement("circle", { class: "arc", cx: 24, cy: 24, r: RADIUS, transform: "rotate(135 24 24)" }));
         const tick = ((135 + 270 / 1.5) * Math.PI) / 180;
         ring.append(svgElement("line", { class: "tick", x1: 24 + Math.cos(tick) * 18.5, y1: 24 + Math.sin(tick) * 18.5, x2: 24 + Math.cos(tick) * 23.5, y2: 24 + Math.sin(tick) * 23.5 }));
-        // The separation's progress, from the top, while the instrument waits for its stem.
-        ring.append(svgElement("circle", { class: "whole", cx: 24, cy: 24, r: RADIUS }));
-        ring.append(svgElement("circle", { class: "done", cx: 24, cy: 24, r: RADIUS, transform: "rotate(-90 24 24)" }));
         const disc = document.createElement("span");
         disc.className = "disc";
         disc.append(icon(stem.symbol));

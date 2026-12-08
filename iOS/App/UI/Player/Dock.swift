@@ -471,7 +471,8 @@ struct VocalsButton: View {
                     .background(Circle().fill(failed ? Theme.redTint : lit ? Color(Theme.honey) : background))
                     .overlay {
                         if let progress, pending || !off {
-                            // A faint full ring under the part that is done, as CarPlay's Vocals button draws it.
+                            // A faint full ring under the part that is done, as CarPlay's Vocals button draws it. The
+                            // part that is done pulses slowly, so a separation that moves it slowly never looks stalled.
                             Circle()
                                 .stroke(Theme.ink.opacity(0.14), lineWidth: 3)
                                 .padding(1.5)
@@ -480,6 +481,9 @@ struct VocalsButton: View {
                                 .stroke(Theme.honeyText, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
                                 .padding(1.5)
+                                .phaseAnimator([false, true]) { arc, bright in
+                                    arc.opacity(bright ? 1 : 0.45)
+                                } animation: { _ in .easeInOut(duration: 1.4) }
                                 .animation(.linear(duration: 0.15), value: progress)
                         }
                     }

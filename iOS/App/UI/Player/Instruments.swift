@@ -50,9 +50,15 @@ struct InstrumentsSection: View {
         let player = model.player
         let changed = player.volumes.values.contains { abs($0 - 1) > 0.001 }
         VStack(spacing: 8) {
-            HStack {
+            HStack(spacing: 10) {
                 SectionLabel(text: "Instruments")
-                Spacer()
+                // The progress sits in the header, apart from the volume rings, which it would look like.
+                if player.instrumentsWaiting {
+                    SeparatingBar(progress: player.separationProgress ?? 0)
+                        .transition(.opacity)
+                } else {
+                    Spacer()
+                }
                 if changed {
                     ResetButton(label: "Play all instruments") {
                         player.playAllInstruments()
@@ -63,6 +69,7 @@ struct InstrumentsSection: View {
                 }
             }
             .animation(.snappy(duration: 0.2), value: changed)
+            .animation(.easeOut(duration: 0.2), value: player.instrumentsWaiting)
             .frame(minHeight: 30)
             .padding(.horizontal, 2)
             HStack(spacing: 0) {
@@ -72,6 +79,37 @@ struct InstrumentsSection: View {
                 }
             }
         }
+    }
+}
+
+/// How far the separation got toward the moment that the changed instruments play from, as a bar with "Separating" in
+/// it. The fill pulses slowly, so a separation that moves the bar slowly never looks stalled.
+private struct SeparatingBar: View {
+    let progress: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.fill)
+                Capsule()
+                    .fill(Theme.honeyTint)
+                    .frame(width: max(proxy.size.height, proxy.size.width * min(1, max(0, progress))))
+                    .phaseAnimator([false, true]) { fill, bright in
+                        fill.opacity(bright ? 1 : 0.55)
+                    } animation: { _ in .easeInOut(duration: 1.4) }
+                    .animation(.linear(duration: 0.3), value: progress)
+                Text("Separating")
+                    .font(Theme.font(11, .bold))
+                    .foregroundStyle(Theme.honeyText)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .frame(height: 22)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Separating")
+        .accessibilityValue("\(Int((progress * 100).rounded()))%")
+        .accessibilityIdentifier("separatingBar")
     }
 }
 
@@ -93,10 +131,9 @@ private struct StemCircle: View {
     var body: some View {
         let player = model.player
         let volume = player.volumes[stem] ?? 1
-        // A changed instrument still plays as it was until its stem is separated: the ring shows how far that got,
-        // and a muted one keeps the look of one that plays until it stops for real.
+        // A changed instrument still plays as it was until its stem is separated, so a muted one keeps the look of one
+        // that plays until it stops for real. The progress shows in the Instruments header.
         let waiting = abs(volume - 1) > 0.001 && player.instrumentsWaiting
-        let progress = waiting ? player.separationProgress : nil
         let muted = volume < 0.01 && !waiting
         let adjusting = press?.sliding == true
         let dark = scheme == .dark
@@ -111,28 +148,17 @@ private struct StemCircle: View {
                         .scaleEffect(adjusting ? 1.06 : 1)
                         .offset(y: adjusting ? -2 : 0)
                 }
-                if let progress, !adjusting {
-                    // A faint full ring under the part that is done, as the Vocals button draws it.
-                    Circle()
-                        .stroke(Theme.ink.opacity(0.14), lineWidth: 3)
-                    Circle()
-                        .trim(from: 0, to: max(0.03, progress))
-                        .stroke(Theme.honeyText, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .animation(.linear(duration: 0.15), value: progress)
-                } else {
-                    Circle()
-                        .trim(from: 0, to: 0.75)
-                        .stroke(Theme.ink.opacity(0.1), style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .rotationEffect(.degrees(135))
-                    Circle()
-                        .trim(from: 0, to: 0.75 * CGFloat(min(1.5, volume) / 1.5))
-                        .stroke(muted ? Theme.failed.opacity(0.4) : arc, style: StrokeStyle(lineWidth: adjusting ? 4.5 : 3, lineCap: .round))
-                        .rotationEffect(.degrees(135))
-                        .animation(.snappy(duration: 0.15), value: volume)
-                    HundredTick()
-                        .stroke(Theme.ink.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                }
+                Circle()
+                    .trim(from: 0, to: 0.75)
+                    .stroke(Theme.ink.opacity(0.1), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(135))
+                Circle()
+                    .trim(from: 0, to: 0.75 * CGFloat(min(1.5, volume) / 1.5))
+                    .stroke(muted ? Theme.failed.opacity(0.4) : arc, style: StrokeStyle(lineWidth: adjusting ? 4.5 : 3, lineCap: .round))
+                    .rotationEffect(.degrees(135))
+                    .animation(.snappy(duration: 0.15), value: volume)
+                HundredTick()
+                    .stroke(Theme.ink.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                 disc(volume: waiting && volume < 0.01 ? 1 : volume, muted: muted, dark: dark)
                     .scaleEffect(adjusting ? 1.06 : 1)
                     .offset(y: adjusting ? -2 : 0)
@@ -153,7 +179,7 @@ private struct StemCircle: View {
         .animation(.snappy(duration: 0.15), value: adjusting)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(stem.name)
-        .accessibilityValue(progress.map { "\(Int((volume * 100).rounded()))%, separating \(Int($0 * 100))%" } ?? "\(Int((volume * 100).rounded()))%")
+        .accessibilityValue("\(Int((volume * 100).rounded()))%")
         .accessibilityIdentifier("stem-\(stem.name.lowercased())")
         .accessibilityAdjustableAction { direction in
             let step: Float = direction == .increment ? 0.1 : -0.1
