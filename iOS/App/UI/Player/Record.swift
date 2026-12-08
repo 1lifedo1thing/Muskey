@@ -83,26 +83,24 @@ struct RecordView: View {
                     player.togglePlay()
                     Haptics.tap()
                 },
-                doubleTap: { zone, first in
+                doubleTap: { zone in
                     guard player.song != nil else { return }
-                    // The first tap of the pair already played or paused. Where the song stays, that is taken back;
-                    // a new song plays anyway, so the song that was left stays as the first tap left it.
+                    // A tap on the groove waits for a second tap before it plays or pauses, so a double tap there never
+                    // plays or pauses. A tap on the cover plays or pauses at once, which its second tap takes back.
                     switch zone {
                     case .middle:
                         // No haptic and no countdown: the song only fades out and starts again.
-                        if first { player.togglePlay() }
+                        player.togglePlay()
+                        player.fromTheStart()
+                    case .top, .bottom:
                         player.fromTheStart()
                     case .left:
-                        if first, player.previousRestarts { player.togglePlay() }
                         Haptics.tick()
                         skip = SkipFlash(forward: false, id: (skip?.id ?? 0) + 1)
                         Task { await player.previous() }
                     case .right:
                         // Next on the last song does nothing.
-                        guard player.hasNext else {
-                            if first { player.togglePlay() }
-                            return
-                        }
+                        guard player.hasNext else { return }
                         Haptics.tick()
                         skip = SkipFlash(forward: true, id: (skip?.id ?? 0) + 1)
                         Task { await player.next() }
@@ -376,16 +374,16 @@ struct ArcText: View {
     }
 }
 
-/// The record's touches, in UIKit so that a tap waits for a double tap to fail and a slide and a long press stay apart
-/// the way the system's own controls keep them.
+/// The record's touches, in UIKit so that a slide and a long press stay apart the way the system's own controls keep
+/// them. The cover plays and pauses at once. The groove is for double taps: its sides skip, its top and bottom start
+/// the song over, and a single tap on it plays or pauses once no second tap came.
 private struct RecordTouch: UIViewRepresentable {
-    enum Zone { case left, middle, right }
-    /// The radius of the middle zone (the label), as a part of the record's radius.
+    enum Zone { case left, middle, right, top, bottom }
+    /// The radius of the middle zone (the cover), as a part of the record's radius.
     var middle: CGFloat
     var tap: () -> Void
-    /// A second tap in the same zone, at its press. True for the second tap of a pair, whose first tap played or
-    /// paused; false for each quick tap after it on the same side, which skips again.
-    var doubleTap: (Zone, Bool) -> Void
+    /// A second tap in the same zone, at its press. Quick taps after it on the same side skip again.
+    var doubleTap: (Zone) -> Void
     var longPress: () -> Void
     var slide: (Edge) -> Void
     var hot: (Bool) -> Void
@@ -422,11 +420,21 @@ private struct RecordTouch: UIViewRepresentable {
         /// The last tap and its zone, which a press soon after completes into a double tap. `skipped` is set once a
         /// double tap acted, so that more quick taps on the same side skip again.
         private var last: (time: CFTimeInterval, zone: Zone, skipped: Bool)?
+        /// A tap on the groove, which plays or pauses once the window for a second tap has passed.
+        private var waitingTap: DispatchWorkItem?
 
         @objc func tapped(_ recognizer: UITapGestureRecognizer) {
             guard let view = recognizer.view as? CircleTouchView, !view.tookPress else { return }
-            last = (CACurrentMediaTime(), zone(of: recognizer.location(in: view), in: view), false)
-            parent.tap()
+            let zone = zone(of: recognizer.location(in: view), in: view)
+            last = (CACurrentMediaTime(), zone, false)
+            guard zone != .middle else { return parent.tap() }
+            waitingTap?.perform()
+            let tap = DispatchWorkItem { [weak self] in
+                self?.waitingTap = nil
+                self?.parent.tap()
+            }
+            waitingTap = tap
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.window, execute: tap)
         }
 
         /// A finger pressed: the second tap of a pair acts at once, in the zone where it lands. True when it acted,
@@ -437,13 +445,17 @@ private struct RecordTouch: UIViewRepresentable {
                 self.last = nil
                 return false
             }
-            let zone = zone(of: point, in: view)
-            // The label starts the song over once; only the sides skip again on more taps.
-            guard zone == last.zone, !(last.skipped && zone == .middle) else {
+            var zone = zone(of: point, in: view)
+            // The top and the bottom of the groove do the same, so a pair split between them still counts.
+            if zone == .top || zone == .bottom, last.zone == .top || last.zone == .bottom { zone = last.zone }
+            // The cover and the top and bottom start the song over once; only the sides skip again on more taps.
+            guard zone == last.zone, !(last.skipped && zone != .left && zone != .right) else {
                 self.last = nil
                 return false
             }
-            parent.doubleTap(zone, !last.skipped)
+            waitingTap?.cancel()
+            waitingTap = nil
+            parent.doubleTap(zone)
             self.last = (now, zone, true)
             return true
         }
@@ -469,6 +481,7 @@ private struct RecordTouch: UIViewRepresentable {
             let dx = point.x - view.bounds.midX, dy = point.y - view.bounds.midY
             let radius = min(view.bounds.width, view.bounds.height) / 2
             if hypot(dx, dy) <= radius * parent.middle { return .middle }
+            if abs(dy) > abs(dx) { return dy < 0 ? .top : .bottom }
             return dx < 0 ? .left : .right
         }
     }

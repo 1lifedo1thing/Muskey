@@ -30,12 +30,25 @@ extension Stem {
 /// Instruments, as the HUD's circles with a volume ring like its halo: a slide up or down sets the volume from 0 to
 /// 150%, a tap mutes or plays, a double tap sets 100%, and a long press plays that instrument alone.
 struct InstrumentsSection: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
+        let player = model.player
+        let changed = player.volumes.values.contains { abs($0 - 1) > 0.001 }
         VStack(spacing: 8) {
             HStack {
                 SectionLabel(text: "Instruments")
                 Spacer()
+                if changed {
+                    ResetButton(label: "Play all instruments") {
+                        player.playAllInstruments()
+                        Haptics.tick()
+                    }
+                    .accessibilityIdentifier("playAllInstruments")
+                    .transition(.scale.combined(with: .opacity))
+                }
             }
+            .animation(.snappy(duration: 0.2), value: changed)
             .frame(minHeight: 30)
             .padding(.horizontal, 2)
             HStack(spacing: 0) {
@@ -66,7 +79,11 @@ private struct StemCircle: View {
     var body: some View {
         let player = model.player
         let volume = player.volumes[stem] ?? 1
-        let muted = volume < 0.01
+        // A changed instrument still plays as it was until its stem is separated: the ring shows how far that got,
+        // and a muted one keeps the look of one that plays until it stops for real.
+        let waiting = abs(volume - 1) > 0.001 && player.instrumentsWaiting
+        let progress = waiting ? player.separationProgress : nil
+        let muted = volume < 0.01 && !waiting
         let adjusting = press?.sliding == true
         let dark = scheme == .dark
         let arc = Color(Theme.oklch(0.72, 0.14, stem.hue))
@@ -75,23 +92,34 @@ private struct StemCircle: View {
                 // The glow sits under the volume ring, so the ring stays crisp, and moves with the orb.
                 if !muted {
                     // The levels only run while the dock is open, since the closed dock keeps the circles out of sight.
-                    LevelGlow(stem: stem, color: tone(dark: dark), volume: volume, live: player.isPlaying && model.dockOpen)
+                    LevelGlow(stem: stem, color: tone(dark: dark), volume: waiting && volume < 0.01 ? 1 : volume, live: player.isPlaying && model.dockOpen)
                         .frame(width: 35, height: 35)
                         .scaleEffect(adjusting ? 1.06 : 1)
                         .offset(y: adjusting ? -2 : 0)
                 }
-                Circle()
-                    .trim(from: 0, to: 0.75)
-                    .stroke(Theme.ink.opacity(0.1), style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                    .rotationEffect(.degrees(135))
-                Circle()
-                    .trim(from: 0, to: 0.75 * CGFloat(min(1.5, volume) / 1.5))
-                    .stroke(muted ? Theme.failed.opacity(0.4) : arc, style: StrokeStyle(lineWidth: adjusting ? 4.5 : 3, lineCap: .round))
-                    .rotationEffect(.degrees(135))
-                    .animation(.snappy(duration: 0.15), value: volume)
-                HundredTick()
-                    .stroke(Theme.ink.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                disc(volume: volume, muted: muted, dark: dark)
+                if let progress, !adjusting {
+                    // A faint full ring under the part that is done, as the Vocals button draws it.
+                    Circle()
+                        .stroke(Theme.ink.opacity(0.14), lineWidth: 3)
+                    Circle()
+                        .trim(from: 0, to: max(0.03, progress))
+                        .stroke(Theme.honeyText, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.linear(duration: 0.15), value: progress)
+                } else {
+                    Circle()
+                        .trim(from: 0, to: 0.75)
+                        .stroke(Theme.ink.opacity(0.1), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(135))
+                    Circle()
+                        .trim(from: 0, to: 0.75 * CGFloat(min(1.5, volume) / 1.5))
+                        .stroke(muted ? Theme.failed.opacity(0.4) : arc, style: StrokeStyle(lineWidth: adjusting ? 4.5 : 3, lineCap: .round))
+                        .rotationEffect(.degrees(135))
+                        .animation(.snappy(duration: 0.15), value: volume)
+                    HundredTick()
+                        .stroke(Theme.ink.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                }
+                disc(volume: waiting && volume < 0.01 ? 1 : volume, muted: muted, dark: dark)
                     .scaleEffect(adjusting ? 1.06 : 1)
                     .offset(y: adjusting ? -2 : 0)
             }
@@ -111,7 +139,7 @@ private struct StemCircle: View {
         .animation(.snappy(duration: 0.15), value: adjusting)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(stem.name)
-        .accessibilityValue("\(Int((volume * 100).rounded()))%")
+        .accessibilityValue(progress.map { "\(Int((volume * 100).rounded()))%, separating \(Int($0 * 100))%" } ?? "\(Int((volume * 100).rounded()))%")
         .accessibilityIdentifier("stem-\(stem.name.lowercased())")
         .accessibilityAdjustableAction { direction in
             let step: Float = direction == .increment ? 0.1 : -0.1

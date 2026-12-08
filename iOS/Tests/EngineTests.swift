@@ -865,6 +865,15 @@ final class RenderPump: @unchecked Sendable {
     }
 
     func stop() { lock.withLock { running = false } }
+
+    /// The loudness of the last `count` frames rendered.
+    func rms(last count: Int) -> Float {
+        lock.withLock {
+            let tail = samples.suffix(count)
+            guard !tail.isEmpty else { return 0 }
+            return (tail.reduce(Float(0)) { $0 + $1 * $1 } / Float(tail.count)).squareRoot()
+        }
+    }
 }
 
 /// The Mac's `/api/stream` on 127.0.0.1: ADTS frames sent as they would play, with the Mac's headers.

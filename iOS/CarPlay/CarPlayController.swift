@@ -71,7 +71,7 @@ final class CarPlayController: NSObject {
             ChangeWatcher({ _ = library.localSongs; _ = library.macSongs; _ = library.recentIDs; _ = library.queueIDs }) { [weak self] in self?.scheduleRefresh() },
             ChangeWatcher({ _ = settings.lyricsScreen }) { [weak self] in self?.lyricsSettingChanged() },
             ChangeWatcher({ [weak self] in _ = self?.model.lyrics }) { [weak self] in self?.lyricsChanged() },
-            ChangeWatcher({ _ = player.repeatSong; _ = player.volumes; _ = player.stemsState }) { [weak self] in self?.playerChanged() },
+            ChangeWatcher({ _ = player.repeatSong; _ = player.volumes; _ = player.stemsState; _ = player.separationProgress }) { [weak self] in self?.playerChanged() },
         ]
         playerChanged()
     }
@@ -91,7 +91,7 @@ final class CarPlayController: NSObject {
         let cursor = model.lyricsCursor
         let now = Shown(songID: player.song?.id,
                         buttons: CarPlayAction.allCases.flatMap { [$0.isEnabled(player), $0.isSelected(player)] } + [player.semitones == 0],
-                        vocals: Self.vocalsBadge(player.stemsState),
+                        vocals: Self.vocalsBadge(player.shownStemsState),
                         upNext: model.settings.lyricsScreen && player.song != nil,
                         lyricLine: cursor.lineIndex, cursor: cursor)
         let before = shown
@@ -123,7 +123,7 @@ final class CarPlayController: NSObject {
 
     private func updateButtons() {
         let player = model.player
-        let badge = Self.vocalsBadge(player.stemsState)
+        let badge = Self.vocalsBadge(player.shownStemsState)
         let buttons = CarPlayAction.allCases.map { action in
             var image = CarPlayArt.button(symbol: action.symbol, label: action.label)
             if action == .vocals {

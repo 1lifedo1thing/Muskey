@@ -343,6 +343,14 @@ final class Player {
     /// How far a Mac got with separating the song's instruments for the iPhone, from 0 to 1, while the iPhone has no
     /// stems of its own. It shows as `stemsState`'s progress.
     private(set) var macStems: Double?
+    /// How far the separation got toward the moment that the changed instruments are heard, from 0 to 1, while the
+    /// instruments are separated: the stems that the restart waits for, or a Mac's progress when it gets there first.
+    private(set) var separationProgress: Double?
+    /// The stems state, with the progress toward the moment that the instruments are heard, as the buttons show it.
+    var shownStemsState: StemsState {
+        if case .separating = stemsState, let separationProgress { return .separating(progress: separationProgress) }
+        return stemsState
+    }
     private(set) var loop: ClosedRange<TimeInterval>?
     var repeatSong = false
     /// From the start is fading the song out or holding it silent at its start, before it plays again.
@@ -618,6 +626,19 @@ final class Player {
     }
 
     /// Solo one instrument, or bring them all back if it already plays alone.
+    /// Every instrument back at 100%.
+    func playAllInstruments() {
+        for s in Stem.allCases { volumes[s] = 1 }
+        if streaming { model?.sendToMac(.volumes(volumes)) } else { engine.setStemVolumes(volumes) }
+        remember()
+    }
+
+    /// The instruments changed, and the song still plays as it was until their stems are separated.
+    var instrumentsWaiting: Bool {
+        guard separationProgress != nil, volumes.values.contains(where: { abs($0 - 1) > 0.001 }) else { return false }
+        return streaming ? model?.macPlayback?.separating != nil : !engine.stemsHeard
+    }
+
     func solo(_ stem: Stem) {
         let alone = Stem.allCases.allSatisfy { $0 == stem ? (volumes[$0] ?? 1) > 0.01 : (volumes[$0] ?? 1) < 0.01 }
         if stemsState == .none, !streaming { separateStems() }
@@ -784,8 +805,9 @@ final class Player {
             if restartsFromBeginning, stemsState == .ready {
                 restartsFromBeginning = false
                 restart(at: 0)
-            } else if !restartsFromBeginning, let arrived = engine.stemsArrivedAt {
-                restart(at: max(0, arrived))
+            } else if !restartsFromBeginning, let arrived = engine.stemsArrivedAt, let target = engine.stemsRestart(from: arrived) {
+                // A separation slower than the song waits until its stems last to the end of the song, or for a Mac's.
+                restart(at: max(0, target))
             }
         }
         // The Mac separates the song that it plays, after a tap on Vocals.
@@ -797,6 +819,11 @@ final class Player {
             case .separating, .ready: break
             }
         }
+        var progress: Double?
+        if case let .separating(whole) = stemsState {
+            progress = streaming ? whole : max(engine.stemsWaitProgress ?? whole, macStems ?? 0)
+        }
+        if progress != separationProgress { separationProgress = progress }
         if separated, let song { model?.voice.stemsReady(for: song) }
         model?.playerChanged()
     }

@@ -324,7 +324,7 @@ final class LiveEngine: AudioEngine {
         }
         var frames = state.position
         if state.framesPerSecond > 0, state.hostTime > 0, output == .device {
-            frames += (Self.seconds(since: state.hostTime) - outputLatency) * state.framesPerSecond
+            frames += (Self.sinceRender(state.hostTime) - outputLatency) * state.framesPerSecond
         }
         return max(0, frames / engineRate)
     }
@@ -335,12 +335,19 @@ final class LiveEngine: AudioEngine {
         // that the output takes to be heard.
         var frame = Double(state.hostFrame)
         if state.hostTime > 0, output == .device {
-            frame += (Self.seconds(since: state.hostTime) - outputLatency) * engineRate
+            frame += (Self.sinceRender(state.hostTime) - outputLatency) * engineRate
         }
         let meter = me_meter(core.pointer, frame)
         // Decibels from −48 to 0 dBFS, as the instruments' rings show them.
         let level = meter.level > 0 ? max(0, min(1, (20 * log10(meter.level) + 48) / 48)) : 0
         return OutputMeter(level: level, pulse: meter.pulse)
+    }
+
+    /// The seconds since the output rendered the buffer of `hostTime`. Buffers come every few hundredths of a second
+    /// while the output runs. When they stop (iOS took the audio for dictation or a call, or the song was paused from
+    /// the lock screen while the output stopped), the time stays where the last buffer left it.
+    private nonisolated static func sinceRender(_ hostTime: UInt64) -> TimeInterval {
+        min(seconds(since: hostTime), 0.5)
     }
 
     private nonisolated static func seconds(since hostTime: UInt64) -> TimeInterval {
@@ -399,6 +406,46 @@ final class LiveEngine: AudioEngine {
 
     var stemsHeard: Bool { core.state.stemsPlaying != 0 }
 
+    func stemsRestart(from asked: TimeInterval) -> TimeInterval? {
+        guard let stems, let latest = latestKeepingUp(stems, from: asked) else { return nil }
+        let target = min(max(asked, currentTime - 5), latest)
+        return target >= asked - 0.05 ? target : nil
+    }
+
+    var stemsWaitProgress: Double? {
+        let state = core.state
+        guard state.stemsAwaiting != 0, let stems, !stems.complete else { return nil }
+        guard let pace = stems.pace else { return 0 }
+        let asked = state.stemsAwaitedFrame / engineRate
+        let lead = Double(stems.firstMissing(from: Int(state.stemsAwaitedFrame))) / engineRate - asked
+        let needed = Self.leadNeeded(remaining: Double(stems.frames) / engineRate - asked, ratio: pace / max(0.5, speed))
+        return max(0, min(1, lead / needed))
+    }
+
+    /// The seconds of stems that must be separated ahead of the song, for the song to play `remaining` seconds to its
+    /// end while the separation goes `ratio` times as fast as the song: 2 seconds where the separation is well ahead,
+    /// and the part that it can't catch up with where it is slower than the song.
+    private static func leadNeeded(remaining: TimeInterval, ratio: Double) -> TimeInterval {
+        if ratio >= 1.25 { return 2 }
+        if ratio >= 1 { return 3 }
+        return min(remaining, max(0, remaining) * (1 - ratio) + 3)
+    }
+
+    /// The latest moment after `asked` from which the stems separated so far play to the end of the song without the
+    /// song catching up with the separation. Nil while there is none.
+    private func latestKeepingUp(_ stems: StemsController, from asked: TimeInterval) -> TimeInterval? {
+        if stems.complete { return .infinity }
+        let duration = Double(stems.frames) / engineRate
+        let frontier = Double(stems.firstMissing(from: Int(asked * engineRate))) / engineRate
+        if frontier >= duration - 0.05 { return frontier }
+        guard let pace = stems.pace else { return nil }
+        let ratio = pace / max(0.5, speed)
+        if ratio >= 1 { return frontier - Self.leadNeeded(remaining: duration - asked, ratio: ratio) }
+        // From x, the stems last while frontier - x >= (duration - x) * (1 - ratio) + 3.
+        let latest = (frontier - duration * (1 - ratio) - 3) / ratio
+        return latest >= asked ? latest : nil
+    }
+
     func rewindToStart() {
         guard song != nil else { return }
         me_rewind(core.pointer, 0)
@@ -448,7 +495,9 @@ final class LiveEngine: AudioEngine {
                     if let file = try? StemsCacheFile(opening: url), file.frames == frames {
                         return .success(StemsController(file: file, playhead: playhead))
                     }
-                    guard try StemModelFiles.compiled(.instruments, from: instruments) != nil else { throw StemModelError.missing }
+                    if StemsController.fakeSeparation == nil {
+                        guard try StemModelFiles.compiled(.instruments, from: instruments) != nil else { throw StemModelError.missing }
+                    }
                     let file = try StemsCacheFile(creating: url, frames: frames)
                     return .success(StemsController(separating: song, into: file, playhead: playhead, instruments: instruments, winds: winds,
                                                     asked: asked))

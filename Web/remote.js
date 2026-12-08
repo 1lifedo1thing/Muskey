@@ -1112,10 +1112,11 @@
     }
 
     /**
-     * A tap on the record plays or pauses as soon as the finger lifts, like a click on the HUD's record. A second tap
-     * soon after it acts as soon as it presses, by where it lands: on the left half it plays the previous song, on the
-     * right half the next one, each with its glyph, and on the label in the middle it starts the song over calmly. No
-     * tap waits to see whether a second one comes, so play and pause are never late. While paused, the cover is dimmed
+     * A tap on the label in the middle plays or pauses as soon as the finger lifts, like a click on the HUD's record,
+     * and a second tap there starts the song over calmly. The groove around it is for double taps, which act as soon
+     * as the second tap presses: its left side plays the previous song and its right side the next one, each with its
+     * glyph, and its top and bottom start the song over calmly. A single tap on the groove plays or pauses once no
+     * second tap came, so a double tap there never plays or pauses on the way. While paused, the cover is dimmed
      * and a little blurred under a white play glyph, and a finger on the record dims and blurs it more, as the pointer
      * over the HUD's cover does.
      */
@@ -1126,6 +1127,8 @@
         let last = null;
         // The finger that is down acted at its press, so its lift does nothing more.
         let tookPress = false;
+        // A tap on the groove, which plays or pauses once the time for a second tap has passed.
+        let waitingTap = null;
         const zone = (event) => {
             const box = record.getBoundingClientRect();
             const dx = event.clientX - (box.left + box.width / 2), dy = event.clientY - (box.top + box.height / 2);
@@ -1133,20 +1136,26 @@
             const cover = document.documentElement.dataset.songTitle === "cover" && !record.classList.contains("no-cover");
             const middle = cover ? 0.5 : parseFloat(getComputedStyle(record).getPropertyValue("--label")) || 0.54;
             if (Math.hypot(dx, dy) <= (box.width / 2) * middle) return "middle";
+            if (Math.abs(dy) > Math.abs(dx)) return dy < 0 ? "top" : "bottom";
             return dx < 0 ? "left" : "right";
         };
+        const ends = (where) => where === "top" || where === "bottom";
         const pressed = (event) => {
             const now = performance.now();
             if (!last || now - last.at > SECOND_TAP) {
                 last = null;
                 return false;
             }
-            const where = zone(event);
-            // The label starts the song over once; only the sides skip again on more taps.
-            if (where !== last.zone || (last.skipped && where === "middle")) {
+            let where = zone(event);
+            // The top and the bottom of the groove do the same, so a pair split between them still counts.
+            if (ends(where) && ends(last.zone)) where = last.zone;
+            // The label and the top and bottom start the song over once; only the sides skip again on more taps.
+            if (where !== last.zone || (last.skipped && where !== "left" && where !== "right")) {
                 last = null;
                 return false;
             }
+            clearTimeout(waitingTap);
+            waitingTap = null;
             recordSecondTap(where, last.skipped ? null : last.played);
             last = { ...last, at: now, skipped: true };
             return true;
@@ -1166,8 +1175,17 @@
                 tookPress = false;
                 return;
             }
-            last = { at: performance.now(), zone: zone(event), played: Boolean(state?.playing), skipped: false };
-            $("mac-play").click();
+            const where = zone(event);
+            last = { at: performance.now(), zone: where, played: Boolean(state?.playing), skipped: false };
+            if (where === "middle") return $("mac-play").click();
+            if (waitingTap) {
+                clearTimeout(waitingTap);
+                $("mac-play").click();
+            }
+            waitingTap = setTimeout(() => {
+                waitingTap = null;
+                $("mac-play").click();
+            }, SECOND_TAP);
         });
         record.addEventListener("keydown", (event) => {
             if (event.key !== "Enter" && event.key !== " ") return;
@@ -1181,24 +1199,19 @@
 
     /**
      * The second tap of a pair on the record, at its press. `played` says whether the song played before the first
-     * tap, which played or paused it: where the song stays, that is taken back, and a new song plays. Null for each
-     * quick tap after the pair on the same side, which skips again. Next on the last song of Muskey Player's list
-     * does nothing, and Previous only starts the song over a few seconds into it or on the first song.
+     * tap; a first tap on the label played or paused it, and starting over takes that back. Null for each quick tap
+     * after the pair on the same side, which skips again. A first tap on the groove did nothing yet. Next on the last
+     * song of Muskey Player's list does nothing, and Previous only starts the song over a few seconds into it or on
+     * the first song.
      */
     async function recordSecondTap(zone, played) {
         if (!state?.title) return;
-        const first = played != null;
-        if (zone === "middle") return startOverCalmly(first ? played : Boolean(state.playing));
+        if (zone === "middle") return startOverCalmly(played != null ? played : Boolean(state.playing));
+        if (zone === "top" || zone === "bottom") return startOverCalmly(Boolean(state.playing));
         const forward = zone === "right";
-        if (forward && state.hasNext === false) {
-            if (first) setPlaying(played);
-            return;
-        }
-        const stays = !forward && ((macPosition() ?? 0) > 3 || state.hasPrevious === false);
+        if (forward && state.hasNext === false) return;
         skipGlyph(forward);
         navigator.vibrate?.(10);
-        // The first tap left the song the other way round from before it.
-        if (first && (stays || played)) setPlaying(played);
         await transport({ action: forward ? "next" : "previous" });
     }
 
@@ -1347,7 +1360,7 @@
             const percent = button.classList.contains("adjusting") || Math.abs(volume - 1) > 0.001;
             button.querySelector(".name").textContent = percent ? `${Math.round(volume * 100)}%` : stem.label;
         }
-        $("play-all").hidden = muted.size === 0;
+        $("play-all").hidden = muted.size === 0 && STEMS.every((s) => Math.abs(volumeOf(s.name) - 1) < 0.001);
         drawTranscribeLabel();
     }
 
@@ -4332,7 +4345,15 @@
     ringGestures();
     $("speed-reset").onclick = () => setSpeed(1);
     $("key-reset").onclick = () => setKey(0, false);
-    $("play-all").onclick = () => setStems(new Set());
+    // Every instrument plays again, at 100%.
+    $("play-all").onclick = () => {
+        for (const s of STEMS) {
+            if (Math.abs(volumeOf(s.name) - 1) < 0.001) continue;
+            volumes[s.name] = 1;
+            sendVolume(s.name);
+        }
+        setStems(new Set());
+    };
     $("transcribe").onclick = transcribe;
     $("link-form").onsubmit = playLink;
     // Return in the link field plays the link, as in a single-line field.

@@ -71,6 +71,13 @@ protocol AudioEngine: AnyObject {
     var stemsArrivedAt: TimeInterval? { get }
     /// The output plays the stems, so a change of the instruments is heard.
     var stemsHeard: Bool { get }
+    /// Where the song starts again with its stems once they arrived for the moment `asked`: a few seconds before the
+    /// moment that plays, or earlier, where the separation stays ahead of the song until its end. Nil while the stems
+    /// separated after `asked` would run out before the end of the song.
+    func stemsRestart(from asked: TimeInterval) -> TimeInterval?
+    /// While the song waits to start again with its stems: how much of the stems that the restart waits for are
+    /// separated, from 0 to 1. Nil when nothing waits.
+    var stemsWaitProgress: Double? { get }
     /// Volume of the whole output, 0…1, for the fade of From the start.
     func setOutputVolume(_ volume: Float)
     /// Uses stems that came from the Mac (the stems cache format of the Mac's StemsCache.swift) for the loaded song.

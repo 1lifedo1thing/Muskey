@@ -98,9 +98,10 @@ extension AppModel {
         do {
             let url = try await link.separateStems(of: song, file: file, with: candidate, to: download) { [weak self] step, value in
                 guard player.song?.id == song.id else { return }
-                if backup {
-                    // The iPhone finished first: the Mac's stems aren't needed anymore.
-                    if player.engine.stemsState == .ready { self?.stopMacStems() }
+                // The iPhone finished first: the Mac's stems aren't needed anymore.
+                if backup, player.engine.stemsState == .ready {
+                    self?.stopMacStems()
+                    player.setMacStems(nil)
                     return
                 }
                 let done = switch step {
@@ -113,13 +114,14 @@ extension AppModel {
             let kept = Self.keepMacStems(url, of: song)
             log.info("stems: \(candidate.mac.name, privacy: .public) separated the song in \(Date().timeIntervalSince(began), format: .fixed(precision: 1)) s, \(estimate?.firstStems ?? 0, format: .fixed(precision: 1)) s expected")
             guard player.song?.id == song.id, !player.streaming, !Task.isCancelled else { return }
-            if backup, player.engine.stemsState == .ready { return }
+            if backup, player.engine.stemsState == .ready { return player.setMacStems(nil) }
             player.engine.useStems(at: kept)
             player.setMacStems(nil)
         } catch {
             try? FileManager.default.removeItem(at: download)
             guard !Task.isCancelled, !(error is CancellationError) else { return }
             log.error("stems: \(candidate.mac.name, privacy: .public) didn't separate the song: \(error.localizedDescription, privacy: .public)")
+            if backup, player.song?.id == song.id { player.setMacStems(nil) }
             guard !backup, player.song?.id == song.id, !player.streaming else { return }
             player.engine.separateStems()
             player.setMacStems(nil)

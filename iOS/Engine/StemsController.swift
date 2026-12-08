@@ -231,6 +231,15 @@ final class StemsController: @unchecked Sendable {
     /// Every stem is separated from frame `from` up to `to`.
     func ready(from: Int, to: Int) -> Bool { me_stems_ready(pointer, UInt64(max(0, from)), UInt64(max(0, to))) != 0 }
     var complete: Bool { progress >= 1 }
+    /// The first frame at or after `frame` that isn't separated yet: the end of the stems that play on from it.
+    func firstMissing(from frame: Int) -> Int { Int(me_stems_first_missing(pointer, UInt64(max(0, frame)))) }
+    /// Seconds of song separated in each second, from the windows so far, or nil before the first window.
+    var pace: Double? {
+        lock.withLock {
+            guard _windows > 0, _secondsPerWindow > 0 else { return nil }
+            return Double(StemModelRunner.chunk - 86 * StemSpectrogram.hop) / engineRate / _secondsPerWindow
+        }
+    }
     /// Seconds that the models took for each window, and the windows separated so far.
     var timing: (secondsPerWindow: Double, windows: Int, seconds: Double) { lock.withLock { (_secondsPerWindow, _windows, _separationSeconds) } }
 
@@ -314,17 +323,24 @@ final class StemsController: @unchecked Sendable {
         var frontier: Int { max(next, start) }
     }
 
+    /// Stands in for the models in tests, which run where the models are too slow or missing: each window takes
+    /// `seconds` and is split by `split`.
+    nonisolated(unsafe) static var fakeSeparation: (seconds: Double, split: ([[Float]]) -> [[[Float]]])?
+
     private func separate(_ song: SongBuffer, instruments: URL?, winds: URL?) {
         let began = Date()
-        var separator: StemWindowSeparator
+        var separator: StemWindowSeparator!
         var onCPU = false
-        do {
-            let model = try StemModelRunner.shared(.instruments, from: instruments)
-            separator = StemWindowSeparator(model: model, winds: try? StemModelRunner.shared(.winds, from: winds))
-        } catch {
-            fail(error.localizedDescription)
-            file.discardPartial()
-            return
+        let fake = Self.fakeSeparation
+        if fake == nil {
+            do {
+                let model = try StemModelRunner.shared(.instruments, from: instruments)
+                separator = StemWindowSeparator(model: model, winds: try? StemModelRunner.shared(.winds, from: winds))
+            } catch {
+                fail(error.localizedDescription)
+                file.discardPartial()
+                return
+            }
         }
         let chunk = StemModelRunner.chunk, overlap = 86 * StemSpectrogram.hop, step = chunk - overlap
         let block = Int(me_stems_block_frames())
@@ -369,7 +385,13 @@ final class StemsController: @unchecked Sendable {
             var out: [[[Float]]]
             do {
                 // Core ML hands back its outputs autoreleased, and this thread drains its pool only when it ends.
-                out = try autoreleasepool { try separator.separate(window) }
+                out = try autoreleasepool {
+                    if let fake {
+                        Thread.sleep(forTimeInterval: fake.seconds)
+                        return fake.split(window)
+                    }
+                    return try separator.separate(window)
+                }
             } catch {
                 // A GPU that can't be used, as in the background: the window waits for the app to come back when the
                 // CPU doesn't have the memory for the model, and the rest runs on the CPU when it does.

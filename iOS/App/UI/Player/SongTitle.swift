@@ -7,6 +7,9 @@ struct SongTitle: View {
     let place: SongTitlePlace
     @ScaledMetric(relativeTo: .title) private var largeSize: CGFloat = 26
     @ScaledMetric(relativeTo: .body) private var largeArtist: CGFloat = 16
+    /// Smaller under the lyrics, which need the room more than the title.
+    @ScaledMetric(relativeTo: .title) private var lyricsSize: CGFloat = 21
+    @ScaledMetric(relativeTo: .body) private var lyricsArtist: CGFloat = 14
     @ScaledMetric(relativeTo: .headline) private var barSize: CGFloat = 16
     @ScaledMetric(relativeTo: .footnote) private var barArtist: CGFloat = 13
     @State private var dragged: CGFloat = 0
@@ -16,15 +19,16 @@ struct SongTitle: View {
     var body: some View {
         let song = model.player.song
         let large = place == .below
+        let lyrics = large && model.discFace == .lyrics
         ZStack {
             VStack(spacing: 2) {
                 Text(song?.title ?? "Nothing playing")
-                    .font(Theme.font(large ? largeSize : barSize, large ? .heavy : .bold))
+                    .font(Theme.font(lyrics ? lyricsSize : large ? largeSize : barSize, large ? .heavy : .bold))
                     .tracking(large ? -0.26 : 0)
                     .foregroundStyle(Theme.ink)
                 if let artist = song?.artist, !artist.isEmpty {
                     Text(artist)
-                        .font(Theme.font(large ? largeArtist : barArtist, large ? .semibold : .medium))
+                        .font(Theme.font(lyrics ? lyricsArtist : large ? largeArtist : barArtist, large ? .semibold : .medium))
                         .foregroundStyle(Theme.muted.opacity(0.8))
                 }
             }

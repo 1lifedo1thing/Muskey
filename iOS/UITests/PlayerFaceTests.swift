@@ -49,9 +49,32 @@ final class PlayerFaceTests: XCTestCase {
         waitFor { self.element("title").label.contains("Paper Lanterns") }
         record.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)).doubleTap()
         waitFor { self.element("title").label.contains("Salt and Cedar") }
+        // The groove waits for a second tap before it plays or pauses, so a skip never pauses on the way.
+        XCTAssertEqual(record.label, "Pause")
         record.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).doubleTap()
         waitFor { self.element("title").label.contains("Paper Lanterns") }
         XCTAssertNotEqual(value("record"), "Starting over")
+        XCTAssertEqual(record.label, "Pause")
+    }
+
+    func testDoubleTapOnGrooveTopStartsOverWithoutPausing() {
+        launch("--seek=40")
+        let record = element("record")
+        waitFor { self.elapsed() >= 40 }
+        record.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).doubleTap()
+        waitFor(timeout: 1.5) { self.value("record") == "Starting over" }
+        XCTAssertEqual(record.label, "Pause")
+        waitFor(timeout: 6) { self.elapsed() < 3 && self.value("record").isEmpty && record.label == "Pause" }
+    }
+
+    func testTapOnGroovePausesOnceNoSecondTapCame() {
+        launch()
+        let record = element("record")
+        waitFor { record.label == "Pause" }
+        record.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+        waitFor(timeout: 1.5) { record.label == "Play" }
+        record.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).tap()
+        waitFor(timeout: 1.5) { record.label == "Pause" }
     }
 
     func testLongPressOnRecordRepeatsSong() {
@@ -237,7 +260,10 @@ final class PlayerFaceTests: XCTestCase {
         waitFor { self.element("keyPill").label.contains("+2") }
         element("keyDown").tap()
         waitFor { self.element("keyPill").label.contains("+1") }
-        XCTAssertTrue(element("resetKey").exists)
+        // The key in the middle of the row sets the song back to its key once it changed.
+        element("keyPill").tap()
+        waitFor { !self.element("keyPill").label.contains("+") }
+        XCTAssertFalse(element("lyricsVocals").exists)
     }
 
     func testSingingButtonsUnderLyrics() {
@@ -249,8 +275,8 @@ final class PlayerFaceTests: XCTestCase {
         element("back30").tap()
         waitFor { self.elapsed() < before + 10 }
         // The mock separates the stems first, and the button shows its progress until the vocals turn off.
-        element("lyricsVocals").tap()
-        waitFor { self.value("lyricsVocals") == "Off" }
+        element("vocalsButton").tap()
+        waitFor { self.value("vocalsButton") == "Off" }
     }
 
     func testSwipeOnRecordClosesFullScreenLyricsForNextTime() {
@@ -568,6 +594,19 @@ final class PlayerFaceTests: XCTestCase {
         waitFor { !self.value("waveform").contains("showing") }
         vocals.tap()
         waitFor { self.value("waveform").hasSuffix("showing Bass, Drums, Guitar, Piano, Winds and Other") }
+    }
+
+    func testPlayAllInstrumentsSetsEveryInstrumentBack() {
+        launch("--scenario=dock")
+        let guitar = element("stem-guitar")
+        XCTAssertTrue(guitar.waitForExistence(timeout: 3))
+        XCTAssertFalse(element("playAllInstruments").exists)
+        element("stem-vocals").press(forDuration: 0.9)
+        let reset = element("playAllInstruments")
+        XCTAssertTrue(reset.waitForExistence(timeout: 2))
+        reset.tap()
+        waitFor { self.value("stem-guitar").hasPrefix("100%") && self.value("stem-vocals").hasPrefix("100%") }
+        waitFor { !reset.exists }
     }
 
     func testFailedTranscribeShowsTheReasonAndItsButton() {

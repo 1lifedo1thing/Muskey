@@ -440,7 +440,7 @@ struct VocalsButton: View {
         let player = model.player
         let off = player.vocalsOff
         let failed: Bool = if case .failed = player.stemsState { !dismissedFailure } else { false }
-        let progress: Double? = if case let .separating(p) = player.stemsState { p } else { nil }
+        let progress: Double? = if case let .separating(p) = player.shownStemsState { p } else { nil }
         // Honey only once the vocals are off for real: while the instruments are separated, the singing goes on.
         let lit = player.vocalsSilenced && !failed
         let pending = off && !lit && !failed
