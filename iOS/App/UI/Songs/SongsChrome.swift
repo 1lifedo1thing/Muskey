@@ -42,6 +42,7 @@ struct SongsSearchBar: View {
 
 /// A pull down past the top of a list turns the page back to the record. The song's record shows in the space
 /// that the pull opens, with a ring that fills; past the end of the ring it ticks, and letting go turns the page.
+/// Without a loaded song, a pull only bounces the list.
 struct SongsPullToFlip: ViewModifier {
     let song: Song?
     @Environment(\.turnPage) private var turnPage
@@ -56,7 +57,7 @@ struct SongsPullToFlip: ViewModifier {
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 -(geometry.contentOffset.y + geometry.contentInsets.top)
             } action: { _, value in
-                pull = max(0, value)
+                pull = song == nil ? 0 : max(0, value)
                 guard dragging else { return }
                 let past = pull >= Self.threshold
                 if past != armed {
@@ -105,20 +106,22 @@ extension View {
     }
 
     /// A swipe in from the left or right edge of the screen turns the page to the record, which comes in from that
-    /// edge. The left edge is left to the system's back swipe while a folder is open.
-    func songsEdgeSwipes(left: Bool) -> some View {
-        modifier(SongsEdgeSwipes(left: left))
+    /// edge. The left edge is left to the system's back swipe while a folder is open. Without a loaded song, neither
+    /// edge turns the page.
+    func songsEdgeSwipes(left: Bool, enabled: Bool) -> some View {
+        modifier(SongsEdgeSwipes(left: left, enabled: enabled))
     }
 }
 
 private struct SongsEdgeSwipes: ViewModifier {
     let left: Bool
+    let enabled: Bool
     @Environment(\.turnPage) private var turnPage
 
     func body(content: Content) -> some View {
         content
-            .gesture(SongsEdgePan(edge: .right) { turnPage(.left) })
-            .gesture(SongsEdgePan(edge: .left, enabled: left) { turnPage(.right) })
+            .gesture(SongsEdgePan(edge: .right, enabled: enabled) { turnPage(.left) })
+            .gesture(SongsEdgePan(edge: .left, enabled: enabled && left) { turnPage(.right) })
     }
 }
 

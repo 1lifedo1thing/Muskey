@@ -56,7 +56,7 @@ private struct SongsFaceContent: View {
                 SongsFolderView(folder: folder, state: state)
             }
         }
-        .songsEdgeSwipes(left: state.path.isEmpty)
+        .songsEdgeSwipes(left: state.path.isEmpty, enabled: model.player.song != nil)
         .overlay(alignment: .topLeading) { SongsTestProbe(state: state) }
         .overlay(alignment: .bottom) { SongsToastView(state: state) }
         .overlay(alignment: .bottomTrailing) {

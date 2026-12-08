@@ -54,30 +54,47 @@ private struct DiscFlip<Back: View>: ViewModifier, Animatable {
     }
 }
 
-/// The songs of the album, the artist, the queue, Recents or the folder that the song was started from, in the
-/// circle of the disc. The song that plays is in honey and sits in the middle.
+/// The songs of the album, the artist, the queue, Recents or the folder that the song was started from, on the back
+/// of the disc: a square sleeve with rounded corners over the blurred cover, listed like the back of a record with
+/// the number, the title, the key and the length of each song. The song that plays is in honey and scrolls to the
+/// middle.
 struct TrackListDisc: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
     let size: CGFloat
 
+    /// The margin on every side of the sleeve, so the list sits in the square with the same space all around.
+    private var inset: CGFloat { (size * 0.075).rounded() }
+    /// The rows' highlight reaches this far past the text on each side.
+    private static let rowPad: CGFloat = 8
+
     var body: some View {
         let player = model.player
         let list = TrackList(player: player, library: model.library)
         let current = player.song?.id
-        ZStack {
-            Background(glow: ui.glow, size: size)
+        let shape = RoundedRectangle(cornerRadius: size * 0.09, style: .continuous)
+        let numbers = Self.numberWidth(list.songs.count)
+        VStack(spacing: 0) {
+            header(list)
+                .padding(.horizontal, inset)
+                .padding(.top, inset)
+            Rectangle()
+                .fill(Theme.ink.opacity(0.14))
+                .frame(height: 1)
+                .padding(.horizontal, inset)
+                .padding(.top, 10)
             ScrollViewReader { reader in
                 ScrollView(.vertical) {
-                    VStack(spacing: 2) {
-                        ForEach(list.songs) { song in
-                            row(song, current: song.id == current, artist: list.showsArtist) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(list.songs.enumerated()), id: \.element.id) { index, song in
+                            row(song, number: index + 1, numbers: numbers, current: song.id == current, artist: list.showsArtist) {
                                 choose(song, in: list)
                             }
                             .id(song.id)
                         }
                     }
-                    .padding(.vertical, size * 0.36)
+                    .padding(.horizontal, inset - Self.rowPad)
+                    .padding(.vertical, 8)
                 }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.always, axes: .vertical)
@@ -95,29 +112,21 @@ struct TrackListDisc: View {
             }
             .mask {
                 LinearGradient(stops: [
-                    .init(color: .clear, location: 0.12),
-                    .init(color: .black, location: 0.3),
-                    .init(color: .black, location: 0.72),
-                    .init(color: .clear, location: 0.9),
+                    .init(color: .clear, location: 0),
+                    .init(color: .black, location: 0.05),
+                    .init(color: .black, location: 0.88),
+                    .init(color: .clear, location: 1),
                 ], startPoint: .top, endPoint: .bottom)
             }
-            .clipShape(.circle)
-            VStack {
-                Text(list.name)
-                    .font(Theme.font(12, .bold))
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(1)
-                    .padding(.horizontal, 10)
-                    .frame(height: 24)
-                    .background(.ultraThinMaterial, in: .capsule)
-                    .frame(maxWidth: size * 0.5)
-                    .padding(.top, size * 0.08)
-                    .accessibilityIdentifier("tracksName")
-                Spacer()
-            }
+            .padding(.bottom, inset * 0.5)
         }
         .frame(width: size, height: size)
-        .contentShape(.circle)
+        .background { SleeveBackdrop(cover: ui.cover, glow: ui.glow, size: size) }
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(Theme.cardLine, lineWidth: 1) }
+        .compositingGroup()
+        .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
+        .contentShape(shape)
         .simultaneousGesture(
             DragGesture(minimumDistance: 24)
                 .onEnded { value in
@@ -130,30 +139,102 @@ struct TrackListDisc: View {
         .accessibilityLabel("Tracks")
         .accessibilityIdentifier("tracks")
         .accessibilityAction(named: "Record") { ui.showTracks(false, of: model) }
+        // A list that empties while it shows (the Queue cleared, an album removed) turns the disc back to the record.
+        .onChange(of: list.songs.isEmpty, initial: true) { _, empty in
+            if empty, model.discFace == .tracks { ui.showTracks(false, of: model) }
+        }
     }
 
-    private func row(_ song: Song, current: Bool, artist: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 1) {
-                // One size for every row, so a title never wraps differently when it becomes the one that plays.
-                Text(song.title)
-                    .font(Theme.font(16, current ? .heavy : .semibold))
-                    .foregroundStyle(current ? Theme.honeyText : Theme.ink.opacity(0.72))
-                if artist {
-                    Text(song.artist)
-                        .font(Theme.font(12, .medium))
-                        .foregroundStyle(Theme.muted.opacity(current ? 0.9 : 0.6))
+    /// The list on the back of the disc has songs to show.
+    static func hasSongs(in model: AppModel) -> Bool {
+        !TrackList(player: model.player, library: model.library).songs.isEmpty
+    }
+
+    /// Room for the widest number in the list, so every title starts at the same place.
+    private static func numberWidth(_ count: Int) -> CGFloat {
+        count >= 100 ? 26 : count >= 10 ? 18 : 10
+    }
+
+    /// The name of the list on the left, with the album's artist under it, and the length of the whole list on the
+    /// right, over the column of lengths.
+    private func header(_ list: TrackList) -> some View {
+        let total = list.songs.reduce(0) { $0 + max(0, $1.duration) }
+        return HStack(alignment: .lastTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(list.name)
+                    .font(Theme.font(17, .heavy))
+                    .foregroundStyle(Theme.ink)
+                    .accessibilityIdentifier("tracksName")
+                if let artist = list.artist {
+                    Text(artist)
+                        .font(Theme.font(13, .semibold))
+                        .foregroundStyle(Theme.muted.opacity(0.85))
                 }
             }
             .lineLimit(1)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, size * 0.15)
-            .padding(.vertical, 7)
+            Spacer(minLength: 0)
+            if total > 0 {
+                Text(timeText(total))
+                    .font(Theme.font(12, .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.muted.opacity(0.8))
+                    .accessibilityLabel("Total length \(timeText(total))")
+            }
+        }
+    }
+
+    private func row(_ song: Song, number: Int, numbers: CGFloat, current: Bool, artist: Bool,
+                     action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Text(verbatim: "\(number)")
+                    .font(Theme.font(12, .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(current ? Theme.honeyText : Theme.muted.opacity(0.6))
+                    .frame(width: numbers, alignment: .leading)
+                VStack(alignment: .leading, spacing: 1) {
+                    // One size for every row, so a title never wraps differently when it becomes the one that plays.
+                    Text(song.title)
+                        .font(Theme.font(15, current ? .heavy : .semibold))
+                        .foregroundStyle(current ? Theme.honeyText : Theme.ink.opacity(0.86))
+                    if artist {
+                        Text(song.artist)
+                            .font(Theme.font(12, .medium))
+                            .foregroundStyle(Theme.muted.opacity(0.75))
+                    }
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                key(of: song, current: current)
+                    .frame(width: 34, alignment: .trailing)
+                Text(song.duration > 0 ? timeText(song.duration) : "")
+                    .font(Theme.font(12, .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.muted.opacity(0.75))
+                    .frame(width: 36, alignment: .trailing)
+            }
+            .padding(.horizontal, Self.rowPad)
+            .padding(.vertical, artist ? 6 : 8)
+            .background(current ? Theme.honeyTint : .clear, in: .rect(cornerRadius: 10, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(current ? [.isSelected] : [])
         .accessibilityIdentifier("track-\(song.title)")
+    }
+
+    /// The key that the song plays in: with the shift that plays for the current song, and the saved shift for the
+    /// others, in honey when shifted.
+    @ViewBuilder
+    private func key(of song: Song, current: Bool) -> some View {
+        if let key = song.key.flatMap(MusicKey.init) {
+            let shift = current ? model.player.semitones : (model.player.memory[song]?.semitones ?? 0)
+            SongsKeyName(key: key.transposed(shift))
+                .font(Theme.font(13, .bold))
+                .foregroundStyle(shift != 0 ? Theme.honeyText : Theme.ink)
+                .lineLimit(1)
+                .fixedSize()
+        }
     }
 
     /// Plays the song from the same list and turns the disc back to the record.
@@ -172,6 +253,8 @@ private struct TrackList {
     var name: String
     var songs: [Song]
     var context: PlaybackContext
+    /// The album's artist, under the name of an album.
+    var artist: String?
     /// The rows carry the artist too, where the songs come from different artists.
     var showsArtist: Bool
 
@@ -182,7 +265,9 @@ private struct TrackList {
         showsArtist = false
         switch player.context {
         case let .album(id):
-            name = library.album(id: id)?.title ?? player.song?.album ?? ""
+            let album = library.album(id: id)
+            name = album?.title ?? player.song?.album ?? ""
+            artist = album?.artist ?? player.song?.artist
         case let .artist(artist):
             name = artist
         case .queue:
@@ -198,6 +283,7 @@ private struct TrackList {
         case .search, .single:
             if let song = player.song, let album = library.album(id: song.albumID) {
                 name = album.title
+                artist = album.artist
                 songs = album.songs
                 context = .album(id: album.id)
             } else {
@@ -207,8 +293,10 @@ private struct TrackList {
     }
 }
 
-/// The back of the disc: the card colour with the cover's glow inside it.
-private struct Background: View {
+/// Behind the list on the sleeve: the cover, blurred to its colours, under a veil of the background colour that keeps
+/// the text readable over any cover. Without a cover, the card colour with the cover's glow.
+private struct SleeveBackdrop: View {
+    let cover: UIImage?
     let glow: (vivid: Color, average: Color)?
     let size: CGFloat
     @Environment(\.colorScheme) private var scheme
@@ -216,19 +304,23 @@ private struct Background: View {
     var body: some View {
         let dark = scheme == .dark
         ZStack {
-            Circle().fill(Theme.card)
-            Circle().fill(Theme.fill)
-            if let glow {
-                Circle()
-                    .fill(RadialGradient(stops: [
-                        .init(color: glow.average.opacity(dark ? 0.3 : 0.34), location: 0),
-                        .init(color: glow.vivid.opacity(dark ? 0.26 : 0.2), location: 0.55),
-                        .init(color: .clear, location: 1),
-                    ], center: .center, startRadius: 0, endRadius: size * 0.6))
-                    .blur(radius: 18)
-                    .clipShape(.circle)
+            Theme.card
+            if let cover {
+                Image(uiImage: cover)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .blur(radius: size * 0.08, opaque: true)
+                    // The blur darkens the edges; a little larger, they stay outside the sleeve.
+                    .scaleEffect(1.15)
+            } else if let glow {
+                RadialGradient(stops: [
+                    .init(color: glow.average.opacity(dark ? 0.3 : 0.34), location: 0),
+                    .init(color: glow.vivid.opacity(dark ? 0.26 : 0.2), location: 0.55),
+                    .init(color: .clear, location: 1),
+                ], center: .center, startRadius: 0, endRadius: size * 0.7)
             }
-            Circle().strokeBorder(Theme.cardLine, lineWidth: 1)
+            Theme.background.opacity(dark ? 0.58 : 0.64)
         }
         .frame(width: size, height: size)
         .allowsHitTesting(false)

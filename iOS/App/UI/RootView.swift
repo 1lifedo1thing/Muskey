@@ -41,6 +41,8 @@ struct RootView: View {
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .environment(\.turnPage, TurnPageAction { turn in
+            // Without a loaded song the record would be empty, so the songs stay up.
+            if model.face == .songs, model.player.song == nil { return }
             direction = turn
             model.face = model.face == .player ? .songs : .player
         })

@@ -44,6 +44,8 @@ final class PlayerUI {
     /// changes, so that the face that leaves already carries the new direction when it is removed.
     func showDiscFace(_ face: DiscFace, of model: AppModel, finger direction: CGFloat? = nil) {
         guard model.discFace != face else { return }
+        // Without a loaded song there are no lyrics to show.
+        if face == .lyrics, model.player.song == nil { return }
         Haptics.tick()
         guard let direction, direction != slide else {
             model.discFace = face
@@ -89,8 +91,10 @@ final class PlayerUI {
     // MARK: Tracks
 
     /// Turns the disc over to the songs of the album, artist or list that the song plays from, or back to the record.
+    /// An empty list leaves the record in place.
     func showTracks(_ shown: Bool, of model: AppModel) {
         guard (model.discFace == .tracks) != shown else { return }
+        if shown, !TrackListDisc.hasSongs(in: model) { return }
         Haptics.flip()
         withAnimation(.spring(duration: 0.3, bounce: 0)) { model.discFace = shown ? .tracks : .record }
     }

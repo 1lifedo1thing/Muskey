@@ -113,6 +113,7 @@ final class SongsState {
 
     /// Turns the page back to the record without changing the song, the way the page turned last.
     func flipToPlayer() {
+        guard model.player.song != nil else { return }
         model.face = .player
     }
 
