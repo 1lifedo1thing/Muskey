@@ -98,6 +98,9 @@ struct TrackListDisc: View {
                 }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.always, axes: .vertical)
+                // The pull that turns the disc back ends the scroll at once: a finger that kept scrolling the list
+                // while it turns edge-on gives UIKit a NaN offset, and the app crashed.
+                .scrollDisabled(model.discFace != .tracks)
                 .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, top in
                     // A pull down past the top of the list turns the disc back, as the slide down turned it over.
                     if top < -56 { ui.showTracks(false, of: model) }
