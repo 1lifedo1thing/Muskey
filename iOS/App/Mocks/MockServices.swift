@@ -10,7 +10,7 @@ enum MockServices {
         // Every mock launch and every test starts with no remembered key shifts, so one test can't leave a song shifted for the next.
         let memoryFile = FileManager.default.temporaryDirectory.appendingPathComponent("mock-memory.json")
         try? FileManager.default.removeItem(at: memoryFile)
-        let model = AppModel(engine: MockEngine(), mac: MockMac(), lyrics: MockLyrics(), analyzer: nil,
+        let model = AppModel(engine: engine(), mac: MockMac(), lyrics: MockLyrics(), analyzer: nil,
                              models: MockModels(), recorder: MockRecorder(), notes: MockNotes(),
                              settings: AppSettings(defaults: defaults),
                              memory: SongMemoryStore(url: memoryFile))
@@ -39,6 +39,16 @@ enum MockServices {
         default: break
         }
         return model
+    }
+
+    /// `--live-engine` plays the mock songs' files with the real engine, muted, to check what follows the sound (the
+    /// waveform's motion) in a simulator: a song copied into the app's Documents folder under a mock song's path, such
+    /// as "Ada Vale/Low Tide/1 Paper Lanterns.m4a", plays in its place.
+    private static func engine() -> AudioEngine {
+        guard ProcessInfo.processInfo.arguments.contains("--live-engine") else { return MockEngine() }
+        let engine = LiveEngine()
+        engine.setOutputVolume(0)
+        return engine
     }
 
     static let songs: [Song] = {
@@ -86,7 +96,9 @@ final class MockEngine: AudioEngine {
         pause()
         offset = 0
         songFile = url
-        duration = MockServices.songs.first { url.path.hasSuffix(($0.source.path ?? "")) }?.duration ?? 200
+        let song = MockServices.songs.first { url.path.hasSuffix(($0.source.path ?? "")) }
+        duration = song?.duration ?? 200
+        bpm = song?.bpm ?? 100
         stemsState = .none
         return duration
     }
@@ -171,14 +183,29 @@ final class MockEngine: AudioEngine {
         return Float(0.35 + 0.3 * sin(t) * sin(t * 0.37)) * (volumes[stem] ?? 1)
     }
 
+    /// The mock plays no sound, so it stands in for one: a hit on every beat at the song's tempo, which fades as the
+    /// real meter's pulse does, as loud as its made-up waveform there.
+    var outputMeter: OutputMeter {
+        guard isPlaying, duration > 0 else { return .silent }
+        let t = currentTime
+        let beat = 60 / max(40, bpm)
+        let level = Self.level(at: t / duration)
+        return OutputMeter(level: 0.55 + 0.35 * level, pulse: level * Float(exp(-t.truncatingRemainder(dividingBy: beat) / 0.12)))
+    }
+
+    /// The tempo of the song loaded, from the mock songs.
+    private var bpm: Double = 100
+
     func setLoop(_ range: ClosedRange<TimeInterval>?) { loop = range; onChange?() }
 
     func waveform(bins: Int) async -> [Float] {
-        (0 ..< bins).map { i in
-            let x = Double(i) / Double(max(1, bins - 1))
-            let env = min(1, x * 8) * min(1, (1 - x) * 10)
-            return Float(env * (0.45 + 0.35 * abs(sin(x * 41)) + 0.2 * abs(sin(x * 7.3))))
-        }
+        (0 ..< bins).map { i in Self.level(at: Double(i) / Double(max(1, bins - 1))) }
+    }
+
+    /// The made-up waveform at a share of the song.
+    private static func level(at x: Double) -> Float {
+        let env = min(1, x * 8) * min(1, (1 - x) * 10)
+        return Float(max(0, env) * (0.45 + 0.35 * abs(sin(x * 41)) + 0.2 * abs(sin(x * 7.3))))
     }
 
     func waveform(of stem: Stem, bins: Int) async -> [Float] {

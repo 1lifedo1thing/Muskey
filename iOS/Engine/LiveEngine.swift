@@ -324,14 +324,41 @@ final class LiveEngine: AudioEngine {
         }
         var frames = state.position
         if state.framesPerSecond > 0, state.hostTime > 0, output == .device {
-            let now = mach_absolute_time()
-            let elapsed = now >= state.hostTime ? AVAudioTime.seconds(forHostTime: now - state.hostTime)
-                : -AVAudioTime.seconds(forHostTime: state.hostTime - now)
-            let latency = AVAudioSession.sharedInstance().outputLatency
-            frames += (elapsed - latency) * state.framesPerSecond
+            frames += (Self.seconds(since: state.hostTime) - outputLatency) * state.framesPerSecond
         }
         return max(0, frames / engineRate)
     }
+
+    var outputMeter: OutputMeter {
+        let state = core.state
+        // The output frame that is heard now: the one that played at hostTime, then the frames since, less the time
+        // that the output takes to be heard.
+        var frame = Double(state.hostFrame)
+        if state.hostTime > 0, output == .device {
+            frame += (Self.seconds(since: state.hostTime) - outputLatency) * engineRate
+        }
+        let meter = me_meter(core.pointer, frame)
+        // Decibels from −48 to 0 dBFS, as the instruments' rings show them.
+        let level = meter.level > 0 ? max(0, min(1, (20 * log10(meter.level) + 48) / 48)) : 0
+        return OutputMeter(level: level, pulse: meter.pulse)
+    }
+
+    private nonisolated static func seconds(since hostTime: UInt64) -> TimeInterval {
+        let now = mach_absolute_time()
+        return now >= hostTime ? AVAudioTime.seconds(forHostTime: now - hostTime) : -AVAudioTime.seconds(forHostTime: hostTime - now)
+    }
+
+    /// The output's latency, which the playhead and the waveform's motion need on every frame: read from the audio
+    /// session twice a second, which is soon enough after headphones are connected.
+    private var outputLatency: TimeInterval {
+        let now = mach_absolute_time()
+        if latencyRead.at == 0 || Self.seconds(since: latencyRead.at) > 0.5 {
+            latencyRead = (AVAudioSession.sharedInstance().outputLatency, now)
+        }
+        return latencyRead.value
+    }
+
+    private var latencyRead: (value: TimeInterval, at: UInt64) = (0, 0)
 
     var duration: TimeInterval { song?.duration ?? streamDuration }
     var isPlaying: Bool { wantsPlay }

@@ -315,6 +315,72 @@ final class EngineTests: XCTestCase {
         XCTAssertGreaterThan(bars[50], 0.9)
     }
 
+    // MARK: Output meter
+
+    func testMeterPulsesOnEachBeatAsItIsHeard() async throws {
+        // A quiet tone with a kick every half second from 0.25 s.
+        let beat = 0.5, first = 0.25
+        let count = Int(rate * 5)
+        var samples = (0 ..< count).map { 0.05 * sin(2 * Float.pi * 220 * Float($0) / Float(rate)) }
+        for start in stride(from: first, to: 5, by: beat) {
+            let at = Int(start * rate)
+            for i in 0 ..< min(Int(rate * 0.12), count - at) {
+                let t = Float(i) / Float(rate)
+                samples[at + i] += 0.6 * exp(-t / 0.04) * sin(2 * .pi * 60 * t)
+            }
+        }
+        let url = folder.appendingPathComponent("kicks.wav")
+        try write(samples, rate: rate, to: url)
+        let engine = LiveEngine(output: .manual)
+        _ = try await engine.load(url)
+        await engine.song!.waitUntilFinished()
+        engine.play()
+        var meters: [(time: TimeInterval, meter: OutputMeter)] = []
+        for _ in 0 ..< 400 {
+            _ = engine.core.render(Int(rate * 0.01))
+            meters.append((engine.currentTime, engine.outputMeter))
+        }
+        // Each time the pulse rises over 0.6 after it fell under 0.3, and how far that is from the nearest kick. The tone
+        // that starts the song out of silence is a hit too, so the count starts once that pulse has faded.
+        var hits: [TimeInterval] = []
+        var armed = false
+        for (time, meter) in meters where time > first - 0.2 {
+            if armed, meter.pulse > 0.6 {
+                hits.append(time)
+                armed = false
+            } else if meter.pulse < 0.3 {
+                armed = true
+            }
+        }
+        let offsets = hits.map { time in
+            let k = ((time - first) / beat).rounded()
+            return time - (first + k * beat)
+        }
+        // The last 50 ms before each kick from the second one on, when only the quiet tone plays.
+        let before = meters.filter { m in
+            let k = ((m.time - first) / beat).rounded(.up)
+            return k >= 1 && first + k * beat - m.time > 0.01 && first + k * beat - m.time < 0.06
+        }.map(\.meter)
+        let loudest = meters.map(\.meter.level).max() ?? 0
+        print("meter: \(hits.count) pulses, \(offsets.map { fmt($0) }.joined(separator: " ")) s from the kicks; before a kick pulse "
+            + "\(fmt(Double(before.map(\.pulse).max() ?? 1))), level \(fmt(Double(before.map(\.level).max() ?? 1))); loudest level \(fmt(Double(loudest)))")
+        XCTAssertGreaterThanOrEqual(hits.count, 7)
+        XCTAssertLessThanOrEqual(hits.count, 8)
+        // The pulse comes with the kick that the playhead shows, give or take a render of 10 ms.
+        for offset in offsets { XCTAssertEqual(offset, 0, accuracy: 0.02) }
+        // The pulse settles before the next kick, and the level falls.
+        XCTAssertFalse(before.isEmpty)
+        XCTAssertLessThan(before.map(\.pulse).max() ?? 1, 0.15)
+        XCTAssertLessThan(before.map(\.level).max() ?? 1, loudest - 0.1)
+        XCTAssertGreaterThan(loudest, 0.75)
+
+        engine.pause()
+        _ = engine.core.render(Int(rate))
+        print("meter: a second after the pause, level \(fmt(Double(engine.outputMeter.level))), pulse \(fmt(Double(engine.outputMeter.pulse)))")
+        XCTAssertLessThan(engine.outputMeter.level, 0.2)
+        XCTAssertLessThan(engine.outputMeter.pulse, 0.05)
+    }
+
     // MARK: Stems
 
     /// A real song's clip, separated by the models in Application Support/Models, which the test run copies into the

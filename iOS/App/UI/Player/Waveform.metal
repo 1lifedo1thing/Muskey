@@ -9,15 +9,16 @@ using namespace metal;
 // The colours follow the web remote: the part played in ink, the rest faded, the loop in honey with a band behind it,
 // and the part of the loop that the playhead went through in full honey. A loop that was started and has no end yet
 // is marked from its start to the playhead, as the Mac's waveform marks it. On top of that, the playhead leaves a
-// glow behind it like the phosphor of an old screen, and the columns that it just passed move a little with the
-// loudness of the song (never with Reduce Motion).
+// glow behind it like the phosphor of an old screen. While the song plays, the light around the playhead follows how
+// loud the song is heard, and on each beat the light flares and the columns next to the playhead swell and brighten,
+// then settle as the beat fades (never with Reduce Motion). Columns further away stay still.
 //
 // Arguments, in order:
 //   size              the view's size in points
 //   levels, count     rows × columns levels from 0 to 1, row after row; below 0 is past the end of the song
 //   grid              columns, rows, pitch of a column in points, x of the first column in points
 //   marks             x of the playhead, x of the loop's start, x of its end, 0 no loop, 1 loop, 2 loop without an end
-//   motion            seconds, loudness at the playhead from 0 to 1, 1 when things may move, 1 in dark mode
+//   motion            loudness heard from 0 to 1, the beat's pulse from 0 to 1, 1 when things may move, 1 in dark mode
 //   style             0 phosphor, 1 LED matrix, 2 segments
 //   scale             pixels per point
 //   ink, muted, honey the app's colours
@@ -42,16 +43,17 @@ namespace wave {
                                 half4 ink, half4 muted, half4 honey) {
     float columns = grid.x, rows = max(1.0, grid.y), pitch = grid.z, offset = grid.w;
     float head = marks.x, loopA = marks.y, loopB = marks.z, loopKind = marks.w;
-    float time = motion.x, energy = motion.y, moving = motion.z, dark = motion.w;
+    float moving = motion.z > 0.5 ? 1.0 : 0.0, dark = motion.w;
+    float loudness = motion.x * moving, pulse = saturate(motion.y) * moving;
     float px = 1.0 / scale;
     bool looped = loopKind > 0.5;
 
     half4 out = half4(0.0h);
     // The loop's band behind the columns, fainter while the loop has no end yet.
     if (looped && p.x >= loopA && p.x <= loopB) out = wave::paint(honey.rgb, loopKind > 1.5 ? 0.12 : 0.16);
-    // A soft light around the playhead, a little brighter on loud moments.
+    // A soft light around the playhead, brighter while the song is loud, that flares and widens on each beat.
     float fromHead = abs(p.x - head);
-    float bloom = exp(-fromHead / 5.0) * (dark > 0.5 ? 0.2 : 0.13) * (1.0 + 0.7 * energy * moving);
+    float bloom = exp(-fromHead / (5.0 + 3.0 * pulse)) * (dark > 0.5 ? 0.2 : 0.13) * (1.0 + 0.6 * loudness + 1.5 * pulse);
     out = wave::over(wave::paint(honey.rgb, bloom), out);
 
     float gap = rows > 1.5 ? 4.0 : 0.0;
@@ -74,12 +76,13 @@ namespace wave {
     bool silent = level <= 0.001;
     // The glow that the playhead leaves on the columns it passed, fading over about 30 points.
     float trail = played ? exp(-(head - middle) / 26.0) : 0.0;
-    // A ripple that runs back from the playhead through the columns it just passed, as tall as the song is loud.
-    float shimmer = moving > 0.5 ? 0.16 * energy * trail * sin(time * 11.0 + (head - middle) * 0.45) : 0.0;
+    // How much a beat moves this column: the most at the playhead, fading over about 20 points behind it and a few
+    // ahead of it. The whole group rises and falls together with the beat, so nothing travels along the columns.
+    float kick = pulse * (played ? exp(-(head - middle) / 18.0) : exp(-(middle - head) / 4.0));
     half3 base = inLoop ? honey.rgb : played ? ink.rgb : muted.rgb;
     float alpha = silent ? 0.18 : inLoop ? (played ? 1.0 : 0.55) : played ? 0.85 : (looped ? 0.18 : 0.3);
     float fromMiddle = y - rowHeight * 0.5;
-    float reach = silent ? 0.75 : max(1.0, level * rowHeight * 0.5 * (1.0 + shimmer));
+    float reach = silent ? 0.75 : max(1.0, level * rowHeight * 0.5 * (1.0 + 0.35 * kick));
 
     float coverage = 0.0;
     float halo = 0.0;
@@ -122,8 +125,10 @@ namespace wave {
         halo = (x < width ? 1.0 : 0.0) * trail * exp(-max(0.0, abs(fromMiddle) - (tops + 1.0) * step) * 0.8) * 0.25;
     }
 
-    half3 shade = cap ? honey.rgb : mix(base, honey.rgb, half(inLoop ? 0.0 : trail * 0.3));
-    float a = saturate(alpha * coverage + trail * 0.15 * coverage);
+    // A beat tints the columns next to the playhead towards honey and lights them up, with their glow.
+    half3 shade = cap ? honey.rgb : mix(base, honey.rgb, half(inLoop ? 0.0 : min(1.0, trail * 0.3 + kick * 0.5)));
+    float a = saturate(alpha * coverage + (trail * 0.15 + kick * 0.3) * coverage);
+    halo *= 1.0 + 1.5 * kick;
     half4 column = wave::paint(shade, a);
     return wave::over(column, wave::over(wave::paint(honey.rgb, halo * (dark > 0.5 ? 1.0 : 0.7)), out));
 }

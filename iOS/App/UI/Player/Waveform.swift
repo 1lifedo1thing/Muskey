@@ -411,7 +411,7 @@ struct WaveformView: View {
         let height: CGFloat = compact ? 26 : rows >= 3 ? 124 : rows == 2 ? 96 : 64
         let touched = wave.scrub != nil || wave.selection != nil || wave.movingEnd != nil || wave.animating
         let moving = player.isPlaying || touched
-        // The glow behind the playhead moves with the song's loudness, which needs about 30 frames a second while the
+        // The glow behind the playhead pulses with the song's beats, which needs about 30 frames a second while the
         // song plays. With Reduce Motion the whole song moves the playhead about two points a second, so a few frames
         // a second are enough. Zoomed in, or under a finger, every frame counts.
         let smooth = touched || wave.zoom > 1.001
@@ -426,7 +426,7 @@ struct WaveformView: View {
                     let width = box.size.width
                     let xOf = { (t: TimeInterval) in CGFloat((t - range.from) / range.span) * width }
                     ZStack(alignment: .topLeading) {
-                        columns(size: box.size, range: range, position: position, player: player, date: context.date)
+                        columns(size: box.size, range: range, position: position, player: player)
                         if let start = wave.loopStart, player.loop == nil {
                             LoopTab(end: .start, x: xOf(start), width: width, height: box.size.height, selected: false)
                         }
@@ -512,7 +512,7 @@ struct WaveformView: View {
 
     /// The columns, through the shader in Waveform.metal.
     private func columns(size: CGSize, range: (from: TimeInterval, span: TimeInterval), position: TimeInterval,
-                         player: Player, date: Date) -> some View {
+                         player: Player) -> some View {
         let style = WaveStyle.current
         let pitch = style.pitch(scale: scale)
         let duration = player.duration
@@ -527,10 +527,11 @@ struct WaveformView: View {
             // The loop has a start and no end yet: it covers what the playhead went through since.
             marks = SIMD4(head, xOf(min(start, position)), xOf(max(start, position)), 2)
         }
-        let share = duration > 0 ? position / duration : 0
-        let energy = Self.level(wave.levels, from: share - 0.002, to: share + 0.002)
-        let seconds = Float(date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600))
-        let motion = SIMD4<Float>(seconds, energy, player.isPlaying && !reduceMotion ? 1 : 0, scheme == .dark ? 1 : 0)
+        // The light around the playhead and the columns next to it move with the sound that is heard, read once a frame
+        // from the engine's meter of its output.
+        let moves = player.isPlaying && !reduceMotion
+        let meter = moves ? player.engine.outputMeter : .silent
+        let motion = SIMD4<Float>(meter.level, meter.pulse, moves ? 1 : 0, scheme == .dark ? 1 : 0)
         let shader = ShaderLibrary.waveBars(
             .float2(size.width, size.height),
             .floatArray(grid.levels),

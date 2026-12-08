@@ -398,6 +398,21 @@ struct MEEngine {
     std::atomic<double> outAwaitedFrame{0};
     std::atomic<uint32_t> ends{0}, spins{0}, seeksDone{0};
     std::atomic<uint64_t> underruns{0};
+    std::atomic<uint64_t> outHostFrame{0};
+
+    // MARK: The output meter, for the waveform's motion.
+    // The output is heard later than it is rendered, by the output's latency (a few milliseconds from the speaker,
+    // about a quarter of a second over Bluetooth), so each part's meter is kept with the output frame it ends at, and
+    // the waveform reads the one that is heard. 512 parts of 256 frames hold about three seconds.
+    struct MeterEntry {
+        std::atomic<uint64_t> frame{0};
+        std::atomic<float> level{0}, pulse{0};
+    };
+    static constexpr size_t meterCount = 512;
+    std::array<MeterEntry, meterCount> meters;
+    std::atomic<uint64_t> metersWritten{0};
+    uint64_t outFrames = 0;
+    float meterPower = 0, meterLevel = 0, meterAverage = 0, meterPulse = 0;
 
     // MARK: The audio thread's own state.
     MESong *song = nullptr;
@@ -1124,7 +1139,34 @@ struct MEEngine {
         stemsArrived = true;
     }
 
+    // Measures `n` frames of the output and keeps the meter with the output frame that they end at.
+    void measure(const float *left, const float *right, size_t n) {
+        if (n == 0) return;
+        float sum = 0;
+        for (size_t f = 0; f < n; f++) sum += left[f] * left[f] + right[f] * right[f];
+        float seconds = float(double(n) / rate);
+        // The power over about 10 ms: a part lasts 6 ms, shorter than a wave of a low note, which would make the
+        // level flicker with where the part cuts the wave.
+        meterPower += (sum / float(2 * n) - meterPower) * (1.0f - std::exp(-seconds / 0.01f));
+        float rms = std::sqrt(std::max(0.0f, meterPower));
+        meterLevel = rms > meterLevel ? rms : meterLevel * std::exp(-seconds / 0.25f);
+        // A beat stands out from the sound around it: the pulse measures the rise over the average of the last half
+        // second or so, which a long loud part catches up with, and ignores near silence, where noise would count.
+        meterAverage += (rms - meterAverage) * (1.0f - std::exp(-seconds / 0.6f));
+        float rise = rms > 0.003f && meterAverage > 1e-5f ? 20.0f * std::log10(rms / meterAverage) : 0.0f;
+        float hit = std::clamp((rise - 1.0f) / 5.0f, 0.0f, 1.0f);
+        meterPulse = std::max(hit, meterPulse * std::exp(-seconds / 0.12f));
+        outFrames += n;
+        uint64_t index = metersWritten.load(std::memory_order_relaxed);
+        MeterEntry &entry = meters[index % meterCount];
+        entry.frame.store(outFrames, std::memory_order_relaxed);
+        entry.level.store(meterLevel, std::memory_order_relaxed);
+        entry.pulse.store(meterPulse, std::memory_order_relaxed);
+        metersWritten.store(index + 1, std::memory_order_release);
+    }
+
     void render(float *left, float *right, uint32_t frames, uint64_t hostTime) {
+        uint64_t firstFrame = outFrames;
         takeCommands();
         checkStemsArrival();
         double heardAtStart = -1;
@@ -1194,6 +1236,7 @@ struct MEEngine {
             }
             if (!playing && playGain <= 0) running = false;
             limiter.process(outLeft.data(), outRight.data(), n);
+            measure(outLeft.data(), outRight.data(), n);
             std::copy(outLeft.begin(), outLeft.begin() + long(n), left + done);
             std::copy(outRight.begin(), outRight.begin() + long(n), right + done);
             // The song ended once the output plays the end that was fed.
@@ -1222,6 +1265,7 @@ struct MEEngine {
         bool moving = playing && !waiting && (streamHeard ? !streamPriming : true);
         outPosition.store(heard, std::memory_order_relaxed);
         outRate.store(moving ? s * rate : 0, std::memory_order_relaxed);
+        outHostFrame.store(firstFrame, std::memory_order_relaxed);
         outHostTime.store(hostTime, std::memory_order_relaxed);
         outPlaying.store(playing, std::memory_order_relaxed);
         outStreaming.store(streamHeard, std::memory_order_relaxed);
@@ -1369,6 +1413,7 @@ MEState me_state(MEEngine *engine) {
     state.position = engine->outPosition.load(std::memory_order_relaxed);
     state.framesPerSecond = engine->outRate.load(std::memory_order_relaxed);
     state.hostTime = engine->outHostTime.load(std::memory_order_relaxed);
+    state.hostFrame = engine->outHostFrame.load(std::memory_order_relaxed);
     state.playing = engine->outPlaying.load(std::memory_order_relaxed) ? 1 : 0;
     state.streaming = engine->outStreaming.load(std::memory_order_relaxed) ? 1 : 0;
     state.waiting = engine->outWaiting.load(std::memory_order_relaxed) ? 1 : 0;
@@ -1382,6 +1427,20 @@ MEState me_state(MEEngine *engine) {
     state.underruns = engine->underruns.load(std::memory_order_relaxed);
     state.renders = engine->renders.load(std::memory_order_relaxed);
     return state;
+}
+
+MEMeter me_meter(MEEngine *engine, double frame) {
+    MEMeter meter{0, 0};
+    uint64_t written = engine->metersWritten.load(std::memory_order_acquire);
+    // The newest part that ended by `frame`. The slot that the audio thread may be writing is left out.
+    uint64_t oldest = written > MEEngine::meterCount ? written - MEEngine::meterCount + 1 : 0;
+    for (uint64_t i = written; i > oldest; i--) {
+        const auto &entry = engine->meters[(i - 1) % MEEngine::meterCount];
+        meter.level = entry.level.load(std::memory_order_relaxed);
+        meter.pulse = entry.pulse.load(std::memory_order_relaxed);
+        if (double(entry.frame.load(std::memory_order_relaxed)) <= frame) break;
+    }
+    return meter;
 }
 
 size_t me_render_offline(const float *left, const float *right, size_t frames, double rate, double timeRatio,

@@ -104,6 +104,8 @@ typedef struct {
     double position;
     double framesPerSecond;
     uint64_t hostTime;
+    // The output frame that plays at `hostTime`, counted from the engine's creation, for me_meter.
+    uint64_t hostFrame;
     int playing;
     // The stream plays, not the song.
     int streaming;
@@ -126,6 +128,17 @@ typedef struct {
 MEState me_state(MEEngine *engine);
 // Seeks asked for so far; me_state's seeksDone reaches it once the last one is heard.
 uint32_t me_seeks_asked(MEEngine *engine);
+
+// How loud the output plays, for the waveform's motion. `level` is the loudness of the output (an RMS from 0 to 1,
+// rising at once and falling over about a quarter of a second). `pulse` jumps from 0 to 1 when the sound gets louder
+// than it was over the last half second by 1 dB to 6 dB, as a beat or a hit does, then falls to a third every 120 ms.
+typedef struct {
+    float level;
+    float pulse;
+} MEMeter;
+// The meter of the output frame `frame` (me_state's hostFrame and the frames played since hostTime), from the last
+// three seconds or so of the output. A later frame gets the newest meter.
+MEMeter me_meter(MEEngine *engine, double frame);
 
 // Changes the tempo by `timeRatio` (1.25 makes it a quarter longer) and the pitch by `pitchScale` offline with Rubber
 // Band's R3 engine, then limits its peaks as the live output does. `progress` gets the part done and stops the render

@@ -16,6 +16,17 @@ enum StemsState: Equatable, Sendable {
     case failed(String)
 }
 
+/// How loud the output plays at the moment that is heard, which moves the waveform in time with the song.
+struct OutputMeter: Equatable, Sendable {
+    /// Loudness from 0 (−48 dBFS or quieter) to 1 (full scale), rising at once and falling over about 250 ms.
+    var level: Float = 0
+    /// From 0 to 1: jumps on a beat or a hit, by how much louder it is than the last half second of the song, then falls
+    /// to a third every 120 ms.
+    var pulse: Float = 0
+
+    static let silent = OutputMeter()
+}
+
 /// Plays one song with key, tempo and instrument changes. Implemented in Engine/ with Rubber Band R3 and varispeed,
 /// exactly like Muskey Player on the Mac: varispeed changes speed and pitch together, and Rubber Band corrects the
 /// pitch by −12·log2(speed) semitones on top of the key shift.
@@ -44,6 +55,9 @@ protocol AudioEngine: AnyObject {
     var stemsState: StemsState { get }
     /// Current level of each instrument, 0…1, for the volume rings.
     func stemLevel(_ stem: Stem) -> Float
+    /// How loud the iPhone's output plays at the moment that is heard: a song of the iPhone or a Mac's sound that
+    /// streams to it. Silent while the song plays on the Mac's speakers.
+    var outputMeter: OutputMeter { get }
     /// Region loop. Nil clears it.
     func setLoop(_ range: ClosedRange<TimeInterval>?)
     /// Bars of the whole song for the waveform, 0…1 each.
