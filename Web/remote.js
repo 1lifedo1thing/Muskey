@@ -1597,26 +1597,67 @@
         return levels;
     }
 
-    /** The waveform grows to fit the instruments' waveforms, and names each one. */
-    function drawLaneNames() {
-        const lanes = wave?.lanes ?? [];
+    /** The waveform grows to fit two or three lanes, and names the instrument of each row that has one. The mix of
+     * more than three instruments has no name: the instruments' circles show which ones play. */
+    function drawLaneNames(rows) {
         const element = $("wave");
-        element.classList.toggle("lanes-2", lanes.length === 2);
-        element.classList.toggle("lanes-3", lanes.length === 3);
+        element.classList.toggle("lanes-2", rows.length === 2);
+        element.classList.toggle("lanes-3", rows.length === 3);
         const names = $("wave-lanes");
-        const key = lanes.map((lane) => lane.name).join(",");
+        const key = rows.map((row) => row.key).join(",");
         if (names.dataset.lanes === key) return;
         names.dataset.lanes = key;
-        names.replaceChildren(...lanes.map((lane, index) => {
-            const stem = STEMS.find((s) => s.name === lane.name);
+        names.replaceChildren(...rows.flatMap((row, index) => {
+            const stem = STEMS.find((s) => s.name === row.name);
+            if (!stem) return [];
             const pill = document.createElement("span");
             pill.className = "lane-name";
             pill.textContent = stem.label;
             pill.style.setProperty("--hue", stem.hue);
             // Each pill sits at the top of its waveform: the waveforms share the height, with 4 points between them.
-            pill.style.top = `calc((100% - ${(lanes.length - 1) * 4}px) / ${lanes.length} * ${index} + ${index * 4 + 2}px)`;
-            return pill;
+            pill.style.top = `calc((100% - ${(rows.length - 1) * 4}px) / ${rows.length} * ${index} + ${index * 4 + 2}px)`;
+            return [pill];
         }));
+    }
+
+    /** A level at or under this is the bleed of the other instruments that separation leaves under a stem, and draws
+     * as silence in an instrument's lane. */
+    const BLEED = 18;
+    /** The mixed rows of more than three instruments, by their names, for the waveform that is loaded. */
+    const mixes = new Map();
+
+    /**
+     * The rows of the waveform: the whole song, or the instruments that play while others are off, as the iPhone app
+     * shows them. One instrument fills the waveform, two or three get a lane each, and four or more share one row of
+     * their mix. Every row is on the song's scale, so the instruments compare with the song and with each other.
+     */
+    function waveRows() {
+        const lanes = wave?.lanes ?? [];
+        const playing = lanes.filter((lane) => !muted.has(lane.name) && volumeOf(lane.name) > 0.01);
+        if (!playing.length || playing.length === lanes.length) return [{ key: "song", levels: wave?.levels, lane: false }];
+        if (playing.length <= 3) return playing.map((lane) => ({ key: lane.name, name: lane.name, levels: lane.levels, lane: true }));
+        const key = playing.map((lane) => lane.name).join(",");
+        if (!mixes.has(key)) mixes.set(key, mixLevels(playing));
+        return [{ key: `mix ${key}`, levels: mixes.get(key), lane: false }];
+    }
+
+    /** The levels of instruments played together. A level is the square root of an RMS, and the RMS of sounds played
+     * together is close to the square root of the sum of their squares. */
+    function mixLevels(lanes) {
+        const length = Math.max(...lanes.map((lane) => lane.levels.length));
+        const mixed = new Uint8Array(length);
+        for (let j = 0; j < length; j++) {
+            let power = 0;
+            let heard = false;
+            for (const lane of lanes) {
+                const level = lane.levels[j] ?? 0;
+                if (!level) continue;
+                heard = true;
+                power += ((level - 1) / 254) ** 4;
+            }
+            if (heard) mixed[j] = Math.round(1 + Math.sqrt(Math.min(1, Math.sqrt(power))) * 254);
+        }
+        return mixed;
     }
 
     async function loadWave() {
@@ -1625,14 +1666,14 @@
         if (version === null) {
             wave = null;
             waveVersion = null;
-            drawLaneNames();
+            mixes.clear();
             return;
         }
         waveLoading = true;
         try {
             const answer = await api("/api/waveform");
             const levels = bytes(answer.levels);
-            // One waveform per instrument while some are muted, in the order of the instruments' circles.
+            // The row of each instrument while some are off, in the order of the instruments' circles.
             const order = STEMS.map((stem) => stem.name);
             const lanes = (answer.lanes ?? [])
                 .filter((lane) => order.includes(lane.name))
@@ -1640,7 +1681,7 @@
                 .map((lane) => ({ ...lane, levels: bytes(lane.levels) }));
             wave = { duration: answer.duration, rate: answer.rate, levels, lanes };
             waveVersion = version;
-            drawLaneNames();
+            mixes.clear();
             drawWave(true);
         } catch {
             // The waveform stays as it was, and the next state asks again.
@@ -1839,9 +1880,26 @@
     }
 
     let drawnBars = null;
-    /** The waveform as bars, the part played in ink and the rest faded, with the loop in honey. The canvas is drawn
+    /** The rows that the waveform shows, and the song they belong to. */
+    let shownRows = null;
+    /** The rows that showed before the instruments changed, and when they changed: the new rows grow out of them. */
+    let rowChange = null;
+    const ROW_CHANGE = 300;
+    /** The waveform moved with the sound on the last frame, so it is drawn once more when the sound stops moving it. */
+    let waveMoved = false;
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    const darkScheme = matchMedia("(prefers-color-scheme: dark)");
+
+    /**
+     * The waveform as bars, the part played in ink and the rest faded, with the loop in honey. The canvas is drawn
      * again only when a bar changes colour, the loop or the close-up moves, or `force` asks. A bar stands for the same
-     * moment of the song while a close-up slides, so the bars move with the song instead of changing in place. */
+     * moment of the song while a close-up slides, so the bars move with the song instead of changing in place.
+     *
+     * While the sound plays on the phone, the part around the playhead pulses with the beats that are heard, as in the
+     * iPhone app: the light at the playhead flares on each hit, and the columns just before it swell a little and turn
+     * honey. Nothing moves while the song is paused, with Reduce Motion, or while the sound plays on the Mac, whose
+     * state carries no level.
+     */
     function drawWave(force = false) {
         const canvas = $("wave-canvas");
         const box = $("wave").getBoundingClientRect();
@@ -1863,9 +1921,26 @@
         const slot = span / count;
         const played = Math.floor(position / slot);
         const loop = currentLoop();
+        const rows = waveRows();
+        const rowsKey = rows.map((row) => row.key).join("|");
+        const songKey = `${state?.title} ${duration.toFixed(1)}`;
+        if (shownRows?.key !== rowsKey || shownRows?.song !== songKey) {
+            // Other instruments grow out of the bars that showed before; a new song shows its bars at once.
+            rowChange = shownRows?.song === songKey ? { rows: shownRows.rows, at: performance.now() } : null;
+            drawLaneNames(rows);
+            force = true;
+        }
+        shownRows = { key: rowsKey, song: songKey, rows };
+        const change = rowChange ? Math.min(1, (performance.now() - rowChange.at) / ROW_CHANGE) : 1;
+        const grown = change * change * (3 - 2 * change);
+        const meter = player.meter();
+        const moving = Boolean(meter && state?.playing && !reducedMotion.matches);
         const key = `${width}x${height} ${played} ${from.toFixed(3)} ${span.toFixed(3)} ${waveVersion} ${loop?.start} ${loop?.end}`;
-        if (!force && key === drawnBars) return;
+        if (!force && !rowChange && !moving && !waveMoved && key === drawnBars) return;
         drawnBars = key;
+        waveMoved = moving;
+        const before = rowChange?.rows;
+        if (change >= 1) rowChange = null;
         if (canvas.width !== width || canvas.height !== height) {
             canvas.width = width;
             canvas.height = height;
@@ -1881,47 +1956,68 @@
             context.fillStyle = honey;
             if (b > a) context.fillRect(a, 0, b - a, height);
         }
-        // The whole song in one waveform, or one waveform per instrument sharing the height, 4 points apart.
-        const rows = wave?.lanes?.length ? wave.lanes : [null];
-        const gap = rows.length > 1 ? 4 * ratio : 0;
-        const rowHeight = (height - gap * (rows.length - 1)) / rows.length;
-        const first = Math.floor(from / slot), last = Math.ceil((from + span) / slot);
-        rows.forEach((lane, index) => {
-            const levels = lane ? lane.levels : wave?.levels;
-            const top = index * (rowHeight + gap);
-            for (let k = first; k < last; k++) {
-                const start = k * slot;
-                if (start >= duration) break;
-                const bar = levels?.length ? barHeight(levels, lane, start / duration, (start + slot) / duration, rowHeight, ratio) : 0;
-                const middle = start + slot / 2;
-                const inLoop = looped && middle >= looped[0] && middle <= looped[1];
-                const shown = bar || 1.5 * ratio;
-                context.fillStyle = inLoop ? honey : k < played ? ink : muted;
-                context.globalAlpha = !bar ? 0.18 : inLoop ? (k < played ? 1 : 0.6) : k < played ? 0.85 : looped ? 0.18 : 0.3;
-                context.fillRect(Math.round(((start - from) / span) * width), top + (rowHeight - shown) / 2, barWidth, shown);
+        // The light at the playhead, brighter while the sound is loud, that flares and widens on each beat.
+        if (moving) {
+            const strength = (darkScheme.matches ? 0.2 : 0.13) * (0.6 * meter.level + 1.5 * meter.pulse);
+            const reach = 5 + 3 * meter.pulse;
+            context.fillStyle = honey;
+            for (let d = -5 * reach; d < 5 * reach; d++) {
+                context.globalAlpha = strength * Math.exp(-Math.abs(d + 0.5) / reach);
+                context.fillRect(Math.round((head + d) * ratio), 0, Math.ceil(ratio), height);
             }
-        });
+        }
+        // The whole song in one waveform, or the instruments' waveforms sharing the height, 4 points apart. Right after
+        // the instruments change, the new bars grow out of the old ones: with as many rows as before, each column
+        // glides to its new height; with more or fewer rows, the old rows fade out under the new ones.
+        const first = Math.floor(from / slot), last = Math.ceil((from + span) / slot);
+        const paint = (list, opacity, old) => {
+            const gap = list.length > 1 ? 4 * ratio : 0;
+            const rowHeight = (height - gap * (list.length - 1)) / list.length;
+            list.forEach((row, index) => {
+                const top = index * (rowHeight + gap);
+                for (let k = first; k < last; k++) {
+                    const start = k * slot;
+                    if (start >= duration) break;
+                    const a = start / duration, b = (start + slot) / duration;
+                    let bar = barHeight(row, a, b, rowHeight, ratio);
+                    if (old) bar = barHeight(old[index], a, b, rowHeight, ratio) * (1 - grown) + bar * grown;
+                    const middle = start + slot / 2;
+                    const inLoop = looped && middle >= looped[0] && middle <= looped[1];
+                    // How much a beat moves this column: the most at the playhead, fading over about 18 points behind it
+                    // and a few ahead of it. The columns rise and fall together, so nothing travels along them.
+                    const fromHead = head - xOf(middle);
+                    const kick = moving && bar ? meter.pulse * Math.exp(-(fromHead >= 0 ? fromHead / 18 : -fromHead / 4)) : 0;
+                    const shown = bar ? bar * (1 + 0.35 * kick) : 1.5 * ratio;
+                    const alpha = !bar ? 0.18 : inLoop ? (k < played ? 1 : 0.6) : k < played ? 0.85 : looped ? 0.18 : 0.3;
+                    const x = Math.round(((start - from) / span) * width), y = top + (rowHeight - shown) / 2;
+                    context.fillStyle = inLoop ? honey : k < played ? ink : muted;
+                    context.globalAlpha = opacity * Math.min(1, alpha + kick * 0.3);
+                    context.fillRect(x, y, barWidth, shown);
+                    if (kick > 0.01 && !inLoop) {
+                        context.fillStyle = honey;
+                        context.globalAlpha = opacity * Math.min(1, alpha + kick * 0.3) * Math.min(1, kick * 0.5);
+                        context.fillRect(x, y, barWidth, shown);
+                    }
+                }
+            });
+        };
+        const glides = before && before.length === rows.length;
+        if (before && !glides) paint(before, 1 - grown, null);
+        paint(rows, before && !glides ? grown : 1, glides ? before : null);
         context.globalAlpha = 1;
     }
 
-    /** The height of the bar for the part of the song between `a` and `b` (shares of its length), or 0 for a moment
-     * that wasn't heard yet or an instrument that is silent there. The whole song shows its loudest moment. An instrument
-     * shows mostly its average, stretched between the quiet and the loud parts of all the instruments, as the HUD's
-     * lanes do, so the bleed of the others under it draws as silence. */
-    function barHeight(levels, lane, a, b, height, ratio) {
+    /** The height of a row's bar for the part of the song between `a` and `b` (shares of its length), or 0 for a moment
+     * that wasn't heard yet or an instrument that is silent there. A bar shows the loudest moment under it, on the song's
+     * scale, and an instrument's lane leaves out the bleed of the others under it. */
+    function barHeight(row, a, b, height, ratio) {
+        const levels = row?.levels;
+        if (!levels?.length) return 0;
         const from = Math.floor(a * levels.length), to = Math.min(levels.length, Math.max(from + 1, Math.floor(b * levels.length)));
-        let loudest = 0, sum = 0, heard = 0;
-        for (let j = from; j < to; j++) {
-            if (!levels[j]) continue;
-            loudest = Math.max(loudest, levels[j]);
-            sum += levels[j];
-            heard++;
-        }
-        if (!heard) return 0;
-        if (!lane) return Math.max(2 * ratio, ((loudest - 1) / 254) * height);
-        const level = (0.8 * sum) / heard + 0.2 * loudest;
-        const stretched = Math.min(1, Math.max(0, (level - lane.low) / Math.max(1, lane.high - lane.low)));
-        return stretched > 0 ? Math.max(2 * ratio, stretched ** 1.25 * height) : 0;
+        let loudest = 0;
+        for (let j = from; j < to; j++) loudest = Math.max(loudest, levels[j]);
+        if (!loudest || (row.lane && loudest <= BLEED)) return 0;
+        return Math.max(2 * ratio, ((loudest - 1) / 254) * height);
     }
 
     function drawEnds(width, xOf) {
@@ -2351,6 +2447,14 @@
         /** When the last bytes of the stream arrived, to notice a stream that stopped without an error. */
         let lastBytesAt = 0;
 
+        // The meter of what the stream plays, for the waveform's motion, as the iPhone app measures its output. It reads
+        // the sound before the volume, so the tests' muted stream still moves the waveform.
+        let analyser = null;
+        let samples = null;
+        const metered = { at: 0, level: 0, average: 0, pulse: 0 };
+        /** The readings of the last moments, by the context's time, since the output is heard later than it is read. */
+        const readings = [];
+
         function ensureContext() {
             if (!context) {
                 if (navigator.audioSession) navigator.audioSession.type = "playback";
@@ -2358,6 +2462,9 @@
                 gain = context.createGain();
                 gain.gain.value = testMute ? 0 : 1;
                 gain.connect(context.destination);
+                analyser = context.createAnalyser();
+                analyser.fftSize = 1024;
+                samples = new Float32Array(analyser.fftSize);
                 context.onstatechange = () => {
                     if (abort === null) return;
                     report(`stream: the audio is ${context.state}`, "info");
@@ -2571,6 +2678,7 @@
             const source = context.createBufferSource();
             source.buffer = buffer;
             source.connect(gain);
+            source.connect(analyser);
             source.start(playAt);
             sources.add(source);
             source.onended = () => sources.delete(source);
@@ -2688,6 +2796,40 @@
                 const now = context.currentTime;
                 gain.gain.cancelScheduledValues(now);
                 gain.gain.setValueAtTime(testMute ? 0 : 1, now);
+            },
+            /**
+             * How loud the stream plays at the moment that is heard, read once a frame: `level` from 0 (−48 dBFS or
+             * quieter) to 1, and `pulse` from 0 to 1, which jumps on a beat or a hit by how much louder it is than the
+             * last half second, then falls to a third every 120 ms. Null while the stream doesn't play here, and with
+             * the audio element, whose sound the page can't read.
+             */
+            meter() {
+                if (!analyser || element || held || abort === null || context.state !== "running") {
+                    metered.at = 0;
+                    readings.length = 0;
+                    return null;
+                }
+                const now = context.currentTime;
+                const first = !metered.at;
+                const seconds = first ? 0 : Math.min(0.1, Math.max(0, now - metered.at));
+                metered.at = now;
+                analyser.getFloatTimeDomainData(samples);
+                let sum = 0;
+                for (const sample of samples) sum += sample * sample;
+                const rms = Math.sqrt(sum / samples.length);
+                metered.level = rms > metered.level ? rms : metered.level * Math.exp(-seconds / 0.25);
+                // A beat stands out from the sound around it: the rise over the average of the last half second or so,
+                // which a long loud part catches up with. Near silence, noise would count, so it doesn't.
+                metered.average = first ? rms : metered.average + (rms - metered.average) * (1 - Math.exp(-seconds / 0.6));
+                const rise = rms > 0.003 && metered.average > 1e-5 ? 20 * Math.log10(rms / metered.average) : 0;
+                const hit = Math.min(1, Math.max(0, (rise - 1) / 5));
+                metered.pulse = Math.max(hit, metered.pulse * Math.exp(-seconds / 0.12));
+                const level = metered.level > 0 ? Math.min(1, Math.max(0, (20 * Math.log10(metered.level) + 48) / 48)) : 0;
+                readings.push({ at: now, level, pulse: metered.pulse });
+                // What the page reads now is heard after the output's latency, a quarter of a second over Bluetooth.
+                const heard = now - (context.outputLatency || 0);
+                while (readings.length > 1 && readings[1].at <= heard) readings.shift();
+                return readings[0];
             },
             /** Seconds between the Mac playing a moment and this phone playing it. */
             lag() {
@@ -3099,7 +3241,9 @@
     function moreRoom() {
         const natural = $("more-in").scrollHeight;
         const top = $("top").getBoundingClientRect().bottom;
-        const closed = $("dock").offsetHeight - $("more").offsetHeight;
+        // The waveform grows to the height of three lanes as the dock opens.
+        const wave = $("wave");
+        const closed = $("dock").offsetHeight - $("more").offsetHeight + (wave.offsetParent ? 124 - wave.offsetHeight : 0);
         return Math.max(160, Math.min(natural, innerHeight - top - closed - 12));
     }
 

@@ -524,12 +524,24 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 /* The waveform takes the place of a seek bar: a tap or a slide moves the song there, a hold and then a slide makes a
    region loop, and the A and B tabs of the loop move its ends. It takes every touch, so a drag never scrolls the
    page. */
-.wave { position: relative; height: 64px; margin-top: 18px; touch-action: none; user-select: none; -webkit-user-select: none; transition: height 0.25s ease; }
+@property --rows-h { syntax: "<length>"; inherits: false; initial-value: 64px; }
+.wave {
+    --rows-h: 64px;
+    position: relative;
+    /* The height of its rows in the closed dock, and the height of three lanes in the open one, so that the instruments
+       above it never move while their waveforms change. */
+    height: calc(var(--rows-h) + (124px - var(--rows-h)) * var(--open));
+    margin-top: 18px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: --rows-h 0.25s ease;
+}
 .wave canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-/* While some instruments are muted, up to three of those that play get a waveform each, taller together, each named
-   in a translucent pill tinted like its instrument's circle. */
-.wave.lanes-2 { height: 96px; }
-.wave.lanes-3 { height: 124px; }
+/* While some instruments are off, two or three of those that play get a waveform each, taller together, each named in
+   a translucent pill tinted like its instrument's circle. One that plays alone fills the waveform with its pill. */
+.wave.lanes-2 { --rows-h: 96px; }
+.wave.lanes-3 { --rows-h: 124px; }
 .wave-lanes { position: absolute; inset: 0; pointer-events: none; }
 .lane-name {
     position: absolute;

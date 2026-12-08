@@ -3914,12 +3914,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// phone stops asking, as after the HUD closes.
     /// The instruments that get a waveform each on the phone while some are muted: up to three of those that play,
     /// the ones with the most sound in the song.
+    /// The instruments whose rows the phone's waveform gets: every one that has a row, while some instrument is off or
+    /// turned down to nothing. The phone shows the ones that play, as lanes or mixed in one row.
     @MainActor private func remoteLanes(_ wave: SongWaveform) -> [Stem] {
-        guard !model.stemsMuted.isEmpty, wave.stems != nil else { return [] }
-        let sounds = Stem.shown.filter { !model.stemsMuted.contains($0) }.compactMap { stem in
-            wave.sound(of: stem).flatMap { $0 > 0 ? (stem, $0) : nil }
-        }
-        return sounds.sorted { $0.1 > $1.1 }.prefix(3).map(\.0)
+        guard let stems = wave.stems, !model.stemsMuted.isEmpty || model.stemVolumes.values.contains(where: { $0 <= 0.01 }) else { return [] }
+        return Stem.shown.filter { stems[$0.rawValue]?.isEmpty == false }
     }
 
     /// The phone showed the song that plays a moment ago: its state is asked for every 1.5 seconds while it does.
