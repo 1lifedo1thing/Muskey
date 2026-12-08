@@ -102,6 +102,25 @@ final class EngineTests: XCTestCase {
         XCTAssertTrue(engine.isPlaying)
     }
 
+    /// A seek made while the song is paused waits for the next render. A song loaded before that render starts at its
+    /// beginning instead of at the moment of the old seek.
+    func testNewSongStartsAtItsBeginningAfterAPausedSeek() async throws {
+        let engine = LiveEngine(output: .manual)
+        _ = try await engine.load(try writeSine(seconds: 6))
+        await engine.song!.waitUntilFinished()
+        engine.play()
+        _ = engine.core.render(Int(rate * 0.5))
+        engine.pause()
+        _ = engine.core.render(Int(rate * 0.1))
+        engine.seek(to: 4)
+        _ = try await engine.load(try writeSine(seconds: 6))
+        await engine.song!.waitUntilFinished()
+        engine.play()
+        _ = engine.core.render(Int(rate * 0.5))
+        print("engine: the new song is at \(fmt(engine.currentTime)) s after 0.5 s of playing")
+        XCTAssertEqual(engine.currentTime, 0.5, accuracy: 0.1)
+    }
+
     // MARK: Stream
 
     func testStreamThenSwitchToTheFile() async throws {
