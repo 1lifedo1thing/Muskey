@@ -41,8 +41,11 @@ extension MockServices {
         mac?.nowPlayingSong = Song(id: "stream:mock", source: .macStream(macID: "mock"), title: "Midnight Radio", artist: "Lumen Park",
                                    album: "", trackNumber: 0, discNumber: 1, duration: 214, size: 0, key: "Dm", bpm: 100)
         model.library.recentIDs = [songs[7].id, songs[1].id, songs[5].id, songs[8].id, songs[2].id]
-        model.library.queueIDs = [songs[2].id, songs[6].id, songs[3].id]
-        Task { await model.player.play(songs[4], context: .album(id: songs[4].albumID)) }
+        // The Queue is filled after the album starts, because starting another album clears it.
+        Task {
+            await model.player.play(songs[4], context: .album(id: songs[4].albumID))
+            model.library.queueIDs = [songs[2].id, songs[6].id, songs[3].id]
+        }
         model.face = .songs
     }
 
