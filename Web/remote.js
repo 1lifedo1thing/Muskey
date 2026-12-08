@@ -1339,6 +1339,11 @@
             button.setAttribute("aria-pressed", String(on));
             button.setAttribute("aria-label", `${stem.label} ${Math.round(volume * 100)}%`);
             button.querySelector(".arc").setAttribute("stroke-dasharray", `${(Math.min(1.5, volume) / 1.5) * SWEEP * AROUND} ${AROUND}`);
+            // The orb is as lit as the volume: towards an unlit disc below 100%, a brighter centre and glow above it.
+            const lit = Math.min(1.5, Math.max(0, volume)), disc = button.querySelector(".disc");
+            disc.style.setProperty("--mix", `${(30 * lit).toFixed(1)}%`);
+            disc.style.setProperty("--face", `${((0.4 + 0.6 * Math.min(1, lit)) * 100).toFixed(1)}%`);
+            disc.style.setProperty("--glow", `${(50 * lit).toFixed(1)}%`);
             const percent = button.classList.contains("adjusting") || Math.abs(volume - 1) > 0.001;
             button.querySelector(".name").textContent = percent ? `${Math.round(volume * 100)}%` : stem.label;
         }

@@ -491,7 +491,16 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 .time::placeholder { color: color-mix(in srgb, var(--muted) 72%, transparent); font-weight: 600; }
 .dash { color: color-mix(in srgb, var(--muted) 60%, transparent); }
 
-/* The play button of the transport */
+/* An orb lit from inside, as the iPhone app draws it: the colour mixed 30% with white at the centre, the full colour from
+   70% of the radius out, and a glow of the same colour at half strength all round. Pressed, the centre lights a little
+   more under the symbol. A box shadow paints only outside the face, so a face that is turned down doesn't light up from
+   behind. */
+@property --press { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --mix { syntax: "<percentage>"; inherits: false; initial-value: 30%; }
+@property --face { syntax: "<percentage>"; inherits: false; initial-value: 100%; }
+@property --glow { syntax: "<percentage>"; inherits: false; initial-value: 50%; }
+
+/* The play button of the transport, a honey orb with the big glow */
 .play {
     flex: none;
     width: 44px;
@@ -499,9 +508,14 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
     border-radius: 50%;
     display: grid;
     place-items: center;
-    background: var(--honey);
+    background:
+        radial-gradient(circle closest-side, rgb(255 255 255 / calc(0.4 * var(--press))), rgb(255 255 255 / 0) 72%),
+        radial-gradient(circle closest-side, color-mix(in srgb, var(--honey), white 30%) 0%, var(--honey) 70%);
+    box-shadow: 0 0 28px color-mix(in srgb, var(--honey) 50%, transparent);
     color: var(--honey-ink);
+    transition: --press 140ms ease-out;
 }
+.play:active { --press: 1; }
 .play .icon { width: 17px; height: 17px; }
 
 /* Play, pause and seek of the song that plays on the Mac */
@@ -619,7 +633,7 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 .transport .play .icon { width: 22px; height: 22px; }
 
 @media (prefers-reduced-motion: no-preference) {
-    .button, .chip, .stem .disc, .segments button { transition: background-color 140ms ease-out, color 140ms ease-out, opacity 140ms ease-out; }
+    .button, .chip, .segments button { transition: background-color 140ms ease-out, color 140ms ease-out, opacity 140ms ease-out; }
 }
 
 /* ===== Song view: a reserved top row, the record inside the circle of fifths, and a floating glass dock ===== */
@@ -841,7 +855,25 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 .stem .track { fill: none; stroke: color-mix(in srgb, var(--ink) 10%, transparent); stroke-width: 3; stroke-linecap: round; }
 .stem .arc { fill: none; stroke: oklch(0.72 0.14 var(--hue)); stroke-width: 3; stroke-linecap: round; transition: stroke-width 0.15s; }
 .stem .tick { stroke: color-mix(in srgb, var(--ink) 35%, transparent); stroke-width: 1.5; stroke-linecap: round; }
-.stem .disc { width: 35px; height: 35px; border-radius: 50%; display: grid; place-items: center; background: oklch(0.88 0.08 var(--hue)); color: oklch(0.45 0.11 var(--hue)); transition: transform 0.15s; }
+/* An instrument that plays is an orb in a calm tone of its hue with the small glow. Its face and glow dim as the volume
+   goes down and get brighter above 100%: the script sets --mix, --face and --glow from the volume. */
+.stem .disc {
+    --tone: oklch(0.8 0.06 var(--hue));
+    width: 35px;
+    height: 35px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background:
+        radial-gradient(circle closest-side, rgb(255 255 255 / calc(0.4 * var(--press))), rgb(255 255 255 / 0) 72%),
+        radial-gradient(circle closest-side, color-mix(in srgb, color-mix(in srgb, var(--tone), white var(--mix)) var(--face), transparent) 0%, color-mix(in srgb, var(--tone) var(--face), transparent) 70%),
+        linear-gradient(var(--fill), var(--fill)),
+        var(--bg);
+    box-shadow: 0 0 18px color-mix(in srgb, var(--tone) var(--glow), transparent);
+    color: oklch(0.36 0.07 var(--hue));
+    transition: transform 0.15s, --press 140ms ease-out, --mix 0.15s, --face 0.15s, --glow 0.15s;
+}
+.stem:not(.muted):active .disc { --press: 1; }
 .stem .disc .icon { width: 16px; height: 16px; }
 .stem .name { font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .stem.adjusting .name { color: var(--honey-text); font-weight: 800; }
@@ -861,7 +893,7 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 .stem.pending .whole, .stem.pending .done { display: inline; }
 .stem.pending .track, .stem.pending .arc, .stem.pending .tick { display: none; }
 @media (prefers-color-scheme: dark) {
-    .stem .disc { background: oklch(0.47 0.085 var(--hue)); color: oklch(0.9 0.07 var(--hue)); }
+    .stem .disc { --tone: oklch(0.56 0.065 var(--hue)); color: oklch(0.97 0.015 var(--hue)); }
 }
 
 /* Transcribe: a staff or a tab behind the label, whose notes light up as the transcription passes them. Working, the
