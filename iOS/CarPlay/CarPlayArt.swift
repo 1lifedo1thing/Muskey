@@ -65,7 +65,7 @@ enum CarPlayArt {
         // CarPlay copies a drawn button image at the iPhone's scale, so one drawn at the car's 1x or 2x would shrink.
         format.scale = max(scale, 3)
         let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
-            let line = max(2, size.height * 0.07)
+            let line = max(1.6, size.height * 0.07)
             let rect = CGRect(origin: .zero, size: size).insetBy(dx: line / 2 + 1, dy: line / 2 + 1)
             let radius = min(rect.width, rect.height) / 2
             let center = CGPoint(x: rect.midX, y: rect.midY)
@@ -79,7 +79,7 @@ enum CarPlayArt {
             arc.lineCapStyle = .round
             UIColor.black.setStroke()
             arc.stroke()
-            let config = UIImage.SymbolConfiguration(pointSize: size.height * 0.36, weight: .semibold)
+            let config = UIImage.SymbolConfiguration(pointSize: size.height * 0.46, weight: .bold)
             guard let glyph = UIImage(systemName: symbol, withConfiguration: config)?.withTintColor(.black, renderingMode: .alwaysOriginal)
             else { return }
             glyph.draw(at: CGPoint(x: center.x - glyph.size.width / 2, y: center.y - glyph.size.height / 2))

@@ -521,6 +521,34 @@ final class CarPlayTests: XCTestCase {
     }
 
     /// Draws the Live Activity's layouts to PNG files, since the CarPlay Dashboard can't be shown in the simulator.
+    /// The Vocals button of Now Playing while the instruments are separated and after a failure, tinted white over a
+    /// dark background the way a car draws it.
+    func testRenderVocalsRing() throws {
+        let folder = ProcessInfo.processInfo.environment["MUSKEY_RENDER_DIR"].map(URL.init(fileURLWithPath:))
+            ?? FileManager.default.temporaryDirectory
+        let images = [CarPlayArt.button(symbol: "music.mic", label: "Vocals", progress: 0.4, scale: 3),
+                      CarPlayArt.button(symbol: "music.mic", label: "Vocals", progress: 0.85, scale: 3),
+                      CarPlayArt.button(symbol: "exclamationmark.arrow.circlepath", label: "Vocals failed, try again"),
+                      CarPlayArt.button(symbol: "music.mic", label: "Vocals")]
+        let side: CGFloat = 60
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 4
+        let strip = UIGraphicsImageRenderer(size: CGSize(width: side * CGFloat(images.count), height: side), format: format).image { _ in
+            UIColor(white: 0.1, alpha: 1).setFill()
+            UIRectFill(CGRect(x: 0, y: 0, width: side * CGFloat(images.count), height: side))
+            for (i, image) in images.enumerated() {
+                let tinted = image.withTintColor(.white, renderingMode: .alwaysOriginal)
+                let box = CGRect(x: side * CGFloat(i) + 10, y: 10, width: side - 20, height: side - 20)
+                let fit = min(box.width / tinted.size.width, box.height / tinted.size.height)
+                let size = CGSize(width: tinted.size.width * fit, height: tinted.size.height * fit)
+                tinted.draw(in: CGRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2, width: size.width, height: size.height))
+            }
+        }
+        let url = folder.appendingPathComponent("carplay-vocals-ring.png")
+        try XCTUnwrap(strip.pngData()).write(to: url)
+        print("rendered \(url.path)")
+    }
+
     func testRenderLiveActivity() throws {
         let folder = ProcessInfo.processInfo.environment["MUSKEY_RENDER_DIR"].map(URL.init(fileURLWithPath:))
             ?? FileManager.default.temporaryDirectory
