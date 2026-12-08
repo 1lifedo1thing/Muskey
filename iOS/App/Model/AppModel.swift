@@ -694,7 +694,13 @@ final class Player {
             duration = engine.duration
         }
         stemsState = engine.stemsState
-        if stemsState == .none, let macStems { stemsState = .separating(progress: macStems) }
+        // A Mac that separates, also after the iPhone failed and the retry went to the Mac.
+        if let macStems {
+            switch stemsState {
+            case .none, .failed: stemsState = .separating(progress: macStems)
+            case .separating, .ready: break
+            }
+        }
         if separated, let song { model?.voice.stemsReady(for: song) }
         model?.playerChanged()
     }

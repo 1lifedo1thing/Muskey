@@ -36,11 +36,12 @@ extension AppModel {
         if let kept = Self.keptMacStems(of: song) {
             log.info("stems: from a Mac, kept on the iPhone")
             player.engine.useStems(at: kept)
+            if case .failed = player.engine.stemsState {
+                // Stems of another version of the song: the iPhone separates this one.
+                Self.forgetMacStems(of: song)
+                player.engine.separateStems()
+            }
             player.setMacStems(nil)
-            guard case .failed = player.engine.stemsState else { return }
-            // Stems of another version of the song: the iPhone separates this one.
-            Self.forgetMacStems(of: song)
-            player.engine.separateStems()
             return
         }
         let file = player.engine.songFile
@@ -67,8 +68,9 @@ extension AppModel {
         if Self.forcedStems == "mac", let first = candidates.first { plan = StemsPlanner.Plan(device: .mac(first.mac.id), estimates: plan.estimates) }
         switch plan.device {
         case .iPhone:
-            player.setMacStems(nil)
+            // The engine starts first, so that an earlier failure doesn't show for a moment.
             player.engine.separateStems()
+            player.setMacStems(nil)
             guard let backup = plan.backup, let candidate = candidates.first(where: { $0.mac.id == backup }) else { return }
             await separateOnMac(song, file: file, candidate: candidate, estimate: plan.estimate(.mac(backup)), on: player, backup: true)
         case let .mac(id):
@@ -114,8 +116,8 @@ extension AppModel {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
             log.error("stems: \(candidate.mac.name, privacy: .public) didn't separate the song: \(error.localizedDescription, privacy: .public)")
             guard !backup, player.song?.id == song.id, !player.streaming else { return }
-            player.setMacStems(nil)
             player.engine.separateStems()
+            player.setMacStems(nil)
         }
     }
 
