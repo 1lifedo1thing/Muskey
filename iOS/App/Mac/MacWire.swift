@@ -41,6 +41,8 @@ enum MacWire {
         var whisper: Bool?
         /// The Mac transcribes notes, times lyrics or writes lyrics for an iPhone now.
         var working: Bool?
+        /// The Mac packs the stems that it sends when they are asked for with `packed=1`. Nil from a Mac that doesn't.
+        var packedStems: Bool?
     }
 
     /// `POST /api/lyrics` with `"write": true`: the lines that Whisper heard in the vocals, with the second at which each

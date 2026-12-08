@@ -1,6 +1,9 @@
 import BackgroundTasks
 import Foundation
+import os
 import UIKit
+
+private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "MacLink")
 
 /// The paired Macs and everything the iPhone asks of them, over the HTTP server of the Mac's remote (the server that
 /// the web remote uses), with the pairing key in a header.
@@ -566,9 +569,10 @@ final class MacLink: MacService {
             defer { stemCopies[song.id] = nil }
             guard case let .mac(macID, _) = song.source, let mac = mac(macID), let entry = await entry(of: song), entry.stems else { return nil }
             let target = cache.folder(for: song).appendingPathComponent("song.stems")
-            guard (try? await transfer(mac, { [self] route in
-                try await MacTransfer.download(makeRequest("/api/stems", query: [URLQueryItem(name: "song", value: entry.id)], mac: mac, route: route), to: target)
-            })) != nil else { return nil }
+            guard let (result, _) = try? await transfer(mac, { [self] route in
+                try await MacTransfer.download(makeRequest("/api/stems", query: [URLQueryItem(name: "song", value: entry.id)] + Self.packedQuery, mac: mac,
+                                                           route: route), to: target)
+            }), (try? await unpackStems(at: target, bytes: result.bytes)) != nil else { return nil }
             cache.addStems(song, at: target)
             return cache.stems(for: song) ?? target
         }
@@ -598,7 +602,8 @@ final class MacLink: MacService {
             let planner = StemsPlanner.Mac(id: mac.id, speed: compute.stems ?? StemsPlanner.defaultMacSpeed, busy: compute.busy,
                                            hasStems: entry?.stems ?? false, hasSong: entry != nil || sent,
                                            download: speeds.bytesPerSecond(local: route.local), upload: speeds.uploadBytesPerSecond(local: route.local),
-                                           latency: TransferSpeeds.latency, startup: startup)
+                                           latency: TransferSpeeds.latency, startup: startup,
+                                           packed: compute.packedStems == true ? speeds.packedPart : 1)
             return StemsCandidate(mac: mac, entry: entry, hash: hash, planner: planner)
         }
     }
@@ -629,13 +634,39 @@ final class MacLink: MacService {
         let job = try await watch(started, mac: mac, stall: stall) { job in progress(.separation, job.progress ?? 0) }
         guard let path = job.file else { throw Failure.mac("The Mac has no stems for the song") }
         let (result, route) = try await transfer(mac) { [self] route in
-            try await MacTransfer.download(makeRequest(path, mac: mac, route: route), to: target) { value in
+            try await MacTransfer.download(makeRequest(path, query: Self.packedQuery, mac: mac, route: route), to: target) { value in
                 Task { @MainActor in progress(.download, value) }
             }
         }
         speeds.add(bytes: result.bytes, seconds: result.seconds, local: route.local)
+        try await unpackStems(at: target, bytes: result.bytes)
         defaults.set(try? JSONEncoder().encode(speeds), forKey: "macSpeeds")
         return target
+    }
+
+    /// Asks a Mac to pack the stems that it sends. A Mac that can't pack them sends the stems file itself.
+    private static let packedQuery = [URLQueryItem(name: "packed", value: "1")]
+
+    /// Unpacks stems that a Mac packed into the stems file that the iPhone plays, at the same place, and remembers the
+    /// part of the size that the packed stems took for the next estimates. Stems that weren't packed stay as they are.
+    private func unpackStems(at url: URL, bytes: Int64) async throws {
+        guard StemsPack.isPacked(url) else { return }
+        let unpacked = url.appendingPathExtension("unpacked")
+        let start = Date()
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try StemsPack.unpack(url, to: unpacked)
+                try FileManager.default.removeItem(at: url)
+                try FileManager.default.moveItem(at: unpacked, to: url)
+            }.value
+        } catch {
+            try? FileManager.default.removeItem(at: unpacked)
+            throw error
+        }
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+        speeds.addPacked(bytes: bytes, of: size)
+        defaults.set(try? JSONEncoder().encode(speeds), forKey: "macSpeeds")
+        log.info("stems: unpacked \(bytes / 1_000_000) MB into \(size / 1_000_000) MB in \(Date().timeIntervalSince(start), format: .fixed(precision: 2)) s")
     }
 
     struct WorkCandidate {

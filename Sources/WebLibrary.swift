@@ -551,6 +551,8 @@ extension WebRemote {
         let whisper: Bool
         /// The Mac transcribes notes, fits lyrics or writes lyrics for an iPhone now.
         let working: Bool
+        /// The Mac packs the stems that it sends when they are asked for with `packed=1` (`StemsPack`).
+        let packedStems: Bool
     }
 
     nonisolated static func hello() -> Hello {
@@ -563,6 +565,7 @@ extension WebRemote {
                      compute: Compute(stems: learned?.speed, runs: learned?.runs ?? 0, busy: StemsSpeed.busy, warm: StemsSpeed.warm,
                                       startup: StemsSpeed.coldStartup, notes: WorkSpeed.learned(.notes), lyrics: WorkSpeed.learned(.lyrics),
                                       writing: WorkSpeed.learned(.write), stemsModel: StemModel.installed, notesModel: Dettato.installed,
-                                      lyricsModel: AlignerModel.installed, whisper: PhoneWork.write.installed, working: WorkSpeed.working))
+                                      lyricsModel: AlignerModel.installed, whisper: PhoneWork.write.installed, working: WorkSpeed.working,
+                                      packedStems: true))
     }
 }

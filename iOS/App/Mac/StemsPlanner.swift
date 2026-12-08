@@ -47,6 +47,8 @@ enum StemsPlanner {
         /// Seconds before the separation starts: the request and the job, and loading the models when the Mac hasn't
         /// loaded them.
         var startup: TimeInterval = StemsPlanner.macOverhead
+        /// The part of the stems file's size that arrives: less than 1 from a Mac that packs the stems it sends.
+        var packed: Double = 1
     }
 
     enum Device: Equatable, Sendable, CustomStringConvertible {
@@ -85,6 +87,9 @@ enum StemsPlanner {
 
     /// The stems file holds two channels of 16-bit samples for each stem at 44.1 kHz.
     static let stemsBytesPerSecond = Double(Stem.allCases.count * 2 * 2) * 44100
+    /// The part of the stems file's size that packed stems take, before the iPhone has received any. Stems with long
+    /// silences pack much smaller than that, and songs where every instrument plays all the time pack larger.
+    static let defaultPackedPart = 0.25
     /// The request, the job on the Mac and its first answer, beyond the separation itself.
     static let macOverhead: TimeInterval = 1.5
     /// Loading the models on a Mac that hasn't loaded them, before it learned how long that takes: Core ML prepares
@@ -139,7 +144,7 @@ enum StemsPlanner {
         let upload = mac.hasSong || mac.hasStems ? 0 : mac.latency + Double(max(0, job.bytes)) / max(1, mac.upload)
         if upload > 0, mac.upload <= 0 { return nil }
         let separation = mac.hasStems ? 0 : mac.startup + job.duration / mac.speed + poll / 2
-        let download = mac.latency + job.duration * stemsBytesPerSecond / mac.download
+        let download = mac.latency + job.duration * stemsBytesPerSecond * mac.packed / mac.download
         let total = mac.latency + upload + separation + download
         return Estimate(device: .mac(mac.id), firstStems: total, missing: min(playing, total), upload: upload, separation: separation,
                         download: download)

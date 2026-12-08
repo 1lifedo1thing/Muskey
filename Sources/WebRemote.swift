@@ -733,7 +733,7 @@ struct WebNotes: Encodable {
             return WebLinks.file(path, request: request, extra: hash.map { [("X-Content-Hash", $0)] } ?? [])
         case "api/file" where reads:
             guard let id, let path = await MainActor.run(body: { CLIService.shared.output(of: id) }) else { return .notFound }
-            return WebLinks.file(path, request: request)
+            return WebLinks.file(await stemsToSend(path, request: request), request: request)
         case "api/hello" where reads && parts.count == 2:
             return json(hello())
         case "api/library" where reads && parts.count == 2:
@@ -750,7 +750,7 @@ struct WebNotes: Encodable {
             guard let song = request.query["song"], let path = await shared.libraryFile(song), let stems = StemsCache.url(for: path),
                   FileManager.default.fileExists(atPath: stems.path)
             else { return .notFound }
-            return WebLinks.file(stems.path, request: request)
+            return WebLinks.file(await stemsToSend(stems.path, request: request), request: request)
         case "api/sync" where reads && parts.count == 2:
             do {
                 let listing = try await Task.detached(priority: .userInitiated) { try WebSync.list() }.value
@@ -802,6 +802,42 @@ struct WebNotes: Encodable {
                     "remote: \(request.method, privacy: .public) /\(parts.joined(separator: "/"), privacy: .public) \(response.status)\(Self.errorText(response), privacy: .public)")
         }
         return response
+    }
+
+    /// The file to send for `path`: packed stems when the file is a stems file and the request asks for `packed=1`, or
+    /// the file itself. The packed stems are kept for an hour, for a download that starts again.
+    nonisolated private static func stemsToSend(_ path: String, request: WebRequest) async -> String {
+        guard request.query["packed"] == "1" else { return path }
+        return await Task.detached(priority: .userInitiated) { () -> String in
+            let source = URL(fileURLWithPath: path)
+            guard StemsPack.isStems(source) else { return path }
+            let fm = FileManager.default
+            let attributes = try? fm.attributesOfItem(atPath: path)
+            let size = attributes?[.size] as? Int ?? 0
+            let date = Int((attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
+            let folder = fm.temporaryDirectory.appendingPathComponent("PackedStems", isDirectory: true)
+            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            let target = folder.appendingPathComponent("\(source.deletingPathExtension().lastPathComponent)-\(size)-\(date).stemspack")
+            if fm.fileExists(atPath: target.path) { return target.path }
+            for old in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+                let modified = (try? old.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                if Date().timeIntervalSince(modified) > 3600 { try? fm.removeItem(at: old) }
+            }
+            let partial = folder.appendingPathComponent(UUID().uuidString + ".partial")
+            let start = Date()
+            do {
+                try StemsPack.pack(source, to: partial)
+                try? fm.removeItem(at: target)
+                try fm.moveItem(at: partial, to: target)
+            } catch {
+                try? fm.removeItem(at: partial)
+                log.error("remote: the stems couldn't be packed: \(error.localizedDescription, privacy: .public)")
+                return path
+            }
+            let packed = (try? fm.attributesOfItem(atPath: target.path)[.size] as? Int) ?? 0
+            log.info("remote: packed \(size / 1_000_000) MB of stems into \(packed / 1_000_000) MB in \(Date().timeIntervalSince(start), format: .fixed(precision: 2)) s")
+            return target.path
+        }.value
     }
 
     /// The error of a job or a text answer, for the log.

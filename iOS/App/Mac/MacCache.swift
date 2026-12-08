@@ -204,6 +204,21 @@ struct TransferSpeeds: Codable, Equatable, Sendable {
         if isLocal { uploadLocal = Array(((uploadLocal ?? []) + [speed]).suffix(8)) } else { uploadRemote = Array(((uploadRemote ?? []) + [speed]).suffix(8)) }
     }
 
+    /// The part of the stems file's size that the last packed stems took, the newest last. Optional, since speeds kept
+    /// by older builds don't have them.
+    var packedParts: [Double]?
+
+    mutating func addPacked(bytes: Int64, of unpacked: Int64) {
+        guard bytes > 0, unpacked > 0 else { return }
+        packedParts = Array(((packedParts ?? []) + [Double(bytes) / Double(unpacked)]).suffix(8))
+    }
+
+    /// The part of the stems file's size that packed stems take, from the last ones.
+    var packedPart: Double {
+        guard let parts = packedParts, !parts.isEmpty else { return StemsPlanner.defaultPackedPart }
+        return parts.sorted()[parts.count / 2]
+    }
+
     func uploadBytesPerSecond(local isLocal: Bool) -> Double {
         let speeds = (isLocal ? uploadLocal : uploadRemote) ?? []
         guard !speeds.isEmpty else { return isLocal ? Self.defaultLocal : Self.defaultUploadRemote }
