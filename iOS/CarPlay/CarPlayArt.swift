@@ -55,4 +55,37 @@ enum CarPlayArt {
         image.accessibilityLabel = label
         return image
     }
+
+    /// A Now Playing button glyph inside a ring that fills with `progress`, 0…1, over a faint full ring: the Vocals
+    /// button while the instruments are separated. CarPlay recolours it like the other glyphs and keeps the alpha, so
+    /// the ring reads in any car's colours.
+    static func button(symbol: String, label: String, progress: Double, scale: CGFloat) -> UIImage {
+        let size = CPNowPlayingButtonMaximumImageSize
+        let format = UIGraphicsImageRendererFormat()
+        // CarPlay copies a drawn button image at the iPhone's scale, so one drawn at the car's 1x or 2x would shrink.
+        format.scale = max(scale, 3)
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let line = max(2, size.height * 0.07)
+            let rect = CGRect(origin: .zero, size: size).insetBy(dx: line / 2 + 1, dy: line / 2 + 1)
+            let radius = min(rect.width, rect.height) / 2
+            let center = CGPoint(x: rect.midX, y: rect.midY)
+            let track = UIBezierPath(arcCenter: center, radius: radius, startAngle: 0, endAngle: .pi * 2, clockwise: true)
+            track.lineWidth = line
+            UIColor.black.withAlphaComponent(0.3).setStroke()
+            track.stroke()
+            let end = -CGFloat.pi / 2 + .pi * 2 * CGFloat(max(0.03, min(1, progress)))
+            let arc = UIBezierPath(arcCenter: center, radius: radius, startAngle: -.pi / 2, endAngle: end, clockwise: true)
+            arc.lineWidth = line
+            arc.lineCapStyle = .round
+            UIColor.black.setStroke()
+            arc.stroke()
+            let config = UIImage.SymbolConfiguration(pointSize: size.height * 0.36, weight: .semibold)
+            guard let glyph = UIImage(systemName: symbol, withConfiguration: config)?.withTintColor(.black, renderingMode: .alwaysOriginal)
+            else { return }
+            glyph.draw(at: CGPoint(x: center.x - glyph.size.width / 2, y: center.y - glyph.size.height / 2))
+            _ = context
+        }.withRenderingMode(.alwaysTemplate)
+        image.accessibilityLabel = "\(label), \(Int((progress * 100).rounded()))%"
+        return image
+    }
 }

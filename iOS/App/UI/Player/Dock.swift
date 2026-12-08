@@ -419,10 +419,13 @@ private struct LoopButton: View {
 }
 
 /// Vocals turns the singing off or on. The first time, the instruments are separated, and a ring around the button
-/// fills while that runs. A failure turns the button red, and a tap tries again.
-private struct VocalsButton: View {
+/// fills while that runs. A failure turns the button red, and a tap tries again. In the dock and under the lyrics.
+struct VocalsButton: View {
     @Environment(AppModel.self) private var model
     @Binding var dismissedFailure: Bool
+    var size: CGFloat = 48
+    var background: Color = .clear
+    var identifier = "vocalsButton"
 
     var body: some View {
         let player = model.player
@@ -439,16 +442,16 @@ private struct VocalsButton: View {
                 }
                 Haptics.tick()
             } label: {
-                Image(systemName: off ? "music.mic" : "music.mic")
-                    .font(.system(size: 20, weight: .semibold))
+                Image(systemName: "music.mic")
+                    .font(.system(size: 20 * size / 48, weight: .semibold))
                     .foregroundStyle(failed ? Theme.redText : off ? Color(Theme.honeyInk) : Theme.ink)
                     .overlay {
                         if off && !failed {
-                            Rectangle().fill(Color(Theme.honeyInk)).frame(width: 2.2, height: 28).rotationEffect(.degrees(-45))
+                            Rectangle().fill(Color(Theme.honeyInk)).frame(width: 2.2, height: 28 * size / 48).rotationEffect(.degrees(-45))
                         }
                     }
-                    .frame(width: 48, height: 48)
-                    .background(Circle().fill(failed ? Theme.redTint : off ? Color(Theme.honey) : .clear))
+                    .frame(width: size, height: size)
+                    .background(Circle().fill(failed ? Theme.redTint : off ? Color(Theme.honey) : background))
                     .overlay {
                         if let progress {
                             Circle()
@@ -465,7 +468,7 @@ private struct VocalsButton: View {
             .disabled(player.song == nil)
             .accessibilityLabel("Vocals")
             .accessibilityValue(progress.map { "\(Int($0 * 100))%" } ?? (off ? "Off" : ""))
-            .accessibilityIdentifier("vocalsButton")
+            .accessibilityIdentifier(identifier)
 
             if failed {
                 Button {

@@ -248,6 +248,37 @@ final class CarPlayTests: XCTestCase {
         print(navigation.templates.map(CarPlayDump.describe).joined(separator: "\n"))
     }
 
+    /// The Vocals button shows the separation's progress in a ring, and after a failure a tap starts it again.
+    func testVocalsButtonShowsProgressAndRetries() async throws {
+        await model.player.play(songs[0], context: .album(id: songs[0].albumID))
+        controller.playerChanged()
+        let np = controller.nowPlaying
+        /// The Vocals button's label, or "ring" while it shows the drawn ring (CarPlay copies that image without its label).
+        func vocals() -> String {
+            model.player.refresh()
+            controller.playerChanged()
+            guard let image = (np.nowPlayingButtons[2] as? CPNowPlayingImageButton)?.image else { return "" }
+            if !image.isSymbolImage, image.renderingMode == .alwaysTemplate {
+                XCTAssertEqual(image.size.width, CPNowPlayingButtonMaximumImageSize.width, accuracy: 0.5)
+                return "ring"
+            }
+            return image.accessibilityLabel ?? ""
+        }
+        let engine = try XCTUnwrap(model.player.engine as? MockEngine)
+        engine.failNextSeparation = true
+        controller.perform(.vocals)
+        try await waitFor("a ring on Vocals") { vocals() == "ring" }
+        XCTAssertEqual(CarPlayController.vocalsBadge(.separating(progress: 0.47)), .progress(45))
+        try await waitFor("the failure on Vocals") { vocals() == "Vocals failed, try again" }
+        XCTAssertTrue(np.nowPlayingButtons[2].isEnabled)
+        XCTAssertTrue(model.player.vocalsOff)
+        controller.perform(.vocals)
+        XCTAssertTrue(model.player.vocalsOff, "a retry keeps the vocals off")
+        try await waitFor("a ring again") { vocals() == "ring" }
+        try await waitFor("the stems") { vocals() == "Vocals" }
+        XCTAssertEqual(model.player.stemsState, .ready)
+    }
+
     func testNowPlayingButtons() async throws {
         await model.player.play(songs[0], context: .album(id: songs[0].albumID))
         controller.playerChanged()

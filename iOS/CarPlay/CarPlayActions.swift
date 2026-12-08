@@ -32,7 +32,8 @@ enum CarPlayAction: CaseIterable {
         switch self {
         case .keyDown: player.setSemitones(player.semitones - 1)
         case .keyUp: player.setSemitones(player.semitones + 1)
-        case .vocals: player.toggleVocals()
+        // A separation that failed starts again, as a tap on the iPhone's red Vocals button does.
+        case .vocals: if case .failed = player.stemsState { player.engine.separateStems() } else { player.toggleVocals() }
         case .repeatSong: player.repeatSong.toggle()
         case .fromTheStart: player.fromTheStart()
         }
@@ -54,7 +55,6 @@ enum CarPlayAction: CaseIterable {
         switch self {
         case .keyDown: return player.semitones > -12
         case .keyUp: return player.semitones < 12
-        case .vocals: if case .failed = player.stemsState { return false } else { return true }
         default: return true
         }
     }

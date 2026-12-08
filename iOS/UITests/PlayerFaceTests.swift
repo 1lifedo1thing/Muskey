@@ -211,6 +211,19 @@ final class PlayerFaceTests: XCTestCase {
         XCTAssertTrue(element("resetKey").exists)
     }
 
+    func testSingingButtonsUnderLyrics() {
+        launch("--scenario=lyrics", "--seek=60")
+        waitFor { self.elapsed() >= 60 }
+        let before = elapsed()
+        element("forward30").tap()
+        waitFor { self.elapsed() >= before + 29 }
+        element("back30").tap()
+        waitFor { self.elapsed() < before + 10 }
+        // The mock separates the stems first, and the button shows its progress until the vocals turn off.
+        element("lyricsVocals").tap()
+        waitFor { self.value("lyricsVocals") == "Off" }
+    }
+
     func testSwipeOnRecordClosesFullScreenLyricsForNextTime() {
         launch("--scenario=lyrics", "--lyrics-full")
         XCTAssertTrue(element("lyricsFull").waitForExistence(timeout: 4))

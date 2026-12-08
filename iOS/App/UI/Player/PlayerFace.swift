@@ -98,7 +98,9 @@ private struct Stage: View {
         GeometryReader { space in
             let below = model.settings.songTitle == .below
             // The web remote's `min(86cqw, 100cqh - 130px, 340px)`, where the box is the screen less 12 points.
-            let disc = max(160, min(0.86 * (fullWidth - 12), space.size.height - (below ? 130 : 50), 340))
+            // The lyrics face has a row of buttons under the key, which takes its height from the disc.
+            let buttons = model.discFace == .lyrics ? KeyStepRow.buttonsHeight : 0
+            let disc = max(160, min(0.86 * (fullWidth - 12), space.size.height - (below ? 130 : 50) - buttons, 340))
             RaisedCenter {
                 VStack(spacing: 10) {
                     Disc(ui: ui, size: disc)
@@ -108,7 +110,7 @@ private struct Stage: View {
                     }
                     if model.discFace == .lyrics {
                         KeyStepRow(ui: ui)
-                            .frame(width: max(disc, 300))
+                            .frame(width: min(fullWidth - 32, max(disc, 336)))
                             .transition(.opacity)
                     } else {
                         KeyChangeRow(ui: ui)

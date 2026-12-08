@@ -132,12 +132,25 @@ final class MockEngine: AudioEngine {
     func setSpeed(_ speed: Double) { offset = currentTime; if start != nil { start = Date() }; self.speed = speed; onChange?() }
     func setStemVolumes(_ volumes: [Stem: Float]) { self.volumes = volumes; onChange?() }
 
+    /// Makes the next separation fail halfway, for the red Vocals button and its retry.
+    var failNextSeparation = false
+
     func separateStems() {
-        guard stemsState == .none else { return }
+        switch stemsState {
+        case .none, .failed: break
+        case .separating, .ready: return
+        }
         stemsState = .separating(progress: 0)
+        let fails = failNextSeparation
+        failNextSeparation = false
         Task {
             for i in 1 ... 10 {
                 try? await Task.sleep(for: .milliseconds(150))
+                if fails, i == 5 {
+                    stemsState = .failed("The separation stopped")
+                    onChange?()
+                    return
+                }
                 stemsState = i == 10 ? .ready : .separating(progress: Double(i) / 10)
                 onChange?()
             }

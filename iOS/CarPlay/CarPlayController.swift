@@ -45,6 +45,7 @@ final class CarPlayController: NSObject {
     private struct Shown: Equatable {
         var songID: String?
         var buttons: [Bool]
+        var vocals: VocalsBadge
         var upNext: Bool
         var lyricLine: Int?
         var cursor: LyricsCursor
@@ -90,11 +91,12 @@ final class CarPlayController: NSObject {
         let cursor = model.lyricsCursor
         let now = Shown(songID: player.song?.id,
                         buttons: CarPlayAction.allCases.flatMap { [$0.isEnabled(player), $0.isSelected(player)] } + [player.semitones == 0],
+                        vocals: Self.vocalsBadge(player.stemsState),
                         upNext: model.settings.lyricsScreen && player.song != nil,
                         lyricLine: cursor.lineIndex, cursor: cursor)
         let before = shown
         shown = now
-        if before?.buttons != now.buttons || before?.songID != now.songID { updateButtons() }
+        if before?.buttons != now.buttons || before?.vocals != now.vocals || before?.songID != now.songID { updateButtons() }
         if before?.upNext != now.upNext { nowPlaying.isUpNextButtonEnabled = now.upNext }
         if before?.songID != now.songID {
             markPlaying()
@@ -104,10 +106,35 @@ final class CarPlayController: NSObject {
         }
     }
 
+    /// What the Vocals button shows besides its glyph: the separation's progress in steps of 5%, or a failure.
+    enum VocalsBadge: Equatable {
+        case none
+        case progress(Int)
+        case failed
+    }
+
+    static func vocalsBadge(_ state: StemsState) -> VocalsBadge {
+        switch state {
+        case let .separating(progress): .progress(Int((progress * 20).rounded(.down)) * 5)
+        case .failed: .failed
+        case .none, .ready: .none
+        }
+    }
+
     private func updateButtons() {
         let player = model.player
+        let badge = Self.vocalsBadge(player.stemsState)
         let buttons = CarPlayAction.allCases.map { action in
-            let button = CPNowPlayingImageButton(image: CarPlayArt.button(symbol: action.symbol, label: action.label)) { [weak self] _ in
+            var image = CarPlayArt.button(symbol: action.symbol, label: action.label)
+            if action == .vocals {
+                switch badge {
+                case let .progress(percent): image = CarPlayArt.button(symbol: action.symbol, label: action.label, progress: Double(percent) / 100, scale: scale)
+                // A tap tries again, like the red Vocals button on the iPhone.
+                case .failed: image = CarPlayArt.button(symbol: "exclamationmark.arrow.circlepath", label: "Vocals failed, try again")
+                case .none: break
+                }
+            }
+            let button = CPNowPlayingImageButton(image: image) { [weak self] _ in
                 MainActor.assumeIsolated { self?.perform(action) }
             }
             button.isEnabled = action.isEnabled(player)

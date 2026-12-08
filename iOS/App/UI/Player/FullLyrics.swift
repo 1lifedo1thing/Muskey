@@ -27,17 +27,20 @@ struct FullLyrics: View {
     }
 }
 
-/// The key under the lyrics on the disc, with Key down and Key up on its sides, since the ring is hidden there: the
-/// shift in semitones matters more than the key while singing.
+/// The controls under the lyrics on the disc, for singing along: the key (the ring is hidden there, and the shift in
+/// semitones matters more than the key while singing), then Back 30 seconds, Key down, Vocals, Key up and Forward 30
+/// seconds, as large round buttons that are easy to hit without looking.
 struct KeyStepRow: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
+    @State private var dismissedFailure = false
+    /// The height that the row of buttons adds under the key.
+    static let buttonsHeight: CGFloat = SingButton.size + 10
 
     var body: some View {
         let player = model.player
-        HStack(spacing: 10) {
-            KeyStepButton(systemImage: "minus", label: "Key down", identifier: "keyDown") { step(-1) }
-                .disabled(player.song == nil || player.semitones <= -12)
+        let none = player.song == nil
+        VStack(spacing: 10) {
             Group {
                 if player.originalKey == nil, player.song != nil {
                     // A song without a key shows its shift in semitones, as the ring's slices do.
@@ -53,22 +56,34 @@ struct KeyStepRow: View {
                     KeyChangeRow(ui: ui, large: true)
                 }
             }
-            .frame(maxWidth: .infinity)
-            KeyStepButton(systemImage: "plus", label: "Key up", identifier: "keyUp") { step(1) }
-                .disabled(player.song == nil || player.semitones >= 12)
+            .frame(minHeight: 44)
+            HStack(spacing: 0) {
+                Group {
+                    SingButton(systemImage: "gobackward.30", label: "Back 30 seconds", identifier: "back30") { player.skip(-30) }
+                        .disabled(none)
+                    SingButton(systemImage: "minus", label: "Key down", identifier: "keyDown") { step(-1) }
+                        .disabled(none || player.semitones <= -12)
+                    VocalsButton(dismissedFailure: $dismissedFailure, size: SingButton.size, background: Theme.fill, identifier: "lyricsVocals")
+                    SingButton(systemImage: "plus", label: "Key up", identifier: "keyUp") { step(1) }
+                        .disabled(none || player.semitones >= 12)
+                    SingButton(systemImage: "goforward.30", label: "Forward 30 seconds", identifier: "forward30") { player.skip(30) }
+                        .disabled(none)
+                }
+                .frame(maxWidth: .infinity)
+            }
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 2)
     }
 
     private func step(_ semitones: Int) {
         let player = model.player
         player.setSemitones(player.semitones + semitones)
-        Haptics.tick()
     }
 }
 
-/// Key down or Key up under the lyrics: a large round button, easy to hit without looking while singing.
-private struct KeyStepButton: View {
+/// A button of the row under the lyrics: large and round, easy to hit without looking while singing.
+private struct SingButton: View {
+    static let size: CGFloat = 58
     let systemImage: String
     let label: String
     let identifier: String
@@ -76,11 +91,14 @@ private struct KeyStepButton: View {
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            action()
+            Haptics.tick()
+        } label: {
             Image(systemName: systemImage)
-                .font(.system(size: 24, weight: .semibold))
+                .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(Theme.ink.opacity(enabled ? 1 : 0.3))
-                .frame(width: 64, height: 64)
+                .frame(width: Self.size, height: Self.size)
                 .background(Theme.fill, in: .circle)
                 .contentShape(.circle)
         }
