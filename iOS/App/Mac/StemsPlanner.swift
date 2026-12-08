@@ -87,9 +87,9 @@ enum StemsPlanner {
 
     /// The stems file holds two channels of 16-bit samples for each stem at 44.1 kHz.
     static let stemsBytesPerSecond = Double(Stem.allCases.count * 2 * 2) * 44100
-    /// The part of the stems file's size that packed stems take, before the iPhone has received any. Stems with long
-    /// silences pack much smaller than that, and songs where every instrument plays all the time pack larger.
-    static let defaultPackedPart = 0.25
+    /// The part of the stems file's size that packed stems take, before the iPhone has received any: seven stems at
+    /// `StemsPack.bitrate` each, against 16-bit samples. Silent stems take less than their bitrate.
+    static let defaultPackedPart = 0.08
     /// The request, the job on the Mac and its first answer, beyond the separation itself.
     static let macOverhead: TimeInterval = 1.5
     /// Loading the models on a Mac that hasn't loaded them, before it learned how long that takes: Core ML prepares

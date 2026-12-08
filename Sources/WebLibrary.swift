@@ -551,7 +551,7 @@ extension WebRemote {
         let whisper: Bool
         /// The Mac transcribes notes, fits lyrics or writes lyrics for an iPhone now.
         let working: Bool
-        /// The Mac packs the stems that it sends when they are asked for with `packed=1` (`StemsPack`).
+        /// The Mac encodes the stems that it sends as AAC when they are asked for with `packed=aac` (`StemsPack`).
         let packedStems: Bool
     }
 

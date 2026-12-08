@@ -41,7 +41,7 @@ enum MacWire {
         var whisper: Bool?
         /// The Mac transcribes notes, times lyrics or writes lyrics for an iPhone now.
         var working: Bool?
-        /// The Mac packs the stems that it sends when they are asked for with `packed=1`. Nil from a Mac that doesn't.
+        /// The Mac encodes the stems that it sends as AAC when they are asked for with `packed=aac`. Nil from a Mac that doesn't.
         var packedStems: Bool?
     }
 

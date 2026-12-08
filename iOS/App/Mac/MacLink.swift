@@ -644,8 +644,8 @@ final class MacLink: MacService {
         return target
     }
 
-    /// Asks a Mac to pack the stems that it sends. A Mac that can't pack them sends the stems file itself.
-    private static let packedQuery = [URLQueryItem(name: "packed", value: "1")]
+    /// Asks a Mac to encode the stems that it sends as AAC. A Mac that can't sends the stems file itself.
+    private static let packedQuery = [URLQueryItem(name: "packed", value: "aac")]
 
     /// Unpacks stems that a Mac packed into the stems file that the iPhone plays, at the same place, and remembers the
     /// part of the size that the packed stems took for the next estimates. Stems that weren't packed stay as they are.

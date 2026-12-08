@@ -205,17 +205,17 @@ struct TransferSpeeds: Codable, Equatable, Sendable {
     }
 
     /// The part of the stems file's size that the last packed stems took, the newest last. Optional, since speeds kept
-    /// by older builds don't have them.
-    var packedParts: [Double]?
+    /// by older builds don't have them. Parts kept under an older name were measured with a format that packed larger.
+    var aacParts: [Double]?
 
     mutating func addPacked(bytes: Int64, of unpacked: Int64) {
         guard bytes > 0, unpacked > 0 else { return }
-        packedParts = Array(((packedParts ?? []) + [Double(bytes) / Double(unpacked)]).suffix(8))
+        aacParts = Array(((aacParts ?? []) + [Double(bytes) / Double(unpacked)]).suffix(8))
     }
 
     /// The part of the stems file's size that packed stems take, from the last ones.
     var packedPart: Double {
-        guard let parts = packedParts, !parts.isEmpty else { return StemsPlanner.defaultPackedPart }
+        guard let parts = aacParts, !parts.isEmpty else { return StemsPlanner.defaultPackedPart }
         return parts.sorted()[parts.count / 2]
     }
 

@@ -807,7 +807,7 @@ struct WebNotes: Encodable {
     /// The file to send for `path`: packed stems when the file is a stems file and the request asks for `packed=1`, or
     /// the file itself. The packed stems are kept for an hour, for a download that starts again.
     nonisolated private static func stemsToSend(_ path: String, request: WebRequest) async -> String {
-        guard request.query["packed"] == "1" else { return path }
+        guard request.query["packed"] == "aac" else { return path }
         return await Task.detached(priority: .userInitiated) { () -> String in
             let source = URL(fileURLWithPath: path)
             guard StemsPack.isStems(source) else { return path }
@@ -817,7 +817,7 @@ struct WebNotes: Encodable {
             let date = Int((attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
             let folder = fm.temporaryDirectory.appendingPathComponent("PackedStems", isDirectory: true)
             try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            let target = folder.appendingPathComponent("\(source.deletingPathExtension().lastPathComponent)-\(size)-\(date).stemspack")
+            let target = folder.appendingPathComponent("\(source.deletingPathExtension().lastPathComponent)-\(size)-\(date).stemsaac")
             if fm.fileExists(atPath: target.path) { return target.path }
             for old in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
                 let modified = (try? old.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
