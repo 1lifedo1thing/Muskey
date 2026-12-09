@@ -340,12 +340,44 @@ enum LocalFolder {
         return hash
     }
 
-    /// Moves a file to the Trash of the Muskey folder, which the Files app shows in Recently Deleted, instead of
+    /// Moves a file to the Trash of the Muskey folder, which Muskey empties after 30 days, instead of
     /// deleting it. Gives where it went.
     static func recycle(_ url: URL) throws -> URL? {
         var result: NSURL?
         try FileManager.default.trashItem(at: url, resultingItemURL: &result)
         return result as URL?
+    }
+
+    /// The Trash of the iPhone's Muskey folder, where `recycle` puts the files that a sync or a Delete removes.
+    static var trash: URL {
+        // The Muskey folder is the app's Documents folder (`Library.folder`, which only the main actor reads).
+        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return (try? FileManager.default.url(for: .trashDirectory, in: .userDomainMask, appropriateFor: folder, create: false))
+            ?? folder.appendingPathComponent(".Trash")
+    }
+
+    static let trashDays = 30
+
+    /// Deletes what has been in the Trash for more than 30 days, so the songs that a sync or a Delete removed don't use
+    /// the iPhone's storage forever. An item's time in the Trash counts from when it was moved there; an item whose
+    /// date can't be read stays. Gives the number of items deleted.
+    @discardableResult
+    static func emptyTrash(_ trash: URL = LocalFolder.trash, now: Date = Date()) -> Int {
+        let fm = FileManager.default
+        let keys: Set<URLResourceKey> = [.addedToDirectoryDateKey, .attributeModificationDateKey]
+        guard let items = try? fm.contentsOfDirectory(at: trash, includingPropertiesForKeys: Array(keys)) else { return 0 }
+        let limit = now.addingTimeInterval(-Double(trashDays) * 24 * 3600)
+        var deleted = 0
+        for item in items {
+            // The date the item was added to the Trash folder. The date its attributes last changed is the fallback,
+            // since a move into the Trash changes it too.
+            guard let values = try? item.resourceValues(forKeys: keys),
+                  let added = values.addedToDirectoryDate ?? values.attributeModificationDate, added < limit
+            else { continue }
+            if (try? fm.removeItem(at: item)) != nil { deleted += 1 }
+        }
+        if deleted > 0 { log.info("Emptied \(deleted) items from the Trash after \(trashDays) days") }
+        return deleted
     }
 
     /// Renames `from` to `to` without ever replacing a file at `to`.

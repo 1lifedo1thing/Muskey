@@ -202,6 +202,21 @@ final class LocalFolderTests: XCTestCase {
         XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: root.path).contains { $0.hasPrefix(".muskey-sync") })
     }
 
+    func testTrashIsEmptiedOfItemsOlderThanThirtyDays() throws {
+        let trash = root.appendingPathComponent(".Trash")
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        let song = try write("old.mp3", "old")
+        // A song last changed long ago counts from the move into the Trash, not from its own date.
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -400 * 24 * 3600)], ofItemAtPath: song.path)
+        try FileManager.default.moveItem(at: song, to: trash.appendingPathComponent("old.mp3"))
+
+        XCTAssertEqual(LocalFolder.emptyTrash(trash, now: Date(timeIntervalSinceNow: 29 * 24 * 3600)), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: trash.appendingPathComponent("old.mp3").path))
+        XCTAssertEqual(LocalFolder.emptyTrash(trash, now: Date(timeIntervalSinceNow: 31 * 24 * 3600)), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: trash.appendingPathComponent("old.mp3").path))
+        XCTAssertEqual(LocalFolder.emptyTrash(root.appendingPathComponent("no such folder")), 0)
+    }
+
     func testRecycleOnTheIPhoneKeepsTheFile() throws {
         let file = try write("a.mp3", "a")
         // In the app's container the Trash is the Muskey folder's own, which the Files app shows in Recently Deleted.
