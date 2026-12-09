@@ -45,7 +45,8 @@ enum Services {
         try? session.setCategory(.playback, mode: .default, policy: .longFormAudio)
         AppModel.shared = AppModel(engine: LiveServices.engine(), mac: LiveServices.mac(), lyrics: LiveServices.lyrics(),
                                    analyzer: LiveServices.analyzer(), models: LiveServices.models(),
-                                   recorder: LiveServices.recorder(), notes: LiveServices.notes(), links: LiveServices.links())
+                                   recorder: LiveServices.recorder(), studio: LiveServices.studio(), notes: LiveServices.notes(),
+                                   links: LiveServices.links())
         // No song is loaded at launch, so the app opens on the songs instead of an empty record.
         AppModel.shared.face = .songs
         // The Mac's songs of its last answer show at once, also in the car when the app starts in the background, and

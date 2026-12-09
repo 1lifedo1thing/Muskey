@@ -12,7 +12,7 @@ enum MockServices {
         let memoryFile = FileManager.default.temporaryDirectory.appendingPathComponent("mock-memory.json")
         try? FileManager.default.removeItem(at: memoryFile)
         let model = AppModel(engine: engine(), mac: MockMac(), lyrics: MockLyrics(), analyzer: nil,
-                             models: MockModels(), recorder: MockRecorder(), notes: MockNotes(),
+                             models: MockModels(), recorder: MockRecorder(), studio: MockRecordingStudio(), notes: MockNotes(),
                              settings: AppSettings(defaults: defaults),
                              memory: SongMemoryStore(url: memoryFile), links: MockPhoneLinks.make())
         model.library.recentIDs = []

@@ -915,6 +915,8 @@ final class AppModel {
     let analyzer: SongAnalyzer?
     let models: ModelStore?
     let recorder: MicRecorder?
+    /// The recording screen's engine (RecordingStudio.swift).
+    let studio: RecordingStudio?
     let notes: NotesTranscriber?
     let artwork = ArtworkStore()
 
@@ -940,7 +942,7 @@ final class AppModel {
     private(set) var macStatuses: [String: MacStatus] = [:]
 
     init(engine: AudioEngine, mac: MacService?, lyrics: LyricsService?, analyzer: SongAnalyzer?,
-         models: ModelStore? = nil, recorder: MicRecorder? = nil, notes: NotesTranscriber? = nil,
+         models: ModelStore? = nil, recorder: MicRecorder? = nil, studio: RecordingStudio? = nil, notes: NotesTranscriber? = nil,
          settings: AppSettings? = nil, memory: SongMemoryStore? = nil, voice: MyVoice? = nil, links: PhoneLinkService? = nil) {
         self.settings = settings ?? AppSettings()
         self.voice = voice ?? MyVoice()
@@ -952,6 +954,7 @@ final class AppModel {
         self.analyzer = analyzer
         self.models = models
         self.recorder = recorder
+        self.studio = studio
         self.notes = notes
         artwork.mac = mac
         player.model = self
