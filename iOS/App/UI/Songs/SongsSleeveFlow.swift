@@ -2,6 +2,7 @@ import CoreImage
 import CoreText
 import QuartzCore
 import SwiftUI
+import Synchronization
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
@@ -1201,16 +1202,17 @@ private struct SleeveFlowTitle: View, Equatable {
     }
 }
 
-/// How the artist under the album's name is set. The app uses the rounded face at semibold. With mocks,
+/// How the artist under the album's name is set. The app uses SF Compact Text at heavy, or SF Pro semi-condensed when
+/// the SF Compact file is missing. With mocks,
 /// `--artist-style=<face>-<weight>[-caps|-lower][-italic]` sets another one for screenshots that compare them, with a
 /// face of rounded, sans, semicondensed, compact, mono or serif, and a weight from ultralight to black.
 struct SleeveArtistStyle {
     enum Face: String { case rounded, sans, semicondensed, compact, mono, serif }
     enum Letters { case asWritten, caps, lower }
 
-    var face = Face.rounded
-    var weight = Font.Weight.semibold
-    var weightName = "semibold"
+    var face = Face.compact
+    var weight = Font.Weight.heavy
+    var weightName = "heavy"
     var letters = Letters.asWritten
     var italic = false
 
@@ -1277,9 +1279,16 @@ struct SleeveArtistStyle {
     /// SF Compact Text at a named weight: the text optical size at any size, which spaces the letters wider than
     /// the display size that larger text gets by default.
     private static func compact(_ size: CGFloat, _ weight: String) -> CTFont? {
+        let key = "\(weight) \(size)"
+        if let font = compactFonts.withLock({ $0[key] }) { return font }
         guard let face = compactFaces[".SFCompact-" + weight.prefix(1).uppercased() + weight.dropFirst()] else { return nil }
-        return CTFontCreateWithFontDescriptor(CTFontDescriptorCreateCopyWithAttributes(face, [kCTFontOpticalSizeAttribute: 19] as CFDictionary), size, nil)
+        let font = CTFontCreateWithFontDescriptor(CTFontDescriptorCreateCopyWithAttributes(face, [kCTFontOpticalSizeAttribute: 19] as CFDictionary), size, nil)
+        compactFonts.withLock { $0[key] = font }
+        return font
     }
+
+    /// The fonts made so far, since the title is drawn again on every frame of a scroll through the sleeves.
+    private static let compactFonts = Mutex<[String: CTFont]>([:])
 }
 
 /// The flow as one VoiceOver element: swipes up and down step through the albums, and its actions are the ones that
