@@ -2,8 +2,11 @@ import XCTest
 
 /// The songs face, Settings and Pair a Mac with mocks. A test reads what plays from the face's probe, a tiny element
 /// that only mock launches have. With `TEST_RUNNER_SONGS_SHOTS=<folder>`, each state is saved there as a PNG.
-final class SongsFaceTests: XCTestCase {
-    private var app: XCUIApplication!
+///
+/// The tests are split into classes by the part of the face that they cover, since parallel testing gives each
+/// simulator a whole class at a time. The helpers live in this base class, which has no tests of its own.
+class SongsFaceTestCase: XCTestCase {
+    var app: XCUIApplication!
 
     override func setUp() {
         continueAfterFailure = false
@@ -16,60 +19,59 @@ final class SongsFaceTests: XCTestCase {
 
     // MARK: Helpers
 
-    private func launch(_ scenario: String, _ extra: [String] = []) {
-        app = XCUIApplication()
-        app.launchArguments = ["--mock", "--scenario=\(scenario)"] + extra
+    func launch(_ scenario: String, _ extra: [String] = []) {
+        app = XCUIApplication.mock(["--scenario=\(scenario)"] + extra)
         app.launch()
-        XCTAssertTrue(controls.waitForExistence(timeout: 8))
-        // Scenarios with nothing playing open on the player face.
-        if !controls.isHittable, app.buttons["Songs"].exists {
+        XCTAssertTrue(controls.appears(within: 8))
+        // Scenarios with nothing playing open on the player face. Right after launch the glass button can exist before
+        // it takes a touch, so the Songs button is only tapped once the player face shows.
+        if poll(3, { self.songsFaceUp || self.songsButtonHittable }), !songsFaceUp {
             app.buttons["Songs"].tap()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.7))
+            _ = poll(3) { self.songsFaceUp }
         }
     }
 
     /// The glass button at the bottom right of the songs face, which opens its controls.
-    private var controls: XCUIElement { app.buttons["songs-controls"] }
+    var controls: XCUIElement { app.buttons["songs-controls"] }
 
     /// Closes the open glass controls with the glass button, which sits at the bottom right of the frame that it
     /// reports while they are open.
-    private func closeControls() {
+    func closeControls() {
         controls.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -24, dy: -24)).tap()
-        XCTAssertTrue(app.buttons["songs-search"].waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["songs-search"].disappears(within: 3))
     }
 
-    private func openControls() {
+    func openControls() {
         guard !app.buttons["songs-search"].exists else { return }
         controls.tap()
-        XCTAssertTrue(app.buttons["songs-search"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["songs-search"].appears(within: 3))
     }
 
     /// Taps one of the glass controls: `songs-search`, `songs-record`, `Settings`, `albums-order` or `albums-shuffle`.
-    private func tapControl(_ id: String) {
+    func tapControl(_ id: String) {
         openControls()
         let button = app.buttons[id]
-        XCTAssertTrue(button.waitForExistence(timeout: 3), "no \(id) in the glass controls")
+        XCTAssertTrue(button.appears(within: 3), "no \(id) in the glass controls")
         button.tap()
     }
 
     /// The search bar at the bottom, opened from the glass controls unless it shows.
     @discardableResult
-    private func openSearch() -> XCUIElement {
+    func openSearch() -> XCUIElement {
         let search = app.textFields["search"]
         if !search.exists { tapControl("songs-search") }
-        XCTAssertTrue(search.waitForExistence(timeout: 3))
+        XCTAssertTrue(search.appears(within: 3))
         return search
     }
 
-    /// The songs face is up: its glass button shows, or its search bar while that is open. Mid-turn, an element has no
-    /// point to tap and asking whether it is hittable fails the test, so the frame is checked first.
-    private var songsFaceUp: Bool {
-        [controls, app.textFields["search"]].contains { $0.exists && $0.frame.height > 1 && $0.isHittable }
+    /// The songs face is up: its glass button shows, or its search bar while that is open.
+    var songsFaceUp: Bool {
+        [controls, app.textFields["search"]].contains(where: \.takesTouch)
     }
 
-    private var probe: String { app.staticTexts["probe"].label }
+    var probe: String { app.staticTexts["probe"].label }
 
-    private func waitForProbe(_ text: String, timeout: TimeInterval = 6, file: StaticString = #filePath, line: UInt = #line) {
+    func waitForProbe(_ text: String, timeout: TimeInterval = 6, file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if app.staticTexts["probe"].exists, probe.contains(text) { return }
@@ -78,7 +80,7 @@ final class SongsFaceTests: XCTestCase {
         XCTFail("probe never had \(text): \(app.staticTexts["probe"].exists ? probe : "no probe")", file: file, line: line)
     }
 
-    private func shot(_ name: String) {
+    func shot(_ name: String) {
         let png = XCUIScreen.main.screenshot().pngRepresentation
         let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
         attachment.name = name
@@ -93,7 +95,7 @@ final class SongsFaceTests: XCTestCase {
 
     /// Scrolls the songs list until an element shows.
     @discardableResult
-    private func reveal(_ element: XCUIElement, up: Bool = true, tries: Int = 8) -> XCUIElement {
+    func reveal(_ element: XCUIElement, up: Bool = true, tries: Int = 8) -> XCUIElement {
         var n = 0
         while !(element.exists && element.isHittable), n < tries {
             let list = app.collectionViews.firstMatch
@@ -107,7 +109,7 @@ final class SongsFaceTests: XCTestCase {
 
     /// Opens an album's songs under its row with a long press on its sleeve, since a tap plays the album.
     @discardableResult
-    private func openAlbum(_ title: String, tries: Int = 8) -> XCUIElement {
+    func openAlbum(_ title: String, tries: Int = 8) -> XCUIElement {
         let tile = reveal(app.buttons["album-tile.\(title)"], tries: tries)
         // A sleeve that the swipes left at the bottom edge, under the mini player, is dragged up into full view.
         let list = app.collectionViews.firstMatch
@@ -124,7 +126,7 @@ final class SongsFaceTests: XCTestCase {
 
     /// Waits until an element stays in one place. A tap that lands while the list still coasts from a swipe only
     /// stops the scroll.
-    private func settle(_ element: XCUIElement) {
+    func settle(_ element: XCUIElement) {
         var last = element.frame
         for _ in 0 ..< 12 {
             Thread.sleep(forTimeInterval: 0.15)
@@ -135,12 +137,11 @@ final class SongsFaceTests: XCTestCase {
     }
 
     /// Taps a switch until its value changes, at most three times.
-    private func flip(_ toggle: XCUIElement) {
+    func flip(_ toggle: XCUIElement) {
         let before = toggle.value as? String ?? ""
         for _ in 0 ..< 3 {
             toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", before), object: toggle)
-            if XCTWaiter.wait(for: [changed], timeout: 1.5) == .completed { return }
+            if poll(1.5, { toggle.value as? String ?? "" != before }) { return }
             // On a small iPhone the last row can sit over the home indicator, where the system takes the tap.
             app.collectionViews.firstMatch.swipeUp(velocity: .slow)
             settle(toggle)
@@ -148,24 +149,20 @@ final class SongsFaceTests: XCTestCase {
         XCTFail("\(toggle) never changed from \(before)")
     }
 
-    private func backToSongs() {
+    func backToSongs() {
         let songs = app.buttons["Songs"]
-        XCTAssertTrue(songs.waitForExistence(timeout: 5))
+        XCTAssertTrue(songs.appears(within: 5))
         songs.tap()
-        // Mid-turn, the button has no point to tap and asking whether it is hittable fails the test, so the check
-        // waits for the turn to end.
-        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        // A folder that was open stays open, so the search bar of the top level isn't always there.
-        let deadline = Date().addingTimeInterval(5)
-        while songsButtonHittable, Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-        }
-        XCTAssertFalse(songsButtonHittable)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.7))
+        // Mid-turn, the button has no point to tap and asking whether it is hittable fails the test. The tests turn
+        // animations off, so the page has turned by the time the tap returns.
+        XCTAssertTrue(poll(5) { !self.songsButtonHittable }, "the Songs button still shows")
+        // A folder that was open stays open, so the search bar of the top level isn't always there, but the glass
+        // button shows over every folder.
+        _ = poll(2) { self.songsFaceUp }
     }
 
     /// Waits until an element's label has some text, like a red pill inside a row's button.
-    private func waitForLabel(_ element: XCUIElement, _ text: String, timeout: TimeInterval = 6) -> Bool {
+    func waitForLabel(_ element: XCUIElement, _ text: String, timeout: TimeInterval = 6) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if element.exists, element.label.contains(text) { return true }
@@ -174,33 +171,31 @@ final class SongsFaceTests: XCTestCase {
         return false
     }
 
-    private var songsButtonHittable: Bool {
-        let songs = app.buttons["Songs"]
-        return songs.exists && songs.frame.height > 1 && songs.isHittable
+    var songsButtonHittable: Bool {
+        app.buttons["Songs"].takesTouch
     }
 
-    private func onPlayerFace() -> Bool {
-        RunLoop.current.run(until: Date().addingTimeInterval(0.7))
-        let deadline = Date().addingTimeInterval(4)
-        while Date() < deadline {
-            if !songsFaceUp, app.buttons["Songs"].exists { return true }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-        }
-        return false
+    /// Waits for the player face: the songs face is gone and the player's Songs button takes a touch.
+    func onPlayerFace() -> Bool {
+        poll(4.7) { !self.songsFaceUp && self.songsButtonHittable }
     }
 
-    private func swipeAndTap(_ row: XCUIElement, right: Bool, action: String) {
+    func swipeAndTap(_ row: XCUIElement, right: Bool, action: String) {
         right ? row.swipeRight() : row.swipeLeft()
         let button = app.buttons[action]
-        if button.waitForExistence(timeout: 1.5), button.isHittable { button.tap() }
+        if button.appears(within: 1.5), button.isHittable { button.tap() }
     }
 
-    private func openSettings() {
+    func openSettings() {
         tapControl("Settings")
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Settings"].appears(within: 5))
     }
+}
 
-    // MARK: Playing from each list
+// MARK: Playing from each list
+
+/// Playing from an album, an artist, Recents and a folder, and the orders of the albums.
+final class SongsPlayTests: SongsFaceTestCase {
 
     func testPlayFromAlbum() {
         launch("songs")
@@ -236,7 +231,7 @@ final class SongsFaceTests: XCTestCase {
         launch("library")
         reveal(app.buttons["folder.iPhone"]).tap()
         let row = app.buttons["folder.Night Ferry"]
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.appears(within: 5))
         shot("folder-iphone")
         row.tap()
         XCTAssertTrue(onPlayerFace())
@@ -263,12 +258,12 @@ final class SongsFaceTests: XCTestCase {
 
         order.tap()
         let random = app.buttons["Random"]
-        XCTAssertTrue(random.waitForExistence(timeout: 3))
+        XCTAssertTrue(random.appears(within: 3))
         shot("albums-order-menu")
         random.tap()
         // Random and Smart fill the face with the sleeves, without the list, and the glass controls carry the order and
         // the shuffle button.
-        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 3))
+        XCTAssertTrue(sleeveFlow.appears(within: 3))
         XCTAssertTrue(shownAlbums().isEmpty)
         XCTAssertFalse(app.staticTexts["Recents"].exists)
         openControls()
@@ -290,31 +285,31 @@ final class SongsFaceTests: XCTestCase {
         shot("albums-order-random")
 
         tapControl("albums-order")
-        XCTAssertTrue(app.buttons["Smart"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Smart"].appears(within: 3))
         app.buttons["Smart"].tap()
-        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 3))
+        XCTAssertTrue(sleeveFlow.appears(within: 3))
         openControls()
         XCTAssertEqual(app.buttons["albums-order"].value as? String, "Smart")
         shot("albums-order-smart")
 
         // A–Z from the glass controls goes back to the list, with the order on the albums' heading again.
         app.buttons["albums-order"].tap()
-        XCTAssertTrue(app.buttons["A–Z"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["A–Z"].appears(within: 3))
         app.buttons["A–Z"].tap()
-        let gone = NSPredicate(format: "exists == false")
-        expectation(for: gone, evaluatedWith: sleeveFlow)
-        waitForExpectations(timeout: 3)
+        XCTAssertTrue(sleeveFlow.disappears(within: 3))
         XCTAssertFalse(shownAlbums().isEmpty)
         XCTAssertEqual(reveal(app.buttons["albums-order"]).value as? String, "A–Z")
         XCTAssertFalse(app.buttons["albums-shuffle"].exists)
     }
+}
 
-    // MARK: Sleeve flow
+// MARK: Sleeve flow
 
-    private var sleeveFlow: XCUIElement { app.descendants(matching: .any)["sleeve-flow"] }
+extension SongsFaceTestCase {
+    var sleeveFlow: XCUIElement { app.descendants(matching: .any)["sleeve-flow"] }
 
     /// The flow's VoiceOver value once it stands still: the album in front, its artist and its place.
-    private func flowValue(timeout: TimeInterval = 5) -> String {
+    func flowValue(timeout: TimeInterval = 5) -> String {
         var last = sleeveFlow.value as? String ?? ""
         var since = Date()
         let deadline = Date().addingTimeInterval(timeout)
@@ -332,25 +327,28 @@ final class SongsFaceTests: XCTestCase {
     }
 
     /// The place at the end of the flow's value, like 3 of 120.
-    private func flowPlace(_ value: String) -> (index: Int, count: Int)? {
+    func flowPlace(_ value: String) -> (index: Int, count: Int)? {
         guard let match = value.firstMatch(of: /(\d+) of (\d+)$/), let index = Int(match.1), let count = Int(match.2) else { return nil }
         return (index, count)
     }
 
     /// A point of the screen, from its top left corner as 0, 0 to its bottom right corner as 1, 1.
-    private func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+    func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
         app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
     }
 
     /// The front sleeve's middle, a little above the middle of the screen in portrait.
-    private var frontSleeve: XCUICoordinate { point(0.5, 0.45) }
+    var frontSleeve: XCUICoordinate { point(0.5, 0.45) }
+}
 
+/// The sleeves of Smart and Random, folders, search, and playing from the Queue and the Mac's Now Playing.
+final class SongsSleeveFlowTests: SongsFaceTestCase {
     /// Smart and Random fill the face with sleeves. A slow drag moves one album, the title goes to the part of the sleeve
     /// away from the finger, a fast swipe reaches the last album, and a tap on the front sleeve plays it.
     func testSleeveFlowRiffles() {
         launch("library", ["--albums=120", "--album-order=random"])
         let flow = sleeveFlow
-        XCTAssertTrue(flow.waitForExistence(timeout: 4))
+        XCTAssertTrue(flow.appears(within: 4))
         XCTAssertFalse(app.staticTexts["Recents"].exists)
         XCTAssertFalse(app.buttons["folder.iPhone"].exists)
         XCTAssertGreaterThan(flow.frame.height, app.windows.firstMatch.frame.height * 0.9)
@@ -395,25 +393,25 @@ final class SongsFaceTests: XCTestCase {
     /// and closes the sheet.
     func testLongPressOnTheFrontSleeveOpensItsSongs() {
         launch("songs", ["--album-order=random"])
-        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 4))
+        XCTAssertTrue(sleeveFlow.appears(within: 4))
         let album = flowValue().components(separatedBy: ", ").first ?? ""
         frontSleeve.press(forDuration: 0.8)
         let title = app.staticTexts["album-sheet-title"]
-        XCTAssertTrue(title.waitForExistence(timeout: 3))
+        XCTAssertTrue(title.appears(within: 3))
         XCTAssertEqual(title.label, album)
         XCTAssertTrue(app.buttons["album-queue"].exists)
         let more = app.buttons["album-more"]
         XCTAssertTrue(more.exists)
         shot("album-sheet")
         more.tap()
-        XCTAssertTrue(app.buttons["Hide Album"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Hide Album"].appears(within: 3))
         XCTAssertTrue(app.buttons["Delete Album"].exists)
         shot("album-sheet-more")
         // On a smaller phone the menu covers the title, so the tap that closes it lands near the top left corner.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.12)).tap()
-        XCTAssertTrue(app.buttons["Hide Album"].waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Hide Album"].disappears(within: 3))
         let song = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'album.'")).firstMatch
-        XCTAssertTrue(song.waitForExistence(timeout: 3))
+        XCTAssertTrue(song.appears(within: 3))
         song.tap()
         XCTAssertTrue(onPlayerFace())
         waitForProbe("context=album:")
@@ -539,22 +537,22 @@ final class SongsFaceTests: XCTestCase {
     /// the sleeves back.
     func testPastedLinkInRandomShowsTheLinkSection() {
         launch("songs", ["--album-order=random"])
-        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 4))
+        XCTAssertTrue(sleeveFlow.appears(within: 4))
         paste("https://music.youtube.com/playlist?list=OLAK5uy_mock")
-        XCTAssertTrue(app.buttons["link-add-album"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["link-add-album"].appears(within: 6))
         XCTAssertTrue(app.buttons["link-play-all"].exists)
         XCTAssertFalse(sleeveFlow.exists)
         shot("link-random")
         app.buttons["search-close"].tap()
-        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 3))
-        XCTAssertTrue(controls.waitForExistence(timeout: 3))
+        XCTAssertTrue(sleeveFlow.appears(within: 3))
+        XCTAssertTrue(controls.appears(within: 3))
     }
 
     /// The songs face turns to landscape, where Smart and Random stand the sleeves in a row with the title under the
     /// front cover. The player stays upright, and a page turn to it stands the screen up again.
     func testRiffleTurnsToLandscapeAndThePlayerStaysUpright() {
         launch("library", ["--albums=40", "--album-order=random"])
-        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 4))
+        XCTAssertTrue(sleeveFlow.appears(within: 4))
         XCUIDevice.shared.orientation = .landscapeLeft
         waitForProbe("flow=row|caption=below", timeout: 8)
         let window = app.windows.firstMatch
@@ -565,16 +563,16 @@ final class SongsFaceTests: XCTestCase {
         shot("landscape-controls")
         closeControls()
         let search = openSearch()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.keyboards.firstMatch.appears(within: 3))
         search.typeText("echoes")
-        XCTAssertTrue(app.buttons["search.Échoes"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["search.Échoes"].appears(within: 3))
         shot("landscape-search")
         app.buttons["search-close"].tap()
-        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 3))
+        XCTAssertTrue(sleeveFlow.appears(within: 3))
         openSettings()
         shot("landscape-settings")
         app.buttons["Close"].tap()
-        XCTAssertTrue(controls.waitForExistence(timeout: 3))
+        XCTAssertTrue(controls.appears(within: 3))
 
         // A tap on the front cover plays its album, and the player comes up upright.
         point(0.48, 0.41).tap()
@@ -592,16 +590,16 @@ final class SongsFaceTests: XCTestCase {
     func testFolderLetterHeadings() {
         launch("library")
         reveal(app.buttons["folder.iPhone"]).tap()
-        XCTAssertTrue(app.buttons["folder.Night Ferry"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["folder.Night Ferry"].appears(within: 5))
         app.collectionViews.firstMatch.swipeUp(velocity: .fast)
-        XCTAssertTrue(app.staticTexts["Singles"].waitForExistence(timeout: 3) || app.staticTexts["B"].exists)
+        XCTAssertTrue(app.staticTexts["Singles"].appears(within: 3) || app.staticTexts["B"].exists)
         shot("folder-letters")
     }
 
     func testMacFolder() {
         launch("library")
         reveal(app.buttons["folder.Music"]).tap()
-        XCTAssertTrue(app.navigationBars["Music (Studio Mac)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Music (Studio Mac)"].appears(within: 5))
         XCTAssertTrue(app.buttons["folder.Copper Sky"].exists)
         shot("folder-mac")
     }
@@ -611,7 +609,7 @@ final class SongsFaceTests: XCTestCase {
         let search = openSearch()
         search.typeText("cedar")
         let row = app.buttons["search.Salt and Cedar"]
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(row.appears(within: 3))
         shot("search")
         row.tap()
         XCTAssertTrue(onPlayerFace())
@@ -623,9 +621,9 @@ final class SongsFaceTests: XCTestCase {
         launch("library")
         let search = openSearch()
         search.typeText("ECHOES")
-        XCTAssertTrue(app.buttons["search.Échoes"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["search.Échoes"].appears(within: 3))
         search.typeText("zzz")
-        XCTAssertTrue(app.staticTexts["No songs match"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["No songs match"].appears(within: 3))
     }
 
     func testPlayFromQueue() {
@@ -639,14 +637,18 @@ final class SongsFaceTests: XCTestCase {
     func testMacNowPlayingStreams() {
         launch("library")
         let row = app.buttons["nowplaying.Midnight Radio"]
-        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertTrue(row.appears(within: 8))
         row.tap()
         XCTAssertTrue(onPlayerFace())
         backToSongs()
         waitForProbe("song=Midnight Radio|context=single")
     }
+}
 
-    // MARK: Swipes and the Queue
+// MARK: Swipes and the Queue
+
+/// Swipes on rows, the Queue, and what a swipe's buttons say when they fail.
+final class SongsQueueTests: SongsFaceTestCase {
 
     func testSwipeRightQueues() {
         launch("songs")
@@ -675,7 +677,7 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertFalse(probe.contains("song=Northbound"))
         app.buttons["queue-remove"].tap()
         waitForProbe("queue=Wireless|")
-        XCTAssertTrue(app.buttons["queue-select"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["queue-select"].appears(within: 3))
         app.buttons["Undo"].tap()
         waitForProbe("queue=Northbound,Wireless,Glass Orchard|")
     }
@@ -685,7 +687,7 @@ final class SongsFaceTests: XCTestCase {
         reveal(app.buttons["queue-select"]).tap()
         XCTAssertFalse(app.buttons["queue-remove"].isEnabled)
         app.buttons["queue-done"].tap()
-        XCTAssertTrue(app.buttons["queue-clear"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["queue-clear"].appears(within: 3))
         app.buttons["queue.Wireless"].tap()
         XCTAssertTrue(onPlayerFace())
         waitForProbe("song=Wireless")
@@ -715,7 +717,12 @@ final class SongsFaceTests: XCTestCase {
         launch("library")
         let first = reveal(app.buttons["queue.Northbound"])
         let last = app.buttons["queue.Glass Orchard"]
-        first.press(forDuration: 0.8, thenDragTo: last, withVelocity: .slow, thenHoldForDuration: 0.4)
+        // A row dropped on the middle of the last row lands before or after it at random, so the drop is near the
+        // bottom of the last row.
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        first.coordinate(withNormalizedOffset: center).press(forDuration: 0.8,
+            thenDragTo: last.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)),
+            withVelocity: .slow, thenHoldForDuration: 0.4)
         waitForProbe("queue=Wireless,Glass Orchard,Northbound|")
     }
 
@@ -723,7 +730,7 @@ final class SongsFaceTests: XCTestCase {
         launch("songs")
         openAlbum("Field Notes")
         swipeAndTap(reveal(app.buttons["album.Copper Sky"]), right: false, action: "Keep on iPhone")
-        XCTAssertTrue(app.images["Kept on iPhone"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.images["Kept on iPhone"].appears(within: 4))
         shot("kept")
     }
 
@@ -736,7 +743,7 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertFalse(app.buttons["row-retry"].exists)
         shot("keep-gone")
         app.buttons["row-dismiss"].tap()
-        XCTAssertFalse(app.buttons["album.Copper Sky"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["album.Copper Sky"].disappears(within: 3))
     }
 
     func testKeepWithAChangedKeySaysPairAgain() {
@@ -746,18 +753,18 @@ final class SongsFaceTests: XCTestCase {
         swipeAndTap(row, right: false, action: "Keep on iPhone")
         XCTAssertTrue(waitForLabel(row, "Pair again"), row.label)
         // The glass button and the gear get a red dot, and Settings has the reminder with Scan.
-        XCTAssertTrue(app.descendants(matching: .any)["controls-badge"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["controls-badge"].appears(within: 3))
         XCTAssertEqual(controls.value as? String, "Pair again")
         openControls()
-        XCTAssertTrue(app.descendants(matching: .any)["settings-badge"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["settings-badge"].appears(within: 3))
         XCTAssertEqual(app.buttons["Settings"].value as? String, "Pair again")
         shot("pair-again")
         openSettings()
         let scan = app.buttons["mac-scan"]
-        XCTAssertTrue(scan.waitForExistence(timeout: 3))
+        XCTAssertTrue(scan.appears(within: 3))
         shot("pair-again-settings")
         scan.tap()
-        XCTAssertTrue(app.navigationBars["Pair a Mac"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.navigationBars["Pair a Mac"].appears(within: 4))
     }
 
     func testPlayThatDoesNotStartSaysSo() {
@@ -771,26 +778,30 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertTrue(app.buttons["row-retry"].exists)
         shot("play-failed")
         app.buttons["row-dismiss"].tap()
-        XCTAssertFalse(app.buttons["row-retry"].waitForExistence(timeout: 1))
+        XCTAssertTrue(app.buttons["row-retry"].disappears(within: 1))
     }
+}
 
-    // MARK: Hide and delete
+// MARK: Hide and delete
+
+/// Hide and Delete on rows, albums and the Mac's folders, and what a tap or a long press on a sleeve does.
+final class SongsHideTests: SongsFaceTestCase {
 
     func testSwipeLeftHidesWithUndo() {
         launch("songs")
         openAlbum("Low Tide")
         reveal(app.buttons["album.Glass Orchard"]).swipeLeft()
         let hide = app.buttons["Hide"]
-        XCTAssertTrue(hide.waitForExistence(timeout: 2))
+        XCTAssertTrue(hide.appears(within: 2))
         shot("swipe-actions")
         hide.tap()
-        XCTAssertTrue(app.staticTexts["Hidden"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Hidden"].appears(within: 3))
         waitForProbe("hidden=1")
         XCTAssertFalse(app.buttons["album.Glass Orchard"].exists)
         shot("hidden-pill")
         app.buttons["Undo"].tap()
         waitForProbe("hidden=0")
-        XCTAssertTrue(app.buttons["album.Glass Orchard"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["album.Glass Orchard"].appears(within: 3))
         waitForProbe("local=6")
     }
 
@@ -799,11 +810,11 @@ final class SongsFaceTests: XCTestCase {
         launch("songs")
         openAlbum("Quiet Engines")
         reveal(app.buttons["album-more"]).tap()
-        XCTAssertTrue(app.buttons["Hide Album"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["Hide Album"].appears(within: 2))
         shot("album-more-menu")
         app.buttons["Hide Album"].tap()
         waitForProbe("hidden=1")
-        XCTAssertFalse(app.buttons["album-tile.Quiet Engines"].waitForExistence(timeout: 1))
+        XCTAssertTrue(app.buttons["album-tile.Quiet Engines"].disappears(within: 1))
         openSettings()
         let show = app.buttons["hidden-show.Quiet Engines"]
         var n = 0
@@ -816,7 +827,7 @@ final class SongsFaceTests: XCTestCase {
         shot("settings-hidden")
         show.tap()
         waitForProbe("hidden=0")
-        XCTAssertFalse(show.waitForExistence(timeout: 1))
+        XCTAssertTrue(show.disappears(within: 1))
         app.buttons["Close"].tap()
         XCTAssertTrue(reveal(app.buttons["album-tile.Quiet Engines"]).exists)
     }
@@ -826,19 +837,19 @@ final class SongsFaceTests: XCTestCase {
         openAlbum("Low Tide")
         swipeAndTap(reveal(app.buttons["album.Glass Orchard"]), right: false, action: "Delete")
         let delete = app.buttons["Delete Song"].firstMatch
-        XCTAssertTrue(delete.waitForExistence(timeout: 3))
+        XCTAssertTrue(delete.appears(within: 3))
         XCTAssertTrue(app.staticTexts["Delete “Glass Orchard”?"].exists)
         XCTAssertTrue(app.staticTexts["1 song on iPhone."].exists)
         shot("delete-song-dialog")
         // The dialog is a popover here, with no Cancel button: a tap outside it cancels.
         if app.buttons["Cancel"].exists { app.buttons["Cancel"].firstMatch.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.25)).tap() }
-        XCTAssertTrue(delete.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(delete.disappears(within: 3))
         waitForProbe("local=6")
         XCTAssertTrue(app.buttons["album.Glass Orchard"].exists)
         swipeAndTap(reveal(app.buttons["album.Glass Orchard"]), right: false, action: "Delete")
-        XCTAssertTrue(delete.waitForExistence(timeout: 3))
+        XCTAssertTrue(delete.appears(within: 3))
         delete.tap()
-        XCTAssertTrue(app.staticTexts["1 song deleted"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["1 song deleted"].appears(within: 3))
         waitForProbe("local=5")
         XCTAssertFalse(app.buttons["album.Glass Orchard"].exists)
     }
@@ -857,11 +868,11 @@ final class SongsFaceTests: XCTestCase {
         reveal(app.buttons["album-more"]).tap()
         app.buttons["Delete Album"].tap()
         let delete = app.buttons["Delete 4 Songs"].firstMatch
-        XCTAssertTrue(delete.waitForExistence(timeout: 3))
+        XCTAssertTrue(delete.appears(within: 3))
         XCTAssertTrue(app.staticTexts["4 songs on iPhone and Studio Mac. Studio Mac moves its copies to the Trash."].exists)
         shot("delete-album-dialog")
         delete.tap()
-        XCTAssertTrue(app.staticTexts["4 songs deleted"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["4 songs deleted"].appears(within: 4))
         waitForProbe("local=2|macsongs=5|")
         XCTAssertFalse(app.buttons["album-tile.Low Tide"].exists)
     }
@@ -872,7 +883,7 @@ final class SongsFaceTests: XCTestCase {
         let row = reveal(app.buttons["album.Copper Sky"])
         swipeAndTap(row, right: false, action: "Delete")
         let delete = app.buttons["Delete Song"].firstMatch
-        XCTAssertTrue(delete.waitForExistence(timeout: 3))
+        XCTAssertTrue(delete.appears(within: 3))
         XCTAssertTrue(app.staticTexts["1 song on Studio Mac. Studio Mac moves it to the Trash."].exists)
         delete.tap()
         XCTAssertTrue(waitForLabel(row, "Not reachable"), row.label)
@@ -887,15 +898,15 @@ final class SongsFaceTests: XCTestCase {
         reveal(app.buttons["album-more"]).tap()
         app.buttons["Delete Album"].tap()
         let delete = app.buttons["Delete 3 Songs"].firstMatch
-        XCTAssertTrue(delete.waitForExistence(timeout: 3))
+        XCTAssertTrue(delete.appears(within: 3))
         delete.tap()
         let pill = app.descendants(matching: .any)["control-failure"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 4))
+        XCTAssertTrue(pill.appears(within: 4))
         XCTAssertTrue(pill.label.contains("Delete failed"), pill.label)
         XCTAssertTrue(app.buttons["control-retry"].exists)
         shot("delete-failed-heading")
         app.buttons["control-dismiss"].tap()
-        XCTAssertTrue(app.buttons["album-more"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["album-more"].appears(within: 2))
         waitForProbe("macsongs=3|")
     }
 
@@ -904,12 +915,12 @@ final class SongsFaceTests: XCTestCase {
         let row = reveal(app.buttons["folder.Music"])
         swipeAndTap(row, right: false, action: "Remove")
         let remove = app.buttons["Remove Folder"].firstMatch
-        XCTAssertTrue(remove.waitForExistence(timeout: 3))
+        XCTAssertTrue(remove.appears(within: 3))
         XCTAssertTrue(app.staticTexts["Remove “Music”?"].exists)
         XCTAssertTrue(app.staticTexts["Studio Mac stops sharing this folder. Its 3 songs stay on Studio Mac."].exists)
         shot("remove-folder-dialog")
         remove.tap()
-        XCTAssertTrue(app.staticTexts["Folder removed"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Folder removed"].appears(within: 4))
         waitForProbe("macsongs=0|")
         XCTAssertFalse(app.buttons["folder.Music"].exists)
         XCTAssertTrue(app.buttons["folder.iPhone"].exists)
@@ -919,7 +930,7 @@ final class SongsFaceTests: XCTestCase {
         launch("songs")
         swipeAndTap(reveal(app.buttons["folder.Music"]), right: false, action: "Hide")
         waitForProbe("hidden=1")
-        XCTAssertFalse(app.buttons["folder.Music"].waitForExistence(timeout: 1))
+        XCTAssertTrue(app.buttons["folder.Music"].disappears(within: 1))
         XCTAssertFalse(app.buttons["album-tile.Field Notes"].exists)
         app.buttons["Undo"].tap()
         waitForProbe("hidden=0")
@@ -930,7 +941,7 @@ final class SongsFaceTests: XCTestCase {
         launch("songs")
         openAlbum("Quiet Engines")
         reveal(app.buttons["album-queue"]).tap()
-        XCTAssertTrue(app.staticTexts["Album queued"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Album queued"].appears(within: 3))
         waitForProbe("queue=Harbour Lights,Night Ferry|")
         shot("album-queued")
     }
@@ -955,14 +966,16 @@ final class SongsFaceTests: XCTestCase {
     }
 
     func testOpenAlbumScrollsItsSongsOnScreen() {
-        launch("library", ["--albums=40"])
+        // Without its animation, the scroll to the opened album stops short of the sleeve's row, which never happens
+        // with animations on, so this test keeps them.
+        launch("library", ["--albums=40", "--animations"])
         // An album open near the top closes when one further down opens, and the list must not leave the new
         // album's first songs above the top.
         openAlbum("Low Tide")
-        XCTAssertTrue(app.buttons["album.Paper Lanterns"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["album.Paper Lanterns"].appears(within: 3))
         let tile = openAlbum("Satellites", tries: 20)
         let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'album.'")).firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 3))
+        XCTAssertTrue(first.appears(within: 3))
         RunLoop.current.run(until: Date().addingTimeInterval(0.8))
         let list = app.collectionViews.firstMatch.frame
         XCTAssertTrue(first.isHittable, "the album's first song is on screen")
@@ -970,8 +983,12 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertLessThan(first.frame.maxY, list.maxY)
         shot("album-scrolled")
     }
+}
 
-    // MARK: The sleeves
+// MARK: The sleeves
+
+/// The rows of sleeves, the page turns back to the record, and the Macs in Settings.
+final class SongsPageTests: SongsFaceTestCase {
 
     func testSleevesFillARowAndOpenUnderIt() {
         launch("songs")
@@ -983,12 +1000,12 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "The Wending")
         quiet.press(forDuration: 0.7)
         let song = app.buttons["album.Harbour Lights"]
-        XCTAssertTrue(song.waitForExistence(timeout: 3))
+        XCTAssertTrue(song.appears(within: 3))
         XCTAssertGreaterThan(song.frame.minY, quiet.frame.maxY, "the songs open under the row of sleeves")
         XCTAssertTrue(quiet.isSelected)
         shot("sleeve-open")
         quiet.press(forDuration: 0.7)
-        XCTAssertFalse(song.waitForExistence(timeout: 1.5), "a second long press closes the album")
+        XCTAssertTrue(song.disappears(within: 1.5), "a second long press closes the album")
     }
 
     func testLargeLibraryIsSplitUnderLetters() {
@@ -1024,7 +1041,7 @@ final class SongsFaceTests: XCTestCase {
         launch("songs")
         waitForProbe("song=Paper Lanterns")
         let mini = app.buttons["miniPlayer"]
-        XCTAssertTrue(mini.waitForExistence(timeout: 4))
+        XCTAssertTrue(mini.appears(within: 4))
         XCTAssertEqual(mini.label, "Now Playing")
         XCTAssertEqual(mini.value as? String, "Paper Lanterns")
         shot("mini-player")
@@ -1034,8 +1051,8 @@ final class SongsFaceTests: XCTestCase {
 
         // The record floats over a folder's songs too.
         reveal(app.buttons["folder.iPhone"]).tap()
-        XCTAssertTrue(app.buttons["folder.Night Ferry"].waitForExistence(timeout: 5))
-        XCTAssertTrue(mini.waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["folder.Night Ferry"].appears(within: 5))
+        XCTAssertTrue(mini.appears(within: 2))
         mini.tap()
         XCTAssertTrue(onPlayerFace())
         waitForProbe("song=Paper Lanterns|context=album:")
@@ -1043,7 +1060,7 @@ final class SongsFaceTests: XCTestCase {
 
     func testNoMiniPlayerWithNothingLoaded() {
         launch("empty")
-        XCTAssertTrue(app.staticTexts["Add songs to On My iPhone › Muskey in the Files app"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Add songs to On My iPhone › Muskey in the Files app"].appears(within: 4))
         XCTAssertFalse(app.buttons["miniPlayer"].exists)
     }
 
@@ -1070,7 +1087,7 @@ final class SongsFaceTests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 420)), withVelocity: .slow, thenHoldForDuration: 0.3)
         RunLoop.current.run(until: Date().addingTimeInterval(0.8))
         XCTAssertFalse(turned(), "the pull past the top turned to the record")
-        XCTAssertTrue(controls.waitForExistence(timeout: 3))
+        XCTAssertTrue(controls.appears(within: 3))
     }
 
     // MARK: The Mac, in Settings
@@ -1080,7 +1097,7 @@ final class SongsFaceTests: XCTestCase {
         openSettings()
         app.buttons["settings-mac.Laptop"].tap()
         let picker = app.segmentedControls["output-picker"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 3))
+        XCTAssertTrue(picker.appears(within: 3))
         picker.buttons["Mac"].tap()
         shot("settings-macs")
         app.buttons["Close"].tap()
@@ -1092,15 +1109,19 @@ final class SongsFaceTests: XCTestCase {
         app.buttons["Close"].tap()
         waitForProbe("output=iPhone|mac=Studio Mac")
     }
+}
 
-    // MARK: Glass controls
+// MARK: Glass controls
+
+/// The glass button beside the record and the controls that it opens.
+final class SongsGlassControlsTests: SongsFaceTestCase {
 
     /// The glass button sits beside the record on its middle line. A tap opens Search, Record and Settings to its left,
     /// a tap elsewhere closes them, and Search opens the search bar over the keyboard.
     func testGlassControlsOpenBesideTheRecordAndSearch() {
         launch("library")
         let mini = app.buttons["miniPlayer"]
-        XCTAssertTrue(mini.waitForExistence(timeout: 3))
+        XCTAssertTrue(mini.appears(within: 3))
         XCTAssertEqual(controls.frame.midY, mini.frame.midY, accuracy: 2)
         XCTAssertLessThan(controls.frame.maxX, mini.frame.minX)
         XCTAssertFalse(app.textFields["search"].exists)
@@ -1110,7 +1131,7 @@ final class SongsFaceTests: XCTestCase {
         let closed = controls.frame
         controls.tap()
         let search = app.buttons["songs-search"], record = app.buttons["songs-record"], settings = app.buttons["Settings"]
-        XCTAssertTrue(search.waitForExistence(timeout: 3))
+        XCTAssertTrue(search.appears(within: 3))
         settle(settings)
         // Left of the glass button, in a row on its middle line.
         var right = closed.minX
@@ -1125,29 +1146,29 @@ final class SongsFaceTests: XCTestCase {
         shot("controls-open")
 
         point(0.3, 0.35).tap()
-        XCTAssertTrue(search.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(search.disappears(within: 3))
         XCTAssertEqual(controls.label, "Controls")
         XCTAssertEqual(controls.frame, closed)
 
         tapControl("songs-search")
         let field = app.textFields["search"]
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertTrue(field.appears(within: 3))
         let keyboard = app.keyboards.firstMatch
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 3))
+        XCTAssertTrue(keyboard.appears(within: 3))
         XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 1)
         field.typeText("echoes")
-        XCTAssertTrue(app.buttons["search.Échoes"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["search.Échoes"].appears(within: 3))
         shot("search-open")
         app.buttons["search-close"].tap()
-        XCTAssertTrue(field.waitForNonExistence(timeout: 3))
-        XCTAssertTrue(controls.waitForExistence(timeout: 3))
+        XCTAssertTrue(field.disappears(within: 3))
+        XCTAssertTrue(controls.appears(within: 3))
         XCTAssertFalse(app.buttons["search.Échoes"].exists)
     }
 
     /// In Random the glass controls also carry the album order and Shuffle, above the others.
     func testGlassControlsInRandomHaveTheOrderAndShuffle() {
         launch("library", ["--album-order=random"])
-        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 4))
+        XCTAssertTrue(sleeveFlow.appears(within: 4))
         let closed = controls.frame
         openControls()
         let order = app.buttons["albums-order"], shuffle = app.buttons["albums-shuffle"]
@@ -1162,8 +1183,8 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertLessThan(closed.maxX, app.buttons["miniPlayer"].frame.minX)
         shot("controls-open-random")
         tapControl("songs-search")
-        XCTAssertTrue(app.textFields["search"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.textFields["search"].appears(within: 3))
+        XCTAssertTrue(app.keyboards.firstMatch.appears(within: 3))
         // The sleeves stay behind the empty search bar.
         XCTAssertTrue(sleeveFlow.exists)
         shot("search-open-random")
@@ -1174,10 +1195,10 @@ final class SongsFaceTests: XCTestCase {
     func testSwipeButtonsFadeTheRecord() {
         launch("library")
         let mini = app.buttons["miniPlayer"]
-        XCTAssertTrue(mini.waitForExistence(timeout: 3))
+        XCTAssertTrue(mini.appears(within: 3))
         // The iPhone's folder lists every song on it, enough rows to pass under the record.
         reveal(app.buttons["folder.iPhone"]).tap()
-        XCTAssertTrue(app.buttons["folder.Night Ferry"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["folder.Night Ferry"].appears(within: 5))
         let list = app.collectionViews.firstMatch
         let recordY = mini.frame.midY
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'folder.'"))
@@ -1204,7 +1225,7 @@ final class SongsFaceTests: XCTestCase {
             // A short swipe from the left part of the row, which a full swipe would turn into Delete.
             let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
             start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: -150, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.1)
-            XCTAssertTrue(delete.waitForExistence(timeout: 3), "no Delete on \(row.identifier)")
+            XCTAssertTrue(delete.appears(within: 3), "no Delete on \(row.identifier)")
             waitForProbe("swipe=open|")
             XCTAssertTrue(corner(shown: false), "the record still shows over the row's buttons")
             XCTAssertTrue(delete.isHittable)
@@ -1232,23 +1253,23 @@ final class SongsFaceTests: XCTestCase {
         guard let again = rowAtRecord() else { return XCTFail("no row at the record's height after the scroll") }
         let swipe = again.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
         swipe.press(forDuration: 0.02, thenDragTo: swipe.withOffset(CGVector(dx: -150, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.1)
-        XCTAssertTrue(delete.waitForExistence(timeout: 3))
+        XCTAssertTrue(delete.appears(within: 3))
         delete.tap()
         let confirm = app.buttons["Delete Song"].firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        XCTAssertTrue(confirm.appears(within: 3))
         shot("swipe-delete-dialog")
         // The dialog is a popover, with no Cancel button: a tap outside it cancels.
         if app.buttons["Cancel"].exists { app.buttons["Cancel"].firstMatch.tap() } else { point(0.8, 0.25).tap() }
-        XCTAssertTrue(confirm.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(confirm.disappears(within: 3))
         back("Delete")
 
         // A swipe back the other way, on a queue row of the songs: in a folder, a swipe to the right turns back a page.
         point(0.01, 0.5).press(forDuration: 0.05, thenDragTo: point(0.8, 0.5), withVelocity: .fast, thenHoldForDuration: 0)
-        XCTAssertTrue(app.buttons["folder.Night Ferry"].waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["folder.Night Ferry"].disappears(within: 3))
         let queued = reveal(app.buttons["queue.Northbound"], up: false)
         let left = queued.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))
         left.press(forDuration: 0.02, thenDragTo: left.withOffset(CGVector(dx: -120, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.1)
-        XCTAssertTrue(app.buttons["Remove"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Remove"].appears(within: 3))
         waitForProbe("swipe=open|")
         XCTAssertTrue(corner(shown: false))
         let right = queued.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
@@ -1264,10 +1285,10 @@ final class SongsFaceTests: XCTestCase {
         openSettings()
         app.buttons["settings-mac.Laptop"].tap()
         let retry = app.buttons["mac-retry"]
-        XCTAssertTrue(retry.waitForExistence(timeout: 4))
+        XCTAssertTrue(retry.appears(within: 4))
         shot("mac-unreachable-settings")
         app.buttons["Close"].tap()
-        XCTAssertTrue(badge.waitForExistence(timeout: 3))
+        XCTAssertTrue(badge.appears(within: 3))
         XCTAssertEqual(controls.value as? String, "Not reachable")
         openControls()
         XCTAssertTrue(app.descendants(matching: .any)["settings-badge"].exists)
@@ -1275,14 +1296,18 @@ final class SongsFaceTests: XCTestCase {
         shot("mac-unreachable")
         openSettings()
         retry.tap()
-        XCTAssertTrue(retry.waitForExistence(timeout: 3))
+        XCTAssertTrue(retry.appears(within: 3))
         app.buttons["Dismiss"].tap()
-        XCTAssertFalse(retry.waitForExistence(timeout: 1))
+        XCTAssertTrue(retry.disappears(within: 1))
         app.buttons["Close"].tap()
-        XCTAssertFalse(badge.waitForExistence(timeout: 1))
+        XCTAssertTrue(badge.disappears(within: 1))
     }
+}
 
-    // MARK: A Mac that doesn't answer
+// MARK: A Mac that doesn't answer
+
+/// Songs, Recents and streams of a Mac that doesn't answer.
+final class SongsOfflineTests: SongsFaceTestCase {
 
     /// The songs of a Mac that doesn't answer and have no copy are dimmed, and a tap says Not reachable at once,
     /// without turning to the record. Retry asks the Mac again.
@@ -1301,9 +1326,9 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertTrue(app.buttons["row-retry"].exists)
         shot("offline-row-tap")
         app.buttons["row-retry"].tap()
-        XCTAssertTrue(app.buttons["row-retry"].waitForExistence(timeout: 4), "still away after the check")
+        XCTAssertTrue(app.buttons["row-retry"].appears(within: 4), "still away after the check")
         app.buttons["row-dismiss"].tap()
-        XCTAssertFalse(app.buttons["row-retry"].waitForExistence(timeout: 1))
+        XCTAssertTrue(app.buttons["row-retry"].disappears(within: 1))
         waitForProbe("song=Paper Lanterns")
     }
 
@@ -1336,17 +1361,17 @@ final class SongsFaceTests: XCTestCase {
     func testPlayerSaysNotReachable() {
         launch("library", ["--mac-offline"])
         let mini = app.buttons["miniPlayer"]
-        XCTAssertTrue(mini.waitForExistence(timeout: 4))
+        XCTAssertTrue(mini.appears(within: 4))
         mini.tap()
         XCTAssertTrue(onPlayerFace())
         // The pill is a group, so its text is read from inside it.
         let activity = app.descendants(matching: .any)["activity"]
-        XCTAssertTrue(activity.staticTexts["Not reachable"].waitForExistence(timeout: 3))
+        XCTAssertTrue(activity.staticTexts["Not reachable"].appears(within: 3))
         shot("offline-player")
         app.buttons["activityRetry"].tap()
-        XCTAssertTrue(activity.staticTexts["Connecting"].waitForExistence(timeout: 2))
+        XCTAssertTrue(activity.staticTexts["Connecting"].appears(within: 2))
         shot("offline-player-connecting")
-        XCTAssertTrue(activity.staticTexts["Not reachable"].waitForExistence(timeout: 4))
+        XCTAssertTrue(activity.staticTexts["Not reachable"].appears(within: 4))
     }
 
     func testRecentOfAMacThatDoesNotAnswer() {
@@ -1354,7 +1379,7 @@ final class SongsFaceTests: XCTestCase {
         let recent = reveal(app.buttons["recent.Copper Sky"])
         XCTAssertTrue((recent.value as? String ?? "").contains("Not reachable"))
         recent.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["recent-failure"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.descendants(matching: .any)["recent-failure"].appears(within: 2))
         XCTAssertTrue(songsFaceUp, "the songs face stays")
         shot("offline-recents")
         reveal(app.buttons["folder.Music"])
@@ -1366,33 +1391,38 @@ final class SongsFaceTests: XCTestCase {
     func testStreamEndsWhenTheMacStopsAnswering() {
         launch("library", ["--mac-offline-after=7"])
         let row = app.buttons["nowplaying.Midnight Radio"]
-        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertTrue(row.appears(within: 8))
         row.tap()
         XCTAssertTrue(onPlayerFace())
         let activity = app.descendants(matching: .any)["activity"]
-        XCTAssertTrue(activity.staticTexts["Not reachable"].waitForExistence(timeout: 14))
+        XCTAssertTrue(activity.staticTexts["Not reachable"].appears(within: 14))
         shot("offline-stream-lost")
     }
+}
 
-    // MARK: Link, microphone
+// MARK: Link, microphone
 
+extension SongsFaceTestCase {
     /// Types a link into the search bar.
-    private func paste(_ text: String) {
+    func paste(_ text: String) {
         openSearch().typeText(text)
     }
+}
 
+/// Links pasted in the search bar: a song, a playlist, and Add Album.
+final class SongsLinkTests: SongsFaceTestCase {
     func testPastedSongLinkShowsItsDetailsAndPlays() {
         launch("songs")
         paste("https://www.youtube.com/watch?v=abc")
         let song = app.buttons["link-song"]
-        XCTAssertTrue(song.waitForExistence(timeout: 5))
+        XCTAssertTrue(song.appears(within: 5))
         XCTAssertTrue(song.label.contains("Lighthouse Keeper"), song.label)
         XCTAssertTrue(song.label.contains("Ferris Lane"), song.label)
         XCTAssertTrue(song.label.contains("3:33"), song.label)
         XCTAssertTrue(app.staticTexts["YouTube"].exists)
         shot("link-song")
         song.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["link-progress"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["link-progress"].appears(within: 3))
         shot("link-song-progress")
         XCTAssertTrue(onPlayerFace())
         backToSongs()
@@ -1405,9 +1435,9 @@ final class SongsFaceTests: XCTestCase {
         launch("songs", ["--link-reading"])
         paste("https://www.youtube.com/watch?v=abc")
         let row = app.buttons["link-row"]
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(row.appears(within: 3))
         XCTAssertTrue(row.label.contains("Download on Studio Mac"), row.label)
-        XCTAssertTrue(app.descendants(matching: .any)["link-reading"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["link-reading"].appears(within: 3))
         shot("link-reading")
         row.tap()
         XCTAssertTrue(onPlayerFace())
@@ -1419,7 +1449,7 @@ final class SongsFaceTests: XCTestCase {
         launch("songs", ["--link-reading"])
         paste("https://open.spotify.com/track/abc")
         let row = app.buttons["link-row"]
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(row.appears(within: 3))
         XCTAssertFalse(row.isEnabled)
     }
 
@@ -1427,7 +1457,7 @@ final class SongsFaceTests: XCTestCase {
         launch("songs")
         paste("https://www.youtube.com/playlist?list=PLmock")
         let head = app.descendants(matching: .any)["link-list"]
-        XCTAssertTrue(head.waitForExistence(timeout: 6))
+        XCTAssertTrue(head.appears(within: 6))
         XCTAssertTrue(app.staticTexts["Night Drive"].exists)
         XCTAssertTrue(app.staticTexts["Coastal Radio"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["link-count"].label.contains("6 songs"))
@@ -1435,7 +1465,7 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertTrue(app.buttons["link-entry.Tail Lights"].label.contains("4:05"), app.buttons["link-entry.Tail Lights"].label)
         shot("link-playlist")
         app.buttons["link-play-all"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["link-progress"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["link-progress"].appears(within: 3))
         shot("link-playlist-progress")
         XCTAssertTrue(onPlayerFace())
         backToSongs()
@@ -1449,16 +1479,16 @@ final class SongsFaceTests: XCTestCase {
         launch("songs")
         paste("https://music.youtube.com/playlist?list=OLAK5uy_mock")
         let add = app.buttons["link-add-album"]
-        XCTAssertTrue(add.waitForExistence(timeout: 6))
+        XCTAssertTrue(add.appears(within: 6))
         XCTAssertTrue(app.buttons["link-play-all"].exists)
         shot("link-album")
         add.tap()
         let progress = app.descendants(matching: .any)["link-album-progress"]
-        XCTAssertTrue(progress.waitForExistence(timeout: 3))
+        XCTAssertTrue(progress.appears(within: 3))
         XCTAssertTrue(waitForLabel(progress, "2 of 6"), progress.label)
         shot("link-album-progress")
         let added = app.descendants(matching: .any)["link-album-added"]
-        XCTAssertTrue(added.waitForExistence(timeout: 8))
+        XCTAssertTrue(added.appears(within: 8))
         XCTAssertEqual(added.label, "Added")
         XCTAssertFalse(app.descendants(matching: .any)["link-album-downloads"].exists)
         XCTAssertFalse(add.exists)
@@ -1469,27 +1499,27 @@ final class SongsFaceTests: XCTestCase {
         launch("songs", ["--fail=album-once"])
         paste("https://www.youtube.com/playlist?list=PLmock")
         let add = app.buttons["link-add-album"]
-        XCTAssertTrue(add.waitForExistence(timeout: 6))
+        XCTAssertTrue(add.appears(within: 6))
         add.tap()
         let failure = app.descendants(matching: .any)["link-album-failure"]
-        XCTAssertTrue(failure.waitForExistence(timeout: 8))
+        XCTAssertTrue(failure.appears(within: 8))
         XCTAssertEqual(failure.label, "2 songs failed")
         XCTAssertTrue(app.buttons["link-album-retry"].exists)
         shot("link-album-failed")
         // Retry adds the songs that are still missing, and this time they download.
         app.buttons["link-album-retry"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["link-album-added"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["link-album-added"].appears(within: 8))
         XCTAssertFalse(failure.exists)
     }
 
     func testAddAlbumFailureDismisses() {
         launch("songs", ["--fail=album"])
         paste("https://www.youtube.com/playlist?list=PLmock")
-        XCTAssertTrue(app.buttons["link-add-album"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["link-add-album"].appears(within: 6))
         app.buttons["link-add-album"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["link-album-failure"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["link-album-failure"].appears(within: 8))
         app.buttons["Dismiss"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["link-add-album"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["link-add-album"].appears(within: 3))
         XCTAssertFalse(app.descendants(matching: .any)["link-album-failure"].exists)
     }
 
@@ -1497,9 +1527,9 @@ final class SongsFaceTests: XCTestCase {
         launch("songs", ["--album-unsynced"])
         paste("https://open.spotify.com/album/mock")
         let add = app.buttons["link-add-album"]
-        XCTAssertTrue(add.waitForExistence(timeout: 6))
+        XCTAssertTrue(add.appears(within: 6))
         add.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["link-album-added"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["link-album-added"].appears(within: 10))
         let downloads = app.descendants(matching: .any)["link-album-downloads"]
         XCTAssertTrue(downloads.exists)
         XCTAssertEqual(downloads.label, "In Downloads on Studio Mac")
@@ -1510,31 +1540,36 @@ final class SongsFaceTests: XCTestCase {
         launch("songs", ["--mac-offline"])
         paste("https://music.youtube.com/playlist?list=OLAK5uy_mock")
         let add = app.buttons["link-add-album"]
-        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        XCTAssertTrue(add.appears(within: 8))
         add.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["link-album-progress"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.descendants(matching: .any)["link-album-added"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["link-album-progress"].appears(within: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["link-album-added"].appears(within: 10))
     }
 
     func testAddAlbumIsLeftOutForASpotifyPlaylist() {
         launch("songs")
         paste("https://open.spotify.com/playlist/mock")
-        XCTAssertTrue(app.buttons["link-play-all"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["link-play-all"].appears(within: 6))
         XCTAssertFalse(app.buttons["link-add-album"].exists)
     }
 
     func testAddAlbumIsLeftOutWithoutAMacOrYTDLP() {
         launch("songs", ["--mac-offline", "--no-phone-links"])
         paste("https://music.youtube.com/playlist?list=OLAK5uy_mock")
-        XCTAssertTrue(app.descendants(matching: .any)["link-list"].waitForExistence(timeout: 8) || app.buttons["link-row"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.descendants(matching: .any)["link-list"].appears(within: 8) || app.buttons["link-row"].appears(within: 2))
         XCTAssertFalse(app.buttons["link-add-album"].exists)
     }
+}
 
+// MARK: Link rows and their failures
+
+/// A link's rows, and the reminders on them when a read or a download fails or no Mac is paired.
+final class SongsLinkRowTests: SongsFaceTestCase {
     func testPlaylistRowPlaysThatSong() {
         launch("songs")
         paste("https://www.youtube.com/playlist?list=PLmock")
         let row = app.buttons["link-entry.Motorway Hymn"]
-        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        XCTAssertTrue(row.appears(within: 6))
         row.tap()
         XCTAssertTrue(onPlayerFace())
         backToSongs()
@@ -1544,14 +1579,14 @@ final class SongsFaceTests: XCTestCase {
     func testLinkInsideTextIsFound() {
         launch("songs")
         paste("Listen to this: youtu.be/abc ")
-        XCTAssertTrue(app.buttons["link-song"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["link-song"].appears(within: 6))
         XCTAssertFalse(app.staticTexts["No songs match"].exists)
     }
 
     func testUnreadableLinkShowsRetry() {
         launch("songs", ["--fail=details"])
         paste("https://example.com/page")
-        XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["Retry"].appears(within: 6))
         XCTAssertTrue(waitForLabel(app.buttons["link-row"], "No songs found"), app.buttons["link-row"].label)
         shot("link-unreadable")
         // The ✕ leaves the row that downloads the link as it is.
@@ -1571,9 +1606,9 @@ final class SongsFaceTests: XCTestCase {
         launch("songs", ["--fail=download"])
         paste("https://www.youtube.com/watch?v=abc")
         let song = app.buttons["link-song"]
-        XCTAssertTrue(song.waitForExistence(timeout: 6))
+        XCTAssertTrue(song.appears(within: 6))
         song.tap()
-        XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["Retry"].appears(within: 6))
         XCTAssertTrue(waitForLabel(song, "Download failed"), song.label)
         shot("link-failed")
         app.buttons["Dismiss"].tap()
@@ -1584,18 +1619,18 @@ final class SongsFaceTests: XCTestCase {
         launch("songs", ["--no-mac", "--no-phone-links"])
         paste("https://www.youtube.com/watch?v=abc")
         let pair = app.buttons["link-pair"]
-        XCTAssertTrue(pair.waitForExistence(timeout: 3))
+        XCTAssertTrue(pair.appears(within: 3))
         XCTAssertTrue(app.staticTexts["www.youtube.com"].exists)
         shot("link-no-mac")
         pair.tap()
-        XCTAssertTrue(app.navigationBars["Pair a Mac"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.navigationBars["Pair a Mac"].appears(within: 4))
     }
 
     func testSpotifyPlaylistWithoutAMac() {
         launch("songs", ["--no-mac", "--no-phone-links"])
         paste("https://open.spotify.com/playlist/abc")
         let head = app.descendants(matching: .any)["link-list"]
-        XCTAssertTrue(head.waitForExistence(timeout: 6))
+        XCTAssertTrue(head.appears(within: 6))
         XCTAssertTrue(app.buttons["link-pair"].exists)
         // Only the song that is in the library can play without a Mac.
         XCTAssertFalse(app.buttons["link-entry.Slow Signal"].isEnabled)
@@ -1615,21 +1650,25 @@ final class SongsFaceTests: XCTestCase {
         backToSongs()
         waitForProbe("song=Salt and Cedar|context=single")
     }
+}
 
-    // MARK: Links on the iPhone
+// MARK: Links on the iPhone
+
+/// Links that yt-dlp reads and downloads on the iPhone, and the face with no songs.
+final class SongsPhoneLinkTests: SongsFaceTestCase {
 
     /// Without a paired Mac, yt-dlp on the iPhone reads the link and downloads its song, with the same rows.
     func testLinkDownloadsOnTheiPhoneWithoutAMac() {
         launch("songs", ["--no-mac"])
         paste("https://www.youtube.com/watch?v=abc")
         let song = app.buttons["link-song"]
-        XCTAssertTrue(song.waitForExistence(timeout: 6))
+        XCTAssertTrue(song.appears(within: 6))
         XCTAssertTrue(song.label.contains("Lighthouse Keeper"), song.label)
         XCTAssertTrue(song.isEnabled)
         XCTAssertFalse(app.buttons["link-pair"].exists)
         shot("phone-link-song")
         song.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["link-progress"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["link-progress"].appears(within: 3))
         shot("phone-link-progress")
         XCTAssertTrue(onPlayerFace(), "the song plays once it downloads")
         backToSongs()
@@ -1641,9 +1680,9 @@ final class SongsFaceTests: XCTestCase {
         launch("songs", ["--mac-offline", "--link-reading"])
         paste("https://www.youtube.com/watch?v=abc")
         let row = app.buttons["link-row"]
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(row.appears(within: 3))
         XCTAssertTrue(waitForLabel(row, "Download on iPhone"), row.label)
-        XCTAssertTrue(app.descendants(matching: .any)["link-reading"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["link-reading"].appears(within: 3))
         shot("phone-link-reading")
         row.tap()
         XCTAssertTrue(onPlayerFace())
@@ -1656,7 +1695,7 @@ final class SongsFaceTests: XCTestCase {
         launch("songs", ["--no-mac", "--fail=phone-details"])
         paste("https://www.youtube.com/watch?v=abc")
         let row = app.buttons["link-row"]
-        XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["Retry"].appears(within: 6))
         XCTAssertTrue(waitForLabel(row, "Site not reachable"), row.label)
         shot("phone-link-unreachable")
         app.buttons["Dismiss"].tap()
@@ -1669,9 +1708,9 @@ final class SongsFaceTests: XCTestCase {
         launch("songs", ["--mac-offline", "--fail=phone-once"])
         paste("https://www.youtube.com/watch?v=abc")
         let song = app.buttons["link-song"]
-        XCTAssertTrue(song.waitForExistence(timeout: 6))
+        XCTAssertTrue(song.appears(within: 6))
         song.tap()
-        XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Retry"].appears(within: 8))
         XCTAssertTrue(waitForLabel(song, "Download failed"), song.label)
         shot("phone-link-failed")
         app.buttons["Retry"].tap()
@@ -1686,12 +1725,12 @@ final class SongsFaceTests: XCTestCase {
         launch("songs", ["--no-mac"])
         paste("https://open.spotify.com/playlist/abc")
         let head = app.descendants(matching: .any)["link-list"]
-        XCTAssertTrue(head.waitForExistence(timeout: 6))
+        XCTAssertTrue(head.appears(within: 6))
         XCTAssertFalse(app.buttons["link-pair"].exists)
         XCTAssertTrue(app.buttons["link-entry.Slow Signal"].isEnabled, "not dimmed")
         shot("phone-link-spotify")
         app.buttons["link-play-all"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["link-progress"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["link-progress"].appears(within: 3))
         XCTAssertTrue(onPlayerFace())
         backToSongs()
         waitForProbe("song=Slow Signal|context=single")
@@ -1703,7 +1742,7 @@ final class SongsFaceTests: XCTestCase {
         launch("songs", ["--link-reading"])
         paste("https://www.youtube.com/watch?v=abc")
         let row = app.buttons["link-row"]
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(row.appears(within: 3))
         XCTAssertTrue(row.label.contains("Download on Studio Mac"), row.label)
     }
 
@@ -1711,11 +1750,15 @@ final class SongsFaceTests: XCTestCase {
 
     func testEmptyStateSaysWhatToDo() {
         launch("empty")
-        XCTAssertTrue(app.staticTexts["Add songs to On My iPhone › Muskey in the Files app"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Add songs to On My iPhone › Muskey in the Files app"].appears(within: 4))
         shot("empty")
     }
+}
 
-    // MARK: Settings
+// MARK: Settings
+
+/// Settings and Pair a Mac.
+final class SongsSettingsTests: SongsFaceTestCase {
 
     func testSettingsHasEverySection() {
         launch("library")
@@ -1739,11 +1782,11 @@ final class SongsFaceTests: XCTestCase {
         let row = app.descendants(matching: .any)["model.winds"]
         reveal(row)
         row.buttons["Download"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["model-progress.winds"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.descendants(matching: .any)["model-progress.winds"].appears(within: 2))
         shot("model-progress")
-        XCTAssertTrue(row.buttons["Remove"].waitForExistence(timeout: 4))
+        XCTAssertTrue(row.buttons["Remove"].appears(within: 4))
         row.buttons["Remove"].tap()
-        XCTAssertTrue(row.buttons["Download"].waitForExistence(timeout: 2))
+        XCTAssertTrue(row.buttons["Download"].appears(within: 2))
     }
 
     func testSettingsFailedModelDownloadShowsRetry() {
@@ -1752,7 +1795,7 @@ final class SongsFaceTests: XCTestCase {
         let row = app.descendants(matching: .any)["model.notes"]
         reveal(row)
         row.buttons["Download"].tap()
-        XCTAssertTrue(row.buttons["Retry"].waitForExistence(timeout: 4))
+        XCTAssertTrue(row.buttons["Retry"].appears(within: 4))
         XCTAssertTrue(row.staticTexts["Download failed"].exists)
         shot("model-failed")
     }
@@ -1817,22 +1860,22 @@ final class SongsFaceTests: XCTestCase {
         launch("songs")
         openSettings()
         let laptop = app.buttons["settings-mac.Laptop"]
-        XCTAssertTrue(laptop.waitForExistence(timeout: 3))
+        XCTAssertTrue(laptop.appears(within: 3))
         swipeAndTap(laptop, right: false, action: "Forget")
-        XCTAssertFalse(app.buttons["settings-mac.Laptop"].waitForExistence(timeout: 1))
+        XCTAssertTrue(app.buttons["settings-mac.Laptop"].disappears(within: 1))
     }
 
     func testPairingWithPastedLink() {
         launch("songs")
         openSettings()
         app.buttons["Pair a Mac"].tap()
-        XCTAssertTrue(app.navigationBars["Pair a Mac"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["No camera"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.navigationBars["Pair a Mac"].appears(within: 4))
+        XCTAssertTrue(app.staticTexts["No camera"].appears(within: 3))
         let field = app.textFields["pairing-link"]
         field.tap()
         field.typeText("muskey://pair?host=studio.local&key=abc")
         app.buttons["Pair"].tap()
-        XCTAssertTrue(app.staticTexts["paired"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["paired"].appears(within: 4))
         XCTAssertEqual(app.staticTexts["paired"].label, "Paired with Studio Mac")
         shot("paired")
     }
@@ -1842,11 +1885,11 @@ final class SongsFaceTests: XCTestCase {
         openSettings()
         app.buttons["Pair a Mac"].tap()
         let field = app.textFields["pairing-link"]
-        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        XCTAssertTrue(field.appears(within: 4))
         field.tap()
         field.typeText("muskey://pair?key=abc")
         app.buttons["Pair"].tap()
-        XCTAssertTrue(app.buttons["pair-retry"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["pair-retry"].appears(within: 4))
         XCTAssertEqual(app.buttons["pair-failure"].label, "Not reachable")
         shot("pair-failed")
     }
@@ -1856,17 +1899,17 @@ final class SongsFaceTests: XCTestCase {
         openSettings()
         app.buttons["Pair a Mac"].tap()
         let field = app.textFields["pairing-link"]
-        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        XCTAssertTrue(field.appears(within: 4))
         field.tap()
         field.typeText("https://example.com/menu")
         app.buttons["Pair"].tap()
         let failure = app.buttons["pair-failure"]
-        XCTAssertTrue(failure.waitForExistence(timeout: 4))
+        XCTAssertTrue(failure.appears(within: 4))
         XCTAssertEqual(failure.label, "Not a pairing code")
         XCTAssertFalse(app.buttons["pair-retry"].exists)
         shot("pair-wrong-code")
         failure.tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 2))
+        XCTAssertTrue(field.appears(within: 2))
         XCTAssertEqual(field.value as? String, "https://example.com/menu")
     }
 }

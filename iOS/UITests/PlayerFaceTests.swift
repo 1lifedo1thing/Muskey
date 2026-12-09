@@ -2,14 +2,21 @@ import XCTest
 
 /// Every gesture of the player face, with the mock engine. The state of the player is read back from the
 /// accessibility values: the ring says the key, the waveform the position, the record From the start and Repeat song.
-final class PlayerFaceTests: XCTestCase {
-    private var app: XCUIApplication!
+///
+/// The tests are split into classes by the part of the face that they cover, since parallel testing gives each
+/// simulator a whole class at a time. The helpers are at the end, in an extension of this base class.
+class PlayerFaceTestCase: XCTestCase {
+    var app: XCUIApplication!
 
     override func setUp() {
         continueAfterFailure = false
     }
+}
 
-    // MARK: Record
+// MARK: Record
+
+/// Taps, double taps, presses and slides on the record, and the page turns that they make.
+final class PlayerRecordTests: PlayerFaceTestCase {
 
     func testTapOnRecordPausesAndPlays() {
         launch()
@@ -98,7 +105,7 @@ final class PlayerFaceTests: XCTestCase {
     func testSlideUpOnRecordShowsTracksAndSwipeBringsRecordBack() {
         launch()
         drag(element("record"), by: CGVector(dx: 0, dy: -200))
-        XCTAssertTrue(element("tracks").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("tracks").appears(within: 3))
         XCTAssertEqual(element("tracksName").label, "Low Tide")
         XCTAssertTrue(element("track-Paper Lanterns").isSelected)
         XCTAssertTrue(element("track-Glass Orchard").exists)
@@ -109,7 +116,7 @@ final class PlayerFaceTests: XCTestCase {
 
     func testTapOnTrackPlaysItAndTurnsBack() {
         launch("--tracks")
-        XCTAssertTrue(element("tracks").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("tracks").appears(within: 3))
         element("track-Northbound").tap()
         waitFor { self.element("record").isHittable && self.element("title").label.contains("Northbound") }
     }
@@ -117,7 +124,7 @@ final class PlayerFaceTests: XCTestCase {
     func testPullDownPastTopOfTracksTurnsBack() {
         launch("--tracks")
         let tracks = element("tracks")
-        XCTAssertTrue(tracks.waitForExistence(timeout: 3))
+        XCTAssertTrue(tracks.appears(within: 3))
         drag(tracks, by: CGVector(dx: 0, dy: 260))
         waitFor { self.element("record").isHittable }
     }
@@ -126,14 +133,15 @@ final class PlayerFaceTests: XCTestCase {
     func testSlideDownOnTracksHeadingTurnsBack() {
         launch("--tracks")
         let name = element("tracksName")
-        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        XCTAssertTrue(name.appears(within: 3))
         drag(name, by: CGVector(dx: 0, dy: 90))
         waitFor { self.element("record").isHittable }
     }
 
     func testSongsButtonTurnsThePage() {
         launch()
-        XCTAssertTrue(element("record").isHittable)
+        // The waveform shows a moment before the record takes a touch.
+        XCTAssertTrue(poll(3) { self.element("record").takesTouch })
         element("songsButton").tap()
         waitFor { !self.element("record").isHittable }
     }
@@ -141,17 +149,21 @@ final class PlayerFaceTests: XCTestCase {
     func testSwipeOnRecordShowsLyricsAndBack() {
         launch()
         element("record").swipeLeft()
-        XCTAssertTrue(element("lyrics").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("lyrics").appears(within: 3))
         element("lyrics").swipeRight()
-        XCTAssertTrue(element("record").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("record").appears(within: 3))
     }
+}
 
-    // MARK: Lyrics
+// MARK: Lyrics
+
+/// The lyrics under the record and on the full screen, and their buttons.
+final class PlayerLyricsTests: PlayerFaceTestCase {
 
     func testLongPressOnLyricSeeksToIt() {
         launch("--scenario=lyrics")
         let line = element("lyric-1")
-        XCTAssertTrue(line.waitForExistence(timeout: 4))
+        XCTAssertTrue(line.appears(within: 4))
         line.press(forDuration: 0.6)
         // The second line starts at 12.5 seconds.
         waitFor { (12 ..< 16).contains(self.elapsed()) }
@@ -160,7 +172,7 @@ final class PlayerFaceTests: XCTestCase {
     func testTapOnLyricsPlaysAndPauses() {
         launch("--scenario=lyrics")
         let lyrics = element("lyrics")
-        XCTAssertTrue(lyrics.waitForExistence(timeout: 4))
+        XCTAssertTrue(lyrics.appears(within: 4))
         let play = element("playButton")
         waitFor { play.label == "Pause" }
         lyrics.tap()
@@ -172,7 +184,7 @@ final class PlayerFaceTests: XCTestCase {
     func testTapOnFullScreenLyricsPlaysAndPauses() {
         launch("--scenario=lyrics", "--lyrics-full")
         let full = element("lyricsFull")
-        XCTAssertTrue(full.waitForExistence(timeout: 4))
+        XCTAssertTrue(full.appears(within: 4))
         let play = element("playButton")
         waitFor { play.label == "Pause" }
         full.tap()
@@ -181,9 +193,9 @@ final class PlayerFaceTests: XCTestCase {
 
     func testKeyPillHidesTheShiftBeforeTheKeyChanges() {
         launch("--scenario=lyrics")
-        XCTAssertTrue(element("lyrics").waitForExistence(timeout: 4))
+        XCTAssertTrue(element("lyrics").appears(within: 4))
         let pill = element("keyPill")
-        XCTAssertTrue(pill.waitForExistence(timeout: 3))
+        XCTAssertTrue(pill.appears(within: 3))
         XCTAssertFalse(pill.label.contains("0"))
         element("keyUp").tap()
         waitFor { pill.label.contains("+1") }
@@ -192,9 +204,9 @@ final class PlayerFaceTests: XCTestCase {
     func testLyricsRetryAfterUnavailable() {
         launch("--scenario=lyrics", "--lyrics-unavailable")
         let retry = element("lyricsRetry")
-        XCTAssertTrue(retry.waitForExistence(timeout: 4))
+        XCTAssertTrue(retry.appears(within: 4))
         retry.tap()
-        XCTAssertTrue(element("lyric-0").waitForExistence(timeout: 4))
+        XCTAssertTrue(element("lyric-0").appears(within: 4))
         XCTAssertTrue(element("lyricsCredit").exists)
     }
 
@@ -202,43 +214,43 @@ final class PlayerFaceTests: XCTestCase {
         launch("--scenario=lyrics", "--mock-write")
         // The mock writes them in 6 seconds, with its progress in the pill.
         let writing = element("lyricsWriting")
-        XCTAssertTrue(writing.waitForExistence(timeout: 4))
+        XCTAssertTrue(writing.appears(within: 4))
         XCTAssertTrue(writing.label.hasPrefix("Transcribing lyrics"), writing.label)
-        XCTAssertTrue(element("lyric-0").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("lyric-0").appears(within: 10))
         XCTAssertEqual(element("lyricsCredit").label, "Transcribed by Apple speech")
         XCTAssertFalse(element("lyricsRetry").exists)
     }
 
     func testFailedTranscriptionRetries() {
         launch("--scenario=lyrics", "--mock-write", "--lyrics-write-failed")
-        XCTAssertTrue(element("lyricsWriteFailed").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("lyricsWriteFailed").appears(within: 5))
         XCTAssertEqual(element("lyricsWriteFailed").label, "Transcribe failed")
         element("lyricsWriteRetry").tap()
-        XCTAssertTrue(element("lyric-0").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("lyric-0").appears(within: 10))
         XCTAssertFalse(element("lyricsWriteFailed").exists)
     }
 
     func testFailedTranscriptionDismisses() {
         launch("--scenario=lyrics", "--mock-write", "--lyrics-write-failed")
         let dismiss = element("lyricsWriteDismiss")
-        XCTAssertTrue(dismiss.waitForExistence(timeout: 5))
+        XCTAssertTrue(dismiss.appears(within: 5))
         dismiss.tap()
-        XCTAssertTrue(element("lyricsRetry").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("lyricsRetry").appears(within: 3))
         XCTAssertFalse(element("lyricsWriteFailed").exists)
     }
 
     func testPinchOutOnLyricsFillsTheScreen() {
         launch("--scenario=lyrics")
         let lyrics = element("lyrics")
-        XCTAssertTrue(lyrics.waitForExistence(timeout: 4))
+        XCTAssertTrue(lyrics.appears(within: 4))
         lyrics.pinch(withScale: 2.5, velocity: 2)
-        XCTAssertTrue(element("lyricsFull").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("lyricsFull").appears(within: 3))
         waitFor { !self.element("ring").exists }
         XCTAssertTrue(element("lyric-1").exists)
         let close = element("closeLyrics")
         XCTAssertTrue(close.exists)
         close.tap()
-        XCTAssertTrue(element("ring").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("ring").appears(within: 3))
         XCTAssertTrue(element("lyrics").exists)
         XCTAssertTrue(element("songsButton").exists)
     }
@@ -246,16 +258,16 @@ final class PlayerFaceTests: XCTestCase {
     func testPinchInClosesFullScreenLyrics() {
         launch("--scenario=lyrics", "--lyrics-full")
         let full = element("lyricsFull")
-        XCTAssertTrue(full.waitForExistence(timeout: 4))
+        XCTAssertTrue(full.appears(within: 4))
         XCTAssertFalse(element("ring").exists)
         full.pinch(withScale: 0.4, velocity: -2)
-        XCTAssertTrue(element("ring").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("ring").appears(within: 3))
         waitFor { !self.element("lyricsFull").exists }
     }
 
     func testFullScreenLyricsHaveOnlyTheLines() {
         launch("--scenario=lyrics", "--lyrics-full")
-        XCTAssertTrue(element("lyricsFull").waitForExistence(timeout: 4))
+        XCTAssertTrue(element("lyricsFull").appears(within: 4))
         XCTAssertTrue(element("lyric-1").exists)
         XCTAssertFalse(element("keyUp").exists)
         XCTAssertFalse(element("lyricsCredit").exists)
@@ -264,7 +276,7 @@ final class PlayerFaceTests: XCTestCase {
     func testKeyButtonsUnderLyrics() {
         launch("--scenario=lyrics")
         let up = element("keyUp")
-        XCTAssertTrue(up.waitForExistence(timeout: 4))
+        XCTAssertTrue(up.appears(within: 4))
         up.tap()
         up.tap()
         waitFor { self.element("keyPill").label.contains("+2") }
@@ -293,28 +305,32 @@ final class PlayerFaceTests: XCTestCase {
     func testLongPressOnVocalsShowsLyricsFromTheBeginning() {
         launch("--seek=60")
         waitFor { self.elapsed() >= 60 }
-        XCTAssertTrue(element("record").isHittable)
+        XCTAssertTrue(poll(3) { self.element("record").takesTouch })
         XCTAssertFalse(element("lyrics").exists)
         element("vocalsButton").press(forDuration: 0.8)
-        XCTAssertTrue(element("lyrics").waitForExistence(timeout: 4))
+        XCTAssertTrue(element("lyrics").appears(within: 4))
         waitFor { self.value("vocalsButton") == "Off" }
         waitFor { self.elapsed() < 20 }
     }
 
     func testSwipeOnRecordClosesFullScreenLyricsForNextTime() {
         launch("--scenario=lyrics", "--lyrics-full")
-        XCTAssertTrue(element("lyricsFull").waitForExistence(timeout: 4))
+        XCTAssertTrue(element("lyricsFull").appears(within: 4))
         element("closeLyrics").tap()
         let lyrics = element("lyrics")
-        XCTAssertTrue(lyrics.waitForExistence(timeout: 3))
+        XCTAssertTrue(lyrics.appears(within: 3))
         lyrics.swipeRight()
-        XCTAssertTrue(element("record").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("record").appears(within: 3))
         element("record").swipeLeft()
-        XCTAssertTrue(element("lyrics").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("lyrics").appears(within: 3))
         XCTAssertFalse(element("lyricsFull").exists)
     }
+}
 
-    // MARK: Waveform
+// MARK: Waveform
+
+/// The waveform's loop, the song title and the key ring.
+final class PlayerRingTests: PlayerFaceTestCase {
 
     func testLoopMarksThePartPlayedInHoney() {
         // The mock song is 197 seconds long, so 12 seconds of it are about 22 points of the waveform.
@@ -347,7 +363,7 @@ final class PlayerFaceTests: XCTestCase {
 
     func testTitleInTopRow() {
         launch("--title=top")
-        XCTAssertTrue(element("topTitle").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("topTitle").appears(within: 3))
         XCTAssertTrue(element("topTitle").label.contains("Paper Lanterns"))
         XCTAssertFalse(element("title").exists)
     }
@@ -396,8 +412,12 @@ final class PlayerFaceTests: XCTestCase {
         point(on: ring, slot: 0).tap()
         waitFor { self.value("ring") == "C♯ minor, 0" }
     }
+}
 
-    // MARK: Dock
+// MARK: Dock
+
+/// The dock's handle, waveform and buttons.
+final class PlayerDockTests: PlayerFaceTestCase {
 
     func testHandleOpensAndClosesTheDock() {
         launch()
@@ -405,7 +425,7 @@ final class PlayerFaceTests: XCTestCase {
         waitFor { self.value("dockHandle") == "Closed" }
         handle.tap()
         waitFor { self.value("dockHandle") == "Open" }
-        XCTAssertTrue(element("tempo").waitForExistence(timeout: 2))
+        XCTAssertTrue(element("tempo").appears(within: 2))
         drag(handle, by: CGVector(dx: 0, dy: 300))
         waitFor { self.value("dockHandle") == "Closed" }
         drag(handle, by: CGVector(dx: 0, dy: -300))
@@ -415,7 +435,7 @@ final class PlayerFaceTests: XCTestCase {
     func testDragOnTheDockBackgroundOpensAndClosesIt() {
         launch()
         let play = element("playButton")
-        XCTAssertTrue(play.waitForExistence(timeout: 4))
+        XCTAssertTrue(play.appears(within: 4))
         waitFor { self.value("dockHandle") == "Closed" }
         // Over the middle of the clocks, just above the play button, where nothing is a control.
         let clocks = play.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -0.25))
@@ -434,7 +454,7 @@ final class PlayerFaceTests: XCTestCase {
     func testThinWaveformUnderFullScreenLyrics() {
         launch("--scenario=lyrics", "--lyrics-full")
         let wave = element("waveform")
-        XCTAssertTrue(wave.waitForExistence(timeout: 4))
+        XCTAssertTrue(wave.appears(within: 4))
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         let thin = wave.frame.height
         element("closeLyrics").tap()
@@ -445,7 +465,7 @@ final class PlayerFaceTests: XCTestCase {
     func testTapOnWaveformSeeks() {
         launch()
         let wave = element("waveform")
-        XCTAssertTrue(wave.waitForExistence(timeout: 3))
+        XCTAssertTrue(wave.appears(within: 3))
         wave.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         waitFor { (80 ..< 120).contains(self.elapsed()) }
     }
@@ -453,7 +473,7 @@ final class PlayerFaceTests: XCTestCase {
     func testHoldAndSlideOnWaveformMakesLoop() {
         launch()
         let wave = element("waveform")
-        XCTAssertTrue(wave.waitForExistence(timeout: 3))
+        XCTAssertTrue(wave.appears(within: 3))
         let start = wave.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
         start.press(forDuration: 0.7, thenDragTo: wave.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 0.1)
         waitFor { self.value("waveform").contains("loop") }
@@ -463,7 +483,7 @@ final class PlayerFaceTests: XCTestCase {
     func testPinchZoomsWaveform() {
         launch()
         let wave = element("waveform")
-        XCTAssertTrue(wave.waitForExistence(timeout: 3))
+        XCTAssertTrue(wave.appears(within: 3))
         wave.pinch(withScale: 3, velocity: 2)
         waitFor { self.value("waveform").hasSuffix("x") }
     }
@@ -486,16 +506,16 @@ final class PlayerFaceTests: XCTestCase {
     /// 5 seconds after it, without a change to Skip buttons.
     func testLyricsTurnSkipButtonsToSongs() {
         launch()
-        XCTAssertTrue(app.staticTexts["Paper Lanterns"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Paper Lanterns"].appears(within: 4))
         element("record").swipeLeft()
-        XCTAssertTrue(element("lyrics").waitForExistence(timeout: 3))
-        XCTAssertTrue(element("forward30").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("lyrics").appears(within: 3))
+        XCTAssertTrue(element("forward30").appears(within: 3))
         Thread.sleep(forTimeInterval: 0.6)
         // The place of Forward 5 seconds plays the next song while the lyrics show.
         element("forward5").tap()
-        XCTAssertTrue(app.staticTexts["Salt and Cedar"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Salt and Cedar"].appears(within: 4))
         element("lyrics").swipeRight()
-        XCTAssertTrue(element("record").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("record").appears(within: 3))
         Thread.sleep(forTimeInterval: 0.6)
         let before = elapsed()
         element("forward5").tap()
@@ -512,11 +532,11 @@ final class PlayerFaceTests: XCTestCase {
 
     func testSongButtonsGoToTheNextAndPreviousSong() {
         launch("--skip-buttons=songs")
-        XCTAssertTrue(app.staticTexts["Paper Lanterns"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Paper Lanterns"].appears(within: 4))
         element("nextSong").tap()
-        XCTAssertTrue(app.staticTexts["Salt and Cedar"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Salt and Cedar"].appears(within: 4))
         element("previousSong").tap()
-        XCTAssertTrue(app.staticTexts["Paper Lanterns"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Paper Lanterns"].appears(within: 4))
     }
 
     func testLoopButtonSetsLoopAndLongPressRepeats() {
@@ -540,13 +560,17 @@ final class PlayerFaceTests: XCTestCase {
         element("vocalsButton").tap()
         waitFor { self.value("stem-vocals") == "100%" }
     }
+}
 
-    // MARK: Tempo
+// MARK: Tempo
+
+/// The tempo, the instruments and the top row's buttons.
+final class PlayerInstrumentTests: PlayerFaceTestCase {
 
     func testTempoStepsSlideAndDoubleTap() {
         launch("--scenario=dock")
         let tempo = element("tempo")
-        XCTAssertTrue(tempo.waitForExistence(timeout: 3))
+        XCTAssertTrue(tempo.appears(within: 3))
         waitFor { self.value("tempo") == "96 BPM, 1x" }
         element("tempo+1").tap()
         waitFor { self.value("tempo") == "97 BPM, 1.01x" }
@@ -565,7 +589,7 @@ final class PlayerFaceTests: XCTestCase {
     func testSwipeOnBPMDoublesAndHalves() {
         launch("--scenario=dock")
         let tempo = element("tempo")
-        XCTAssertTrue(tempo.waitForExistence(timeout: 3))
+        XCTAssertTrue(tempo.appears(within: 3))
         waitFor { self.value("tempo") == "96 BPM, 1x" }
         drag(tempo, by: CGVector(dx: 0, dy: -50))
         waitFor { self.value("tempo") == "192 BPM, 1x" }
@@ -581,7 +605,7 @@ final class PlayerFaceTests: XCTestCase {
     func testSlideOnInstrumentSetsVolume() {
         launch("--scenario=dock")
         let bass = element("stem-bass")
-        XCTAssertTrue(bass.waitForExistence(timeout: 3))
+        XCTAssertTrue(bass.appears(within: 3))
         // The first 8 points only start the slide, and a synthesized drag reports its moves unevenly, so the slides are
         // long and the checks leave room. The finger rests a moment first, as it does on a slide: the instruments sit
         // in the dock's scroll view, which takes a drag that moves at once.
@@ -595,7 +619,7 @@ final class PlayerFaceTests: XCTestCase {
     func testTapOnInstrumentMutesAndPlays() {
         launch("--scenario=dock")
         let drums = element("stem-drums")
-        XCTAssertTrue(drums.waitForExistence(timeout: 3))
+        XCTAssertTrue(drums.appears(within: 3))
         drums.tap()
         waitFor { self.value("stem-drums") == "0%" }
         sleep(1)
@@ -606,22 +630,22 @@ final class PlayerFaceTests: XCTestCase {
     func testLongPressSolosAndTranscribes() {
         launch("--scenario=dock")
         let vocals = element("stem-vocals")
-        XCTAssertTrue(vocals.waitForExistence(timeout: 3))
+        XCTAssertTrue(vocals.appears(within: 3))
         XCTAssertEqual(element("transcribe").label, "Transcribe")
         vocals.press(forDuration: 0.9)
         waitFor { self.value("stem-bass") == "0%" && self.value("stem-vocals") == "100%" }
         waitFor { self.element("transcribe").label == "Transcribe vocals" }
         element("transcribe").tap()
-        XCTAssertTrue(element("notes").waitForExistence(timeout: 4))
+        XCTAssertTrue(element("notes").appears(within: 4))
         waitFor { self.value("dockHandle") == "Closed" }
         element("closeNotes").tap()
-        XCTAssertTrue(element("record").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("record").appears(within: 3))
     }
 
     func testWaveformShowsTheInstrumentsThatPlay() {
         launch("--scenario=dock")
         let vocals = element("stem-vocals")
-        XCTAssertTrue(vocals.waitForExistence(timeout: 3))
+        XCTAssertTrue(vocals.appears(within: 3))
         XCTAssertFalse(value("waveform").contains("showing"))
         // Alone, the vocals take the whole waveform once the stems are separated.
         vocals.press(forDuration: 0.9)
@@ -642,11 +666,11 @@ final class PlayerFaceTests: XCTestCase {
     func testPlayAllInstrumentsSetsEveryInstrumentBack() {
         launch("--scenario=dock")
         let guitar = element("stem-guitar")
-        XCTAssertTrue(guitar.waitForExistence(timeout: 3))
+        XCTAssertTrue(guitar.appears(within: 3))
         XCTAssertFalse(element("playAllInstruments").exists)
         element("stem-vocals").press(forDuration: 0.9)
         let reset = element("playAllInstruments")
-        XCTAssertTrue(reset.waitForExistence(timeout: 2))
+        XCTAssertTrue(reset.appears(within: 2))
         reset.tap()
         waitFor { self.value("stem-guitar").hasPrefix("100%") && self.value("stem-vocals").hasPrefix("100%") }
         waitFor { !reset.exists }
@@ -657,7 +681,7 @@ final class PlayerFaceTests: XCTestCase {
                                        ("copy", "Not copied yet", nil), ("download", "Download failed", "Retry"),
                                        ("error", "The song can't be decoded", "Retry")] {
             launch("--scenario=dock", "--transcribe-failed=\(reason)")
-            XCTAssertTrue(element("transcribeFailure").waitForExistence(timeout: 3), reason)
+            XCTAssertTrue(element("transcribeFailure").appears(within: 3), reason)
             XCTAssertEqual(element("transcribeFailure").label, text)
             XCTAssertEqual(element("transcribeRecover").exists, action != nil, reason)
             if let action { XCTAssertEqual(element("transcribeRecover").label, action) }
@@ -670,11 +694,11 @@ final class PlayerFaceTests: XCTestCase {
     func testRetryAfterAFailedSeparationTranscribes() {
         launch("--scenario=dock", "--transcribe-failed=separation")
         let vocals = element("stem-vocals")
-        XCTAssertTrue(vocals.waitForExistence(timeout: 3))
+        XCTAssertTrue(vocals.appears(within: 3))
         vocals.press(forDuration: 0.9)
         waitFor { self.value("stem-bass") == "0%" && self.value("stem-vocals") == "100%" }
         element("transcribeRecover").tap()
-        XCTAssertTrue(element("notes").waitForExistence(timeout: 4))
+        XCTAssertTrue(element("notes").appears(within: 4))
     }
 
     // MARK: Top row
@@ -683,38 +707,39 @@ final class PlayerFaceTests: XCTestCase {
         launch()
         element("shareButton").tap()
         let sheet = app.otherElements["ActivityListView"]
-        XCTAssertTrue(sheet.waitForExistence(timeout: 6))
+        XCTAssertTrue(sheet.appears(within: 6))
     }
 
     func testFailedActivityRetries() {
         launch("--activity=failed")
         let retry = element("activityRetry")
-        XCTAssertTrue(retry.waitForExistence(timeout: 3))
+        XCTAssertTrue(retry.appears(within: 3))
         retry.tap()
-        XCTAssertTrue(element("activity").waitForNonExistence(timeout: 4))
+        XCTAssertTrue(element("activity").disappears(within: 4))
     }
+}
 
-    // MARK: Helpers
+// MARK: Helpers
 
-    private func launch(_ arguments: String...) {
-        app = XCUIApplication()
-        app.launchArguments = ["--mock"] + (arguments.contains { $0.hasPrefix("--scenario=") } ? [] : ["--scenario=playing"]) + arguments
+extension PlayerFaceTestCase {
+    func launch(_ arguments: String...) {
+        app = XCUIApplication.mock((arguments.contains { $0.hasPrefix("--scenario=") } ? [] : ["--scenario=playing"]) + arguments)
         app.launch()
-        XCTAssertTrue(element("waveform").waitForExistence(timeout: 6))
+        XCTAssertTrue(element("waveform").appears(within: 6))
     }
 
-    private func element(_ identifier: String) -> XCUIElement {
+    func element(_ identifier: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
-    private func value(_ identifier: String) -> String {
+    func value(_ identifier: String) -> String {
         element(identifier).value as? String ?? ""
     }
 
     /// How many columns of pixels in the element's screenshot hold honey: at least twelve bright, saturated pixels
     /// with an amber hue. The honey tips of the columns near the playhead hold fewer than that, and a loop's A tab is
     /// a line only a few pixels wide, so the count stays low without marked bars.
-    private func honeyColumns(in element: XCUIElement) -> Int {
+    func honeyColumns(in element: XCUIElement) -> Int {
         guard let image = element.screenshot().image.cgImage else { return 0 }
         let width = image.width, height = image.height
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
@@ -743,7 +768,7 @@ final class PlayerFaceTests: XCTestCase {
         return columns
     }
 
-    private func waitFor(timeout: TimeInterval = 4, file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) {
+    func waitFor(timeout: TimeInterval = 4, file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if condition() { return }
@@ -757,36 +782,36 @@ final class PlayerFaceTests: XCTestCase {
     }
 
     /// Seconds played, from the waveform's value, like "0:12 of 3:05".
-    private func elapsed() -> Double {
+    func elapsed() -> Double {
         let time = value("waveform").split(separator: " ").first.map(String.init) ?? ""
         let parts = time.split(separator: ":").compactMap { Double($0) }
         return parts.count == 2 ? parts[0] * 60 + parts[1] : -1
     }
 
     /// The tempo as a multiple, from the readout's value, like "97 BPM, 1.01x".
-    private func speed() -> Double {
+    func speed() -> Double {
         let times = value("tempo").split(separator: " ").last.map { String($0.dropLast()) } ?? ""
         return Double(times) ?? 0
     }
 
-    private func percent(_ identifier: String) -> Int? {
+    func percent(_ identifier: String) -> Int? {
         Int(value(identifier).dropLast())
     }
 
     /// The middle of a slice of the ring: slot 0 is at the top, and each slot a twelfth of a turn clockwise.
-    private func point(on ring: XCUIElement, slot: Int) -> XCUICoordinate {
+    func point(on ring: XCUIElement, slot: Int) -> XCUICoordinate {
         let angle = Double(slot) * .pi / 6
         let radius = 132.0 / 306
         return ring.coordinate(withNormalizedOffset: CGVector(dx: 0.5 + sin(angle) * radius, dy: 0.5 - cos(angle) * radius))
     }
 
     /// A quick vertical swipe that starts on `element`, as a thumb does.
-    private func flick(_ element: XCUIElement, dy: CGFloat) {
+    func flick(_ element: XCUIElement, dy: CGFloat) {
         let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .fast, thenHoldForDuration: 0)
     }
 
-    private func drag(_ element: XCUIElement, by offset: CGVector, press: TimeInterval = 0.05) {
+    func drag(_ element: XCUIElement, by offset: CGVector, press: TimeInterval = 0.05) {
         let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: press, thenDragTo: start.withOffset(offset), withVelocity: .default, thenHoldForDuration: 0.05)
     }

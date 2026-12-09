@@ -84,13 +84,13 @@ private struct SongsFaceContent: View {
         }
         .overlay(alignment: .bottomTrailing) { SongsFloatingControls(state: state, riffle: riffle) }
         .sheet(isPresented: $state.showSettings) {
-            SettingsSheet(state: state).environment(model)
+            SettingsSheet(state: state).environment(model).testAnimationsOff()
         }
         .sheet(isPresented: $state.showPairing) {
-            PairingSheet(state: state).environment(model)
+            PairingSheet(state: state).environment(model).testAnimationsOff()
         }
         .sheet(item: albumSheet(riffle)) { album in
-            SongsAlbumSheet(album: album, state: state).environment(model)
+            SongsAlbumSheet(album: album, state: state).environment(model).testAnimationsOff()
         }
         .songsDeleteDialogs(state: state, active: !(riffle && state.expandedAlbumID != nil))
         .task(id: macID) { await state.loadMacSongs() }

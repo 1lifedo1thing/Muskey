@@ -3,8 +3,11 @@ import XCTest
 /// The recording screen with the mock studio: Record on the songs face, the dock's transport, lanes and takes, Done
 /// and the list of recordings on the back of the field. `--studio=<state>` starts the mock in a state, and the
 /// `--recording-*` flags open the screen without a tap.
-final class RecordingTests: XCTestCase {
-    private var app: XCUIApplication!
+///
+/// The tests are split into classes by the part of the screen that they cover, since parallel testing gives each
+/// simulator a whole class at a time. The helpers live in this base class, which has no tests of its own.
+class RecordingTestCase: XCTestCase {
+    var app: XCUIApplication!
 
     override func setUp() {
         continueAfterFailure = false
@@ -13,39 +16,41 @@ final class RecordingTests: XCTestCase {
     // MARK: Helpers
 
     /// Launches on the songs face, or straight on the recording screen when `extra` has a `--recording-*` flag.
-    private func launch(_ extra: [String] = []) {
-        app = XCUIApplication()
-        app.launchArguments = ["--mock", "--scenario=songs"] + extra
+    func launch(_ extra: [String] = []) {
+        app = XCUIApplication.mock(["--scenario=songs"] + extra)
         app.launch()
         if extra.contains(where: { $0.hasPrefix("--recording-") }) {
-            XCTAssertTrue(element("rec-clock").waitForExistence(timeout: 8))
+            XCTAssertTrue(element("rec-clock").appears(within: 8))
             return
         }
         let controls = app.buttons["songs-controls"]
-        XCTAssertTrue(controls.waitForExistence(timeout: 8))
-        if !controls.isHittable, app.buttons["Songs"].exists {
-            app.buttons["Songs"].tap()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.7))
+        XCTAssertTrue(controls.appears(within: 8))
+        // Right after launch the glass button can exist before it takes a touch, so the Songs button is only tapped
+        // once the player face shows.
+        let songs = app.buttons["Songs"]
+        if poll(3, { controls.takesTouch || songs.takesTouch }), !controls.takesTouch {
+            songs.tap()
+            _ = poll(3) { controls.takesTouch }
         }
     }
 
     /// Record, in the glass controls at the bottom right of the songs face.
-    private var record: XCUIElement {
+    var record: XCUIElement {
         let record = app.buttons["songs-record"]
         if !record.exists {
             app.buttons["songs-controls"].tap()
-            XCTAssertTrue(record.waitForExistence(timeout: 3))
+            XCTAssertTrue(record.appears(within: 3))
         }
         return record
     }
 
-    private func element(_ identifier: String) -> XCUIElement {
+    func element(_ identifier: String) -> XCUIElement {
         app.descendants(matching: .any)[identifier]
     }
 
-    private var status: String { element("rec-status").label }
+    var status: String { element("rec-status").label }
 
-    private func wait(for text: String, in identifier: String, timeout: TimeInterval = 5,
+    func wait(for text: String, in identifier: String, timeout: TimeInterval = 5,
                       file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
@@ -57,33 +62,39 @@ final class RecordingTests: XCTestCase {
                 file: file, line: line)
     }
 
-    private func waitUntilGone(_ item: XCUIElement, timeout: TimeInterval = 4, file: StaticString = #filePath, line: UInt = #line) {
+    func waitUntilGone(_ item: XCUIElement, timeout: TimeInterval = 4, file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            // Mid-turn, an element has no point to tap and asking whether it is hittable fails the test.
-            if !item.exists || item.frame.isEmpty || !app.windows.firstMatch.frame.intersects(item.frame) || !item.isHittable { return }
+            // Mid-turn, an element has no point to tap and asking whether it is hittable fails the test. An element that
+            // went away since the last query fails it when its frame is read, so the frame comes from a snapshot.
+            guard let frame = (try? item.snapshot())?.frame else { return }
+            if frame.isEmpty || !app.windows.firstMatch.frame.intersects(frame) || !item.isHittable { return }
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
         XCTFail("\(item) is still on screen", file: file, line: line)
     }
 
-    private func pause(_ seconds: TimeInterval) {
+    func pause(_ seconds: TimeInterval) {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 
-    private func shot(_ name: String) {
+    func shot(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
     }
+}
 
-    // MARK: Opening and the transport
+// MARK: Opening and the transport
+
+/// Opening the screen, the dock's transport, and Done.
+final class RecordingTransportTests: RecordingTestCase {
 
     func testRecordOpensScreenAndClockRuns() {
         launch()
         record.tap()
-        XCTAssertTrue(element("rec-clock").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("rec-clock").appears(within: 5))
         wait(for: "Recording", in: "rec-status")
         let first = element("rec-clock").label
         pause(1.2)
@@ -116,13 +127,13 @@ final class RecordingTests: XCTestCase {
         wait(for: "Recording", in: "rec-status")
         pause(0.8)
         app.buttons["rec-cancel"].tap()
-        XCTAssertTrue(app.buttons["rec-discard"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["rec-discard"].appears(within: 2))
         shot("discard")
         // The screen stays while the pill shows.
         XCTAssertTrue(element("rec-clock").exists)
         app.buttons["rec-discard"].tap()
         waitUntilGone(element("rec-clock"))
-        XCTAssertTrue(app.buttons["songs-controls"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["songs-controls"].appears(within: 3))
     }
 
     func testCancelClosesAtOnceWithoutChanges() {
@@ -135,13 +146,15 @@ final class RecordingTests: XCTestCase {
     // MARK: Done
 
     func testDoneNameSaveListShowsIt() {
-        launch()
+        // Save turns the screen to the list while the keyboard goes away. Without the turn's animation, the list
+        // sometimes turns straight back, which never happens with animations on, so this test keeps them.
+        launch(["--animations"])
         record.tap()
         wait(for: "Recording", in: "rec-status")
         pause(1.5)
         app.buttons["rec-done"].tap()
         let name = app.textFields["rec-name"]
-        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        XCTAssertTrue(name.appears(within: 3))
         wait(for: "Paused", in: "rec-status")
         XCTAssertTrue(app.buttons["rec-autotrim"].exists)
         XCTAssertTrue(element("rec-trim-start").exists)
@@ -152,12 +165,12 @@ final class RecordingTests: XCTestCase {
         name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count + 2))
         name.typeText("Hallway take")
         app.buttons["rec-save"].tap()
-        XCTAssertTrue(app.staticTexts["Saved in Recordings"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Saved in Recordings"].appears(within: 4))
         // Save turns the field over to the list, with the new recording on top and open.
         let row = element("rec-row-1")
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(row.appears(within: 3))
         XCTAssertTrue(row.label.contains("Hallway take"), row.label)
-        XCTAssertTrue(app.buttons["rec-after-notes"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["rec-after-notes"].appears(within: 2))
         XCTAssertTrue(app.buttons["rec-after-stems"].exists)
         XCTAssertTrue(app.buttons["rec-after-share"].exists)
         shot("saved")
@@ -166,7 +179,7 @@ final class RecordingTests: XCTestCase {
     func testKeepRecordingClosesDone() {
         launch(["--studio=paused", "--recording-done"])
         let keep = app.buttons["rec-keep"]
-        XCTAssertTrue(keep.waitForExistence(timeout: 3))
+        XCTAssertTrue(keep.appears(within: 3))
         keep.tap()
         waitUntilGone(app.textFields["rec-name"])
         XCTAssertTrue(app.buttons["rec-record"].isHittable)
@@ -175,7 +188,7 @@ final class RecordingTests: XCTestCase {
     func testFailedSaveShowsRetry() {
         launch(["--studio=paused", "--recording-done", "--fail=save"])
         let save = app.buttons["rec-save"]
-        XCTAssertTrue(save.waitForExistence(timeout: 3))
+        XCTAssertTrue(save.appears(within: 3))
         save.tap()
         wait(for: "Retry", in: "rec-save")
         XCTAssertTrue(app.buttons["rec-save-dismiss"].exists)
@@ -183,19 +196,23 @@ final class RecordingTests: XCTestCase {
         app.buttons["rec-save-dismiss"].tap()
         wait(for: "Save", in: "rec-save")
     }
+}
 
-    // MARK: The list
+// MARK: The list
+
+/// The list of recordings, lanes and takes, the Input sheet and the failures.
+final class RecordingListTests: RecordingTestCase {
 
     func testRowSwipeDeletesWithUndo() {
         launch(["--recording-list"])
         let row = element("rec-row-2")
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(row.appears(within: 3))
         XCTAssertTrue(row.label.contains("Hallway chords"), row.label)
         row.swipeLeft()
         let delete = app.buttons["Delete"]
-        XCTAssertTrue(delete.waitForExistence(timeout: 2))
+        XCTAssertTrue(delete.appears(within: 2))
         delete.tap()
-        XCTAssertTrue(app.staticTexts["Recording deleted"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Recording deleted"].appears(within: 3))
         wait(for: "Bridge idea", in: "rec-row-2")
         app.buttons["rec-undo"].tap()
         wait(for: "Hallway chords", in: "rec-row-2")
@@ -206,7 +223,7 @@ final class RecordingTests: XCTestCase {
         let count = element("rec-list-count")
         XCTAssertFalse(count.exists && count.isHittable)
         app.buttons["rec-list"].tap()
-        XCTAssertTrue(count.waitForExistence(timeout: 3))
+        XCTAssertTrue(count.appears(within: 3))
         wait(for: "4", in: "rec-list-count")
         XCTAssertTrue(app.buttons["rec-list"].isSelected)
         app.buttons["rec-list"].tap()
@@ -216,13 +233,13 @@ final class RecordingTests: XCTestCase {
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
             .press(forDuration: 0.05, thenDragTo: field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)),
                    withVelocity: .fast, thenHoldForDuration: 0)
-        XCTAssertTrue(count.waitForExistence(timeout: 3))
+        XCTAssertTrue(count.appears(within: 3))
     }
 
     func testLongPressOnRecordOpensList() {
         launch()
         record.press(forDuration: 0.9)
-        XCTAssertTrue(element("rec-list-count").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("rec-list-count").appears(within: 5))
         wait(for: "Paused", in: "rec-status")
         XCTAssertTrue(element("rec-row-1").exists)
         XCTAssertEqual(app.buttons["rec-record"].label, "Record")
@@ -242,7 +259,7 @@ final class RecordingTests: XCTestCase {
         pause(1)
         app.buttons["rec-record"].tap()
         wait(for: "Paused", in: "rec-status")
-        XCTAssertTrue(app.buttons["rec-lane-1"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["rec-lane-1"].appears(within: 3))
         XCTAssertTrue(app.buttons["rec-lane-2"].exists)
         XCTAssertTrue(app.buttons["rec-lane-2"].label.contains("Overdub 1"), app.buttons["rec-lane-2"].label)
         XCTAssertTrue(element("rec-volume-2").exists)
@@ -250,18 +267,18 @@ final class RecordingTests: XCTestCase {
 
     func testDeleteLaneWithUndo() {
         launch(["--studio=lanes", "--recording-screen"])
-        XCTAssertTrue(app.buttons["rec-lane-3"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["rec-lane-3"].appears(within: 3))
         app.buttons["rec-lane-delete"].tap()
-        XCTAssertTrue(app.staticTexts["Lane deleted"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Lane deleted"].appears(within: 3))
         waitUntilGone(app.buttons["rec-lane-3"])
         app.buttons["rec-undo"].tap()
-        XCTAssertTrue(app.buttons["rec-lane-3"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["rec-lane-3"].appears(within: 3))
     }
 
     func testTakeChipChoosesTake() {
         launch(["--studio=takes", "--recording-screen"])
         let third = app.buttons["rec-take-3"], first = app.buttons["rec-take-1"]
-        XCTAssertTrue(third.waitForExistence(timeout: 3))
+        XCTAssertTrue(third.appears(within: 3))
         XCTAssertTrue(app.buttons["rec-take-4"].exists)
         XCTAssertTrue(third.isSelected)
         XCTAssertTrue(element("rec-loop").exists)
@@ -277,7 +294,7 @@ final class RecordingTests: XCTestCase {
     func testInputSheetControls() {
         launch(["--studio=paused", "--recording-screen"])
         app.buttons["rec-input"].tap()
-        XCTAssertTrue(app.navigationBars["Input"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.navigationBars["Input"].appears(within: 3))
         XCTAssertTrue(app.buttons["iPhone Microphone"].exists || app.staticTexts["iPhone Microphone"].exists)
         let monitor = app.switches["rec-monitor"]
         XCTAssertTrue(monitor.exists)
@@ -304,21 +321,25 @@ final class RecordingTests: XCTestCase {
     func testFailedRecordShowsRetry() {
         launch(["--fail=record"])
         record.tap()
-        XCTAssertTrue(app.buttons["rec-retry"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["rec-retry"].appears(within: 5))
         XCTAssertFalse(app.buttons["rec-mode-overdub"].exists)
         shot("record-failed")
         app.buttons["rec-dismiss"].tap()
         waitUntilGone(app.buttons["rec-retry"])
-        XCTAssertTrue(app.buttons["rec-mode-overdub"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["rec-mode-overdub"].appears(within: 2))
     }
 
     func testRefusedMicrophoneShowsOpenSettings() {
         launch(["--studio=empty", "--recording-record", "--fail=mic-denied"])
-        XCTAssertTrue(app.buttons["rec-open-settings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["rec-open-settings"].appears(within: 5))
         XCTAssertTrue(app.buttons["rec-dismiss"].exists)
     }
+}
 
-    // MARK: Sound kinds
+// MARK: Sound kinds
+
+/// The parts of a take that the sound kinds mark, the loop and the sensitivity.
+final class RecordingSoundKindsTests: RecordingTestCase {
 
     // The mock's first take, 1:42 long and paused at 0:52, talks to 0:06, is quiet to 0:08.5, and keeps its music from
     // 0:08.5 to 0:31, 0:34.5 to 0:57, 1:00 to 1:27 and 1:31.5 to the end. The waveform shows 1:46.08 across its width,
@@ -364,7 +385,7 @@ final class RecordingTests: XCTestCase {
 
     func testTapTogglesPartOnItsLane() {
         launch(["--studio=lanes", "--recording-screen"])
-        XCTAssertTrue(app.buttons["rec-lane-2"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["rec-lane-2"].appears(within: 3))
         // Paused at 1:01: the first take and the first overdub keep music there.
         wait(value: "Music, kept, 1:00 to 1:27", in: "rec-lane-1")
         wait(value: "Music, kept, 0:44 to 1:08", in: "rec-lane-2")
@@ -412,10 +433,10 @@ final class RecordingTests: XCTestCase {
     func testSensitivityBars() {
         launch(["--studio=paused", "--recording-screen", "--hearing=speech"])
         app.buttons["rec-input"].tap()
-        XCTAssertTrue(app.navigationBars["Input"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.navigationBars["Input"].appears(within: 3))
         let silence = element("rec-sensitivity-silence"), noise = element("rec-sensitivity-noise"),
             speech = element("rec-sensitivity-speech")
-        XCTAssertTrue(silence.waitForExistence(timeout: 3))
+        XCTAssertTrue(silence.appears(within: 3))
         for bar in [silence, noise, speech] {
             XCTAssertEqual(bar.value as? String, "50%")
         }
@@ -446,7 +467,7 @@ final class RecordingTests: XCTestCase {
     func testHearingPillWhileRecording() {
         launch(["--studio=recording", "--recording-screen"])
         let pill = element("rec-hearing")
-        XCTAssertTrue(pill.waitForExistence(timeout: 3))
+        XCTAssertTrue(pill.appears(within: 3))
         // The mock's new recording talks for its first 6 seconds.
         wait(value: "Speech", in: "rec-hearing")
         shot("hearing")
@@ -462,7 +483,7 @@ final class RecordingTests: XCTestCase {
     func testDoneLengthCountsKeptParts() {
         launch(["--studio=kinds", "--recording-done"])
         // 0:08.5 to 0:31 and 0:34.5 to 1:27 are kept, with the speech between two parts of the song: 1:15 of 1:42.
-        XCTAssertTrue(element("rec-done-length").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("rec-done-length").appears(within: 3))
         XCTAssertEqual(element("rec-done-length").label, "1:15")
         XCTAssertTrue(app.buttons["rec-keep"].label == "Keep recording")
     }

@@ -60,6 +60,7 @@ struct RootView: View {
             if let studio = model.studio {
                 RecordingScreen(studio: studio)
                     .environment(model)
+                    .testAnimationsOff()
             }
         }
         .task { await RecordingHooks.apply(model) }

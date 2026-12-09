@@ -381,7 +381,7 @@ private struct RecordingContent: View {
             }
         }
         .sheet(isPresented: $state.showInput) {
-            RecordingInputSheet(studio: state.studio)
+            RecordingInputSheet(studio: state.studio).testAnimationsOff()
         }
         .onChange(of: state.studio.state) { old, new in state.stateChanged(from: old, to: new) }
         .accessibilityAction(.escape) { state.cancel() }

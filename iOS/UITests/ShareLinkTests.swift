@@ -11,10 +11,9 @@ final class ShareLinkTests: XCTestCase {
     }
 
     private func launch(_ scenario: String, _ extra: [String] = []) {
-        app = XCUIApplication()
-        app.launchArguments = ["--mock", "--scenario=\(scenario)"] + extra
+        app = XCUIApplication.mock(["--scenario=\(scenario)"] + extra)
         app.launch()
-        XCTAssertTrue(app.buttons["songs-controls"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["songs-controls"].appears(within: 8))
     }
 
     private func share(_ link: String) {
@@ -37,7 +36,7 @@ final class ShareLinkTests: XCTestCase {
         launch("songs")
         let link = "https://music.youtube.com/playlist?list=OLAK5uy_mock&si=abc"
         share(link)
-        XCTAssertTrue(app.buttons["link-add-album"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["link-add-album"].appears(within: 6))
         XCTAssertTrue(app.buttons["link-play-all"].exists)
         XCTAssertEqual(app.textFields["search"].value as? String, link)
         shot("album")
@@ -47,22 +46,22 @@ final class ShareLinkTests: XCTestCase {
         launch("playing")
         XCTAssertFalse(app.buttons["songs-controls"].isHittable)
         share("https://www.youtube.com/playlist?list=PLmock")
-        XCTAssertTrue(app.buttons["link-add-album"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["link-add-album"].appears(within: 6))
         XCTAssertTrue(app.textFields["search"].isHittable)
     }
 
     func testSharedLinkClosesSettings() {
         launch("songs", ["--sheet=settings"])
-        XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.navigationBars.firstMatch.appears(within: 4))
         share("https://open.spotify.com/album/mock")
-        XCTAssertTrue(app.buttons["link-add-album"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["link-add-album"].appears(within: 8))
     }
 
     func testSharedSongShowsTheSong() {
         launch("songs")
         share("https://youtu.be/abc?si=x")
         let song = app.buttons["link-song"]
-        XCTAssertTrue(song.waitForExistence(timeout: 6))
+        XCTAssertTrue(song.appears(within: 6))
         XCTAssertTrue(song.label.contains("Lighthouse Keeper"), song.label)
         XCTAssertFalse(app.buttons["link-add-album"].exists)
     }

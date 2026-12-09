@@ -9,6 +9,7 @@ struct MuskeyApp: App {
         WindowGroup {
             RootView()
                 .environment(AppModel.shared)
+                .testAnimationsOff()
                 .onOpenURL { url in AppModel.shared.handle(url) }
                 // A link that the Share sheet couldn't open the app with waits in the App Group.
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in

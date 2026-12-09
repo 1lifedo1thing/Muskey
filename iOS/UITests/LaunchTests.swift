@@ -5,6 +5,6 @@ final class LaunchTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--mock", "--scenario=playing"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["Paper Lanterns"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Paper Lanterns"].appears(within: 5))
     }
 }

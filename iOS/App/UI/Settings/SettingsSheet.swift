@@ -110,7 +110,7 @@ struct SettingsSheet: View {
             }
         }
         .sheet(isPresented: $pairing) {
-            PairingSheet(state: state).environment(model)
+            PairingSheet(state: state).environment(model).testAnimationsOff()
         }
         .presentationBackground(Theme.background)
         .presentationDragIndicator(.visible)
