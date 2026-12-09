@@ -1614,7 +1614,9 @@ final class HUDPanel: NSPanel {
         let centred = model.lyricsFocus && !karaokeDragged && glass.height >= 540
             ? CGVector(dx: visible.midX - glass.midX, dy: visible.midY - glass.midY) : .zero
         let inside = Self.offset(keeping: glass.offsetBy(dx: centred.dx, dy: centred.dy), inside: visible, margin: Self.screenMargin)
-        let move = CGVector(dx: centred.dx + inside.dx, dy: centred.dy + inside.dy)
+        // Whole points: the window takes a fractional frame rounded, and a push that it didn't make exactly would bring
+        // the HUD back next to its place instead of on it once karaoke closes.
+        let move = CGVector(dx: (centred.dx + inside.dx).rounded(), dy: (centred.dy + inside.dy).rounded())
         pushed = move
         let target = home.offsetBy(dx: move.dx, dy: move.dy)
         guard target != base else { return }
