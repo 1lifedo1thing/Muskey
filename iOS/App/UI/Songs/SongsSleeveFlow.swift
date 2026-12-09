@@ -1,4 +1,5 @@
 import CoreImage
+import CoreText
 import QuartzCore
 import SwiftUI
 import UIKit
@@ -1202,13 +1203,14 @@ private struct SleeveFlowTitle: View, Equatable {
 
 /// How the artist under the album's name is set. The app uses the rounded face at semibold. With mocks,
 /// `--artist-style=<face>-<weight>[-caps|-lower][-italic]` sets another one for screenshots that compare them, with a
-/// face of rounded, sans, semicondensed, mono or serif, and a weight from ultralight to black.
+/// face of rounded, sans, semicondensed, compact, mono or serif, and a weight from ultralight to black.
 struct SleeveArtistStyle {
-    enum Face: String { case rounded, sans, semicondensed, mono, serif }
+    enum Face: String { case rounded, sans, semicondensed, compact, mono, serif }
     enum Letters { case asWritten, caps, lower }
 
     var face = Face.rounded
     var weight = Font.Weight.semibold
+    var weightName = "semibold"
     var letters = Letters.asWritten
     var italic = false
 
@@ -1221,7 +1223,10 @@ struct SleeveArtistStyle {
         var style = SleeveArtistStyle()
         for part in id.split(separator: "-") {
             if let face = Face(rawValue: String(part)) { style.face = face }
-            if let weight = weights[part] { style.weight = weight }
+            if let weight = weights[part] {
+                style.weight = weight
+                style.weightName = String(part)
+            }
             if part == "caps" { style.letters = .caps }
             if part == "lower" { style.letters = .lower }
             if part == "italic" { style.italic = true }
@@ -1247,10 +1252,33 @@ struct SleeveArtistStyle {
         case .rounded: .system(size: size * scale, weight: weight, design: .rounded)
         case .sans: .system(size: size * scale, weight: weight)
         case .semicondensed: .system(size: size * scale, weight: weight).width(Font.Width(-0.1))
+        case .compact: Self.compact(size * scale, weightName).map { Font($0) }
+            ?? .system(size: size * scale, weight: weight).width(Font.Width(-0.1))
         case .mono: .system(size: size * scale, weight: weight, design: .monospaced)
         case .serif: .system(size: size * scale, weight: weight, design: .serif)
         }
         return italic ? font.italic() : font
+    }
+
+    /// The faces of SF Compact, the Apple Watch's face, by PostScript name. iOS has the font but no API that asks for
+    /// it, so it is read from the file beside the system font's. Empty when that file isn't there.
+    private static let compactFaces: [String: CTFontDescriptor] = {
+        let system = CTFontCreateUIFontForLanguage(.system, 17, nil)
+        guard let url = system.flatMap({ CTFontCopyAttribute($0, kCTFontURLAttribute) as? URL }),
+              let faces = CTFontManagerCreateFontDescriptorsFromURL(
+                  url.deletingLastPathComponent().appendingPathComponent("SFCompact.ttf") as CFURL
+              ) as? [CTFontDescriptor]
+        else { return [:] }
+        return Dictionary(faces.compactMap { face in
+            (CTFontDescriptorCopyAttribute(face, kCTFontNameAttribute) as? String).map { ($0, face) }
+        }, uniquingKeysWith: { first, _ in first })
+    }()
+
+    /// SF Compact Text at a named weight: the text optical size at any size, which spaces the letters wider than
+    /// the display size that larger text gets by default.
+    private static func compact(_ size: CGFloat, _ weight: String) -> CTFont? {
+        guard let face = compactFaces[".SFCompact-" + weight.prefix(1).uppercased() + weight.dropFirst()] else { return nil }
+        return CTFontCreateWithFontDescriptor(CTFontDescriptorCreateCopyWithAttributes(face, [kCTFontOpticalSizeAttribute: 19] as CFDictionary), size, nil)
     }
 }
 
