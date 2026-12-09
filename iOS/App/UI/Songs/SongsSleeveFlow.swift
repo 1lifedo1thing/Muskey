@@ -390,7 +390,7 @@ struct SleeveFlowLayout: Equatable {
     let range: Double
 
     /// The space between the front sleeve and the sides of the screen in portrait.
-    static let margin: CGFloat = 0
+    static let margin: CGFloat = 12
     /// The most space between two stacked sleeves, as a share of the side, before the stacks draw more sleeves instead.
     static let widestStep = 0.07
     /// The height under a row's front sleeve for its title and artist.
@@ -642,6 +642,9 @@ struct SongsSleeveFlow: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var size: CGSize = .zero
     @State private var insets = EdgeInsets()
+    /// The window's safe area, for the blur behind the status bar and the home indicator. The faces lay out under both,
+    /// so SwiftUI reports no safe area inside them.
+    @State private var screenInsets = EdgeInsets()
 
     /// The id that playing and opening an album pass for the flow, where a list would pass the row of a sleeve.
     static let rowID = "flow"
@@ -668,7 +671,13 @@ struct SongsSleeveFlow: View {
             SleeveFlowStage(albums: albums, flow: flow, layout: layout, expandedID: state.expandedAlbumID,
                             playingID: model.player.song?.albumID, spinning: model.player.isPlaying, waitingID: waitingID)
                 .transaction { $0.animation = nil }
-            SleeveFlowEdges(vertical: layout.vertical, insets: insets)
+            // In an overlay of a flexible view, so the layer effect never changes the size that the flow measures.
+            Color.clear
+                .overlay(alignment: .topLeading) {
+                    SleeveFlowEdges(albums: albums, flow: flow, layout: layout, screenInsets: screenInsets)
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             // The search bar sits over the title while it is open.
             SleeveFlowCaption(albums: albums, flow: flow, layout: layout, waitingID: waitingID)
                 .opacity(state.searching ? 0 : 1)
@@ -682,6 +691,7 @@ struct SongsSleeveFlow: View {
                                    longPress: { longPress(at: $0, layout: layout) }))
         .onGeometryChange(for: CGSize.self) { $0.size } action: { new in
             if abs(new.width - size.width) > 0.5 || abs(new.height - size.height) > 0.5 { size = new }
+            screenInsets = Self.windowInsets()
         }
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { new in
             // The keyboard of the search bar raises the bottom inset, and the sleeves stay where they are under it.
@@ -705,6 +715,14 @@ struct SongsSleeveFlow: View {
         }
         .modifier(SleeveFlowVoiceOver(front: front, value: front.map(value) ?? "", flow: flow, state: state, rowID: Self.rowID))
         .accessibilityIdentifier("sleeve-flow")
+    }
+
+    /// The safe area of the window that shows the app, or none before it has one.
+    private static func windowInsets() -> EdgeInsets {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        guard let i = scene?.keyWindow?.safeAreaInsets ?? scene?.windows.first?.safeAreaInsets else { return EdgeInsets() }
+        return EdgeInsets(top: i.top, leading: i.left, bottom: i.bottom, trailing: i.right)
     }
 
     /// The artist, or for a folder of songs without tags (named after the folder, like its artist), its song count.
@@ -824,38 +842,81 @@ private struct SleeveFlowStage: View {
 }
 
 /// A blur where the stacks reach the edges of the screen: behind the status bar and under the record and the glass
-/// button in portrait, and at both sides in a row. A material that fades out from the edge, since SwiftUI has no
-/// progressive blur outside a scroll view.
+/// button in portrait, and at both sides in a row. The sleeves that reach those edges are drawn a second time, over
+/// the page's colour, through a shader (SleeveFlowEdges.metal) that blurs them more toward the edge and adds grain and
+/// a faint tint. A material washed the covers out with its own tint and showed steps in its fade, and SwiftUI has no
+/// progressive blur outside a scroll view. The copy leaves out the sleeves near the front, which never reach the
+/// edges, and the stage keeps them, so a flipped sleeve or a scroll view on it never ends up inside the shader.
 private struct SleeveFlowEdges: View {
-    let vertical: Bool
-    let insets: EdgeInsets
+    let albums: [Album]
+    let flow: SleeveFlowModel
+    let layout: SleeveFlowLayout
+    let screenInsets: EdgeInsets
+    @Environment(\.displayScale) private var scale
+
+    /// The blur's radius at the screen's edge, how much of the page's colour covers it, and how strong its grain is.
+    /// The tint is stronger behind the status bar, which has nothing else to keep it readable over the covers.
+    static let radius: CGFloat = 16
+    static let tint = (start: 0.22, end: 0.1)
+    static let grain = 0.09
+
+    /// The depth of the top, bottom, leading and trailing bands, in points.
+    private var bands: (top: CGFloat, bottom: CGFloat, leading: CGFloat, trailing: CGFloat) {
+        let insets = screenInsets
+        return layout.vertical ? (insets.top + 34, insets.bottom + SongsMiniPlayer.room + 34, 0, 0)
+            : (0, 0, max(insets.leading, 16) + 28, max(insets.trailing, 16) + 28)
+    }
 
     var body: some View {
-        Group {
-            if vertical {
-                VStack(spacing: 0) {
-                    edge(from: .top, to: .bottom).frame(height: insets.top + 34)
-                    Spacer(minLength: 0)
-                    edge(from: .bottom, to: .top).frame(height: insets.bottom + SongsMiniPlayer.room + 34)
-                }
-            } else {
-                HStack(spacing: 0) {
-                    edge(from: .leading, to: .trailing).frame(width: max(insets.leading, 16) + 28)
-                    Spacer(minLength: 0)
-                    edge(from: .trailing, to: .leading).frame(width: max(insets.trailing, 16) + 28)
+        let pos = flow.pos
+        let count = albums.count
+        let side = layout.side
+        let geometry = layout.geometry
+        let lo = max(0, Int((pos - geometry.range).rounded(.up)))
+        let hi = min(count - 1, Int((pos + geometry.range).rounded(.down)))
+        let bands = bands
+        let edging: [(album: Album, placement: SleeveFlowGeometry.Placement)] = lo <= hi
+            ? (lo ... hi).compactMap { i in
+                let placement = geometry.place(Double(i) - pos)
+                return reaches(placement.transform, bands) ? (albums[i], placement) : nil
+            }
+            : []
+        ZStack(alignment: .topLeading) {
+            // The page under the copy, so the shader blurs the gaps between the stacks into the page's colour.
+            Theme.background
+            ZStack {
+                ForEach(edging, id: \.album.id) { album, placement in
+                    SongsCover(song: album.coverSong, size: side, radius: layout.radius)
+                        .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade)) }
+                        .projectionEffect(ProjectionTransform(placement.transform))
+                        // Faded later than on the stage, so covers rather than the page reach the edge of the screen.
+                        .opacity(min(1, placement.opacity * 2))
+                        .zIndex(placement.zIndex)
                 }
             }
+            .frame(width: side, height: side)
+            .offset(x: layout.front.minX, y: layout.front.minY)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .layerEffect(ShaderLibrary.sleeveEdges(.float2(layout.size),
+                                               .float4(Float(bands.top), Float(bands.bottom), Float(bands.leading), Float(bands.trailing)),
+                                               .float(Self.radius), .float(scale), .color(Theme.background),
+                                               .float2(Float(Self.tint.start), Float(Self.tint.end)), .float(Self.grain)),
+                     maxSampleOffset: CGSize(width: Self.radius, height: Self.radius))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
-    private func edge(from start: UnitPoint, to end: UnitPoint) -> some View {
-        Rectangle()
-            .fill(.ultraThinMaterial)
-            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.3),
-                                         .init(color: .clear, location: 1)], startPoint: start, endPoint: end))
+    /// Whether a sleeve placed by `m` reaches into one of the bands.
+    private func reaches(_ m: CATransform3D, _ bands: (top: CGFloat, bottom: CGFloat, leading: CGFloat, trailing: CGFloat)) -> Bool {
+        let side = layout.side, origin = layout.front.origin, size = layout.size
+        let corners = [CGPoint(x: 0, y: 0), CGPoint(x: side, y: 0), CGPoint(x: side, y: side), CGPoint(x: 0, y: side)]
+        for corner in corners {
+            let p = SleeveFlowGeometry.project(corner, m)
+            let x = p.x + origin.x, y = p.y + origin.y
+            if y < bands.top || y > size.height - bands.bottom || x < bands.leading || x > size.width - bands.trailing { return true }
+        }
+        return false
     }
 }
 
