@@ -494,6 +494,16 @@ final class SleeveFlowModel {
     private(set) var textSide: SleeveFlowTextSide = .left
     /// The flow stands as a column, and not as a row. The songs face's probe reports it for UI tests.
     var vertical = true
+    /// The album whose front cover is turned over to its songs, or on its way there or back.
+    private(set) var flippedID: String?
+    /// The turn of that cover in degrees, which the sleeves read on every frame of it: 0 for its front, 180 or -180 for
+    /// its back.
+    private(set) var turn: Double = 0
+    /// The back of the turned cover has landed facing the eye, where its list scrolls and its songs play.
+    private(set) var backReady = false
+    /// The height of the heading on the back, where a swipe across the cover turns it back to its front.
+    @ObservationIgnored var backHeading: CGFloat = 0
+    @ObservationIgnored private(set) var flip = CoverFlipMotion()
     @ObservationIgnored private(set) var motion = SleeveFlowMotion(count: 0)
     /// The draw of the albums that the flow last stood for, so a new draw starts at its first album.
     @ObservationIgnored var draw = -1
@@ -577,6 +587,83 @@ final class SleeveFlowModel {
         goTo(0, omega: 7)
     }
 
+    // MARK: Turning the front cover
+
+    /// The cover shows its back, or more of its back than of its front mid-turn.
+    var showsBack: Bool { flippedID != nil && cos(turn * .pi / 180) < 0 }
+
+    /// The finger catches the front cover of `id` to turn it, or the turned cover to turn it back.
+    func beginFlip(id: String, at time: TimeInterval) {
+        if flippedID != id {
+            flip.set(0)
+            flippedID = id
+        }
+        flip.begin(at: time)
+        syncFlip()
+        run()
+    }
+
+    /// The finger moved `share` of the cover's side across it since it caught the cover.
+    func dragFlip(_ share: Double, at time: TimeInterval) {
+        flip.drag(share, at: time)
+        syncFlip()
+    }
+
+    func releaseFlip(at time: TimeInterval) {
+        flip.release(at: time)
+        settleFlip()
+    }
+
+    func releaseFlip() {
+        guard flip.dragging else { return }
+        flip.release(velocity: 0)
+        settleFlip()
+    }
+
+    /// Turns the front cover of `id` over to its songs, or back to its front, as VoiceOver's actions do.
+    func showBack(_ back: Bool, id: String?) {
+        if back {
+            guard let id else { return }
+            if flippedID != id {
+                flip.set(0)
+                flippedID = id
+            }
+        } else if flippedID == nil {
+            return
+        }
+        flip.turn(toBack: back)
+        settleFlip()
+    }
+
+    /// The front cover turns back at once, as when another album comes to the front, or with the spring.
+    func unflip(animated: Bool = false) {
+        guard flippedID != nil else { return }
+        if animated { return showBack(false, id: nil) }
+        flip.set(0)
+        syncFlip()
+    }
+
+    /// Holds the front cover of `id` part of the way over, for screenshots: 1 shows its back.
+    func holdFlip(id: String, at share: Double) {
+        flippedID = id
+        flip.set(min(max(share, 0), 1) * 180)
+        syncFlip()
+    }
+
+    /// The spring takes the cover the rest of the way. With Reduce Motion the same spring drives a crossfade instead of
+    /// the turn, since the sleeves are drawn without SwiftUI's animations.
+    private func settleFlip() {
+        syncFlip()
+        run()
+    }
+
+    private func syncFlip() {
+        if turn != flip.angle { turn = flip.angle }
+        let ready = flippedID != nil && flip.landedOnBack
+        if backReady != ready { backReady = ready }
+        if flip.restsOnFront, flippedID != nil { flippedID = nil }
+    }
+
     private func sync(tick: Bool = true) {
         pos = motion.pos
         let now = motion.front
@@ -608,9 +695,11 @@ final class SleeveFlowModel {
         let dt = min(0.05, max(0, now - lastFrame))
         lastFrame = now
         let moving = motion.step(dt)
+        let turning = flip.step(dt)
         sync()
+        if flippedID != nil { syncFlip() }
         // The link keeps running while the finger is down, which keeps the screen at its highest rate.
-        if !moving, motion.mode != .drag { stop() }
+        if !moving, !turning, motion.mode != .drag, !flip.dragging { stop() }
     }
 }
 
@@ -653,13 +742,20 @@ struct SongsSleeveFlow: View {
 
     private var flow: SleeveFlowModel { state.albumFlow }
 
-    /// With mocks, `--sleeve-flow-at=12.4` holds the flow between two sleeves, as in the middle of a riffle, and
-    /// `--caption=right` puts the title on the right, as after a drag on the left half.
-    private static func holdForScreenshots(_ flow: SleeveFlowModel) {
+    /// With mocks, `--sleeve-flow-at=12.4` holds the flow between two sleeves, as in the middle of a riffle,
+    /// `--caption=right` puts the title on the right, as after a drag on the left half, and `--cover-flipped` turns the
+    /// front cover over to its songs, or `--cover-flipped=0.4` holds it that share of the way over.
+    private static func holdForScreenshots(_ flow: SleeveFlowModel, albums: [Album]) {
         guard SongsTestProbe.enabled else { return }
         let args = ProcessInfo.processInfo.arguments
         if let at = args.first(where: { $0.hasPrefix("--sleeve-flow-at=") }).flatMap({ Double($0.dropFirst(17)) }) { flow.stand(at: at) }
         if args.contains("--caption=right") { flow.noteDrag(averageX: 0, width: 100, reduceMotion: true) }
+        guard albums.indices.contains(flow.front) else { return }
+        if args.contains("--cover-flipped") {
+            flow.holdFlip(id: albums[flow.front].id, at: 1)
+        } else if let share = args.first(where: { $0.hasPrefix("--cover-flipped=") }).flatMap({ Double($0.dropFirst(16)) }) {
+            flow.holdFlip(id: albums[flow.front].id, at: share)
+        }
     }
 
     var body: some View {
@@ -667,26 +763,40 @@ struct SongsSleeveFlow: View {
         let layout = SleeveFlowLayout(size: size == .zero ? CGSize(width: 402, height: 874) : size, vertical: vertical, insets: insets)
         let front = albums.indices.contains(flow.front) ? albums[flow.front] : albums.first
         let waitingID = front.flatMap { waiting($0) ? $0.id : nil }
+        let flippedID = flow.flippedID
+        let flipped = flippedID.flatMap { id in albums.firstIndex { $0.id == id } }
         ZStack(alignment: .topLeading) {
-            SleeveFlowStage(albums: albums, flow: flow, layout: layout, expandedID: state.expandedAlbumID,
-                            playingID: model.player.song?.albumID, spinning: model.player.isPlaying, waitingID: waitingID)
-                .transaction { $0.animation = nil }
-            // In an overlay of a flexible view, so the layer effect never changes the size that the flow measures.
-            Color.clear
-                .overlay(alignment: .topLeading) {
-                    SleeveFlowEdges(albums: albums, flow: flow, layout: layout, screenInsets: screenInsets)
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            // The search bar sits over the title while it is open.
-            SleeveFlowCaption(albums: albums, flow: flow, layout: layout, waitingID: waitingID)
-                .opacity(state.searching ? 0 : 1)
-                .animation(.easeOut(duration: 0.2), value: state.searching)
+            ZStack(alignment: .topLeading) {
+                SleeveFlowStage(albums: albums, flow: flow, layout: layout, expandedID: state.expandedAlbumID,
+                                playingID: model.player.song?.albumID, spinning: model.player.isPlaying, waitingID: waitingID,
+                                flippedID: flipped == nil ? nil : flippedID)
+                    .transaction { $0.animation = nil }
+                // In an overlay of a flexible view, so the layer effect never changes the size that the flow measures.
+                Color.clear
+                    .overlay(alignment: .topLeading) {
+                        SleeveFlowEdges(albums: albums, flow: flow, layout: layout, screenInsets: screenInsets)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                // The search bar sits over the title while it is open, and the back of a turned cover has the title.
+                SleeveFlowCaption(albums: albums, flow: flow, layout: layout, waitingID: waitingID)
+                    .opacity(state.searching || flippedID != nil ? 0 : 1)
+                    .animation(.easeOut(duration: 0.2), value: state.searching || flippedID != nil)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .modifier(SleeveFlowVoiceOver(front: front, value: front.map(value) ?? "", flow: flow, state: state, rowID: Self.rowID))
+            .accessibilityIdentifier("sleeve-flow")
+            // Outside the flow's one VoiceOver element, so the back's songs can be reached one by one.
+            if let flipped {
+                SleeveFlowBack(album: albums[flipped], index: flipped, flow: flow, layout: layout, state: state)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .contentShape(Rectangle())
         .gesture(SleeveFlowGesture(layout: layout, flow: flow, reduceMotion: reduceMotion,
                                    enabled: { !state.controlsOpen && !state.searching },
+                                   zone: { zone(at: $0, layout: layout) },
+                                   frontID: { albums.indices.contains(flow.front) ? albums[flow.front].id : nil },
                                    tap: { tap(at: $0, layout: layout) },
                                    longPress: { longPress(at: $0, layout: layout) }))
         .onGeometryChange(for: CGSize.self) { $0.size } action: { new in
@@ -702,19 +812,45 @@ struct SongsSleeveFlow: View {
             flow.setCount(albums.count)
             if flow.draw != state.draws {
                 flow.draw = state.draws
+                flow.unflip()
                 flow.jump(to: 0)
-                Self.holdForScreenshots(flow)
+                Self.holdForScreenshots(flow, albums: albums)
             }
+            unflipUnlessInFront()
         }
         .onChange(of: vertical, initial: true) { _, vertical in flow.vertical = vertical }
         .onChange(of: albums.count) { _, count in flow.setCount(count) }
         .onChange(of: state.draws) { _, draws in
             flow.draw = draws
+            flow.unflip()
             flow.setCount(albums.count)
             flow.riffleToStart(reduceMotion: reduceMotion)
         }
-        .modifier(SleeveFlowVoiceOver(front: front, value: front.map(value) ?? "", flow: flow, state: state, rowID: Self.rowID))
-        .accessibilityIdentifier("sleeve-flow")
+        // Another album in front, or the turned one hidden or deleted: the new front shows its cover.
+        .onChange(of: flow.front) { unflipUnlessInFront() }
+        .onChange(of: flipped) { unflipUnlessInFront() }
+        // The search bar's results take the place of the sleeves, so the cover turns back before they show.
+        .onChange(of: state.searching) { _, searching in
+            if searching { flow.unflip(animated: true) }
+        }
+    }
+
+    /// Only the front cover shows its back.
+    private func unflipUnlessInFront() {
+        guard let id = flow.flippedID else { return }
+        if !albums.indices.contains(flow.front) || albums[flow.front].id != id { flow.unflip() }
+    }
+
+    /// What a touch that starts at `point` can do: turn the front cover over while the flow stands on it, turn the
+    /// turned cover back from its heading, scroll or play the list under that heading, or riffle from the stacks. A cover
+    /// still on its way over can be caught anywhere, since its list doesn't take touches yet.
+    private func zone(at point: CGPoint, layout: SleeveFlowLayout) -> SleeveFlowZone {
+        let rect = layout.front
+        guard rect.contains(point) else { return .outside }
+        if flow.flippedID != nil {
+            return !flow.backReady || point.y - rect.minY < flow.backHeading ? .backHeading : .back
+        }
+        return abs(flow.pos - Double(flow.front)) < 0.3 ? .front : .outside
     }
 
     /// The safe area of the window that shows the app, or none before it has one.
@@ -768,6 +904,8 @@ struct SongsSleeveFlow: View {
     }
 
     private func tap(at point: CGPoint, layout: SleeveFlowLayout) {
+        // The back's list plays its own songs.
+        if flow.flippedID != nil, layout.front.contains(point) { return }
         // With the search bar open, a tap on the sleeves only closes it.
         if state.searching {
             flow.settle()
@@ -780,6 +918,7 @@ struct SongsSleeveFlow: View {
     }
 
     private func longPress(at point: CGPoint, layout: SleeveFlowLayout) {
+        if flow.flippedID != nil, layout.front.contains(point) { return }
         flow.settle()
         guard !state.searching, let index = sleeve(at: point, layout: layout), index == flow.front else { return }
         state.toggleAlbum(albums[index].id, row: Self.rowID)
@@ -796,6 +935,8 @@ private struct SleeveFlowStage: View {
     let spinning: Bool
     /// The front album, when every one of its songs waits for a Mac that doesn't answer.
     let waitingID: String?
+    /// The album whose cover turns over to its back, which `SleeveFlowBack` draws.
+    let flippedID: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -805,15 +946,23 @@ private struct SleeveFlowStage: View {
         let geometry = layout.geometry
         let lo = max(0, Int((pos - geometry.range).rounded(.up)))
         let hi = min(count - 1, Int((pos + geometry.range).rounded(.down)))
+        // Read only while a cover turns, so a riffle doesn't redraw for it.
+        let turn = flippedID == nil ? 0 : flow.turn
+        let radians = turn * .pi / 180
         ZStack {
             if lo <= hi {
                 ForEach(Array(albums[lo ... hi].enumerated()), id: \.element.id) { offset, album in
                     let placement = geometry.place(Double(lo + offset) - pos)
+                    let turned = album.id == flippedID
+                    // Its front faces the eye until the turn passes edge-on. With Reduce Motion it fades instead.
+                    let face = !turned ? 1 : reduceMotion ? (1 + cos(radians)) / 2 : cos(radians) >= 0 ? 1.0 : 0
+                    let shade = turned && !reduceMotion ? abs(sin(radians)) * 0.35 : 0
                     SleeveFlowFace(album: album, side: side, radius: layout.radius, open: album.id == expandedID, waiting: album.id == waitingID)
                         .equatable()
-                        .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade)) }
-                        .projectionEffect(ProjectionTransform(placement.transform))
-                        .opacity(placement.opacity)
+                        .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade + shade)) }
+                        .projectionEffect(ProjectionTransform(turned && !reduceMotion
+                                ? CATransform3DConcat(geometry.turn(turn), placement.transform) : placement.transform))
+                        .opacity(placement.opacity * face)
                         .zIndex(placement.zIndex)
                 }
                 if layout.showsRecord {
@@ -1049,6 +1198,11 @@ private struct SleeveFlowVoiceOver: ViewModifier {
             .accessibilityAction(named: front?.id == state.expandedAlbumID ? "Close songs" : "Songs") {
                 if let front { state.toggleAlbum(front.id, row: rowID) }
             }
+            // The swipe across the front cover, which turns it over to its songs, and back to the cover. Its songs come
+            // after the flow while they show.
+            .accessibilityAction(named: flow.flippedID == nil ? "Tracks" : "Cover") {
+                if flow.flippedID == nil { flow.showBack(true, id: front?.id) } else { flow.showBack(false, id: nil) }
+            }
             .accessibilityAction(named: "Queue") { if let front { state.queueAlbum(front) } }
             // The same as the grid's sleeves. The album's sheet has them in its More menu too.
             .accessibilityAction(named: "Hide album") { if let front { state.hide(.album(front)) } }
@@ -1093,7 +1247,7 @@ private struct SleeveFlowFace: View, Equatable {
 
 /// A soft shadow under a sleeve or a record, blurred once into a picture that then moves with its sleeve like the
 /// cover does. A live shadow would be drawn offscreen again on every frame of a riffle.
-private struct SleeveFlowShadow: View {
+struct SleeveFlowShadow: View {
     let width: CGFloat
     let height: CGFloat
     var corner: CGFloat = 0
@@ -1142,13 +1296,22 @@ private struct SleeveFlowShadow: View {
 
 // MARK: Gesture
 
-/// UIKit's pan over the whole flow, which riffles for a drag along it. It waits for the swipes from the edges of the
-/// screen, which turn the page to the record, and stays off while the glass controls or the search bar are open.
+/// UIKit's pan over the whole flow, which riffles for a drag along it and turns the front cover over for a drag across
+/// it. It waits for the swipes from the edges of the screen, which turn the page to the record, and stays off while the
+/// glass controls or the search bar are open.
+///
+/// Where the finger touches down decides the rest: a drag along the flow riffles unless it starts on the back of a
+/// turned cover, whose list scrolls instead. A drag across starts a turn on the front cover, or on the heading of the
+/// back, and does nothing elsewhere, so the songs on the back keep their swipe buttons.
 private struct SleeveFlowGesture: UIGestureRecognizerRepresentable {
     let layout: SleeveFlowLayout
     let flow: SleeveFlowModel
     let reduceMotion: Bool
     let enabled: () -> Bool
+    /// What a touch that starts at a point of the flow can do.
+    let zone: (CGPoint) -> SleeveFlowZone
+    /// The album in front, which a turn starts on.
+    let frontID: () -> String?
     /// A point of the flow, in its own coordinates.
     let tap: (CGPoint) -> Void
     let longPress: (CGPoint) -> Void
@@ -1167,8 +1330,13 @@ private struct SleeveFlowGesture: UIGestureRecognizerRepresentable {
         coordinator.vertical = layout.vertical
         coordinator.enabled = enabled
         coordinator.reduceMotion = reduceMotion
-        recognizer.onDown = { [flow, layout] time, _ in
-            flow.touchDown(at: time, screenLength: layout.screenLength, pointsPerAlbum: layout.pointsPerAlbum)
+        coordinator.zone = zone
+        recognizer.onDown = { [flow, layout, zone] time, point in
+            // A touch on the back of a turned cover belongs to its list, and the flow stays as it is.
+            switch zone(coordinator.converter.convert(globalPoint: point)) {
+            case .back, .backHeading: return
+            case .front, .outside: flow.touchDown(at: time, screenLength: layout.screenLength, pointsPerAlbum: layout.pointsPerAlbum)
+            }
         }
         recognizer.onTap = { [tap] point in tap(coordinator.converter.convert(globalPoint: point)) }
         recognizer.onLongPress = { [longPress] point in longPress(coordinator.converter.convert(globalPoint: point)) }
@@ -1179,6 +1347,7 @@ private struct SleeveFlowGesture: UIGestureRecognizerRepresentable {
         let coordinator = context.coordinator
         let vertical = coordinator.vertical
         let translation = recognizer.translation(in: recognizer.view)
+        if coordinator.turning { return turn(recognizer, coordinator, translation: translation) }
         let along = vertical ? translation.y : translation.x
         switch recognizer.state {
         case .began:
@@ -1202,6 +1371,28 @@ private struct SleeveFlowGesture: UIGestureRecognizerRepresentable {
         }
     }
 
+    /// A drag across the cover turns it: across the column's cover from left to right, or up the row's cover, as the
+    /// riffle there takes the drags from side to side. The share of the cover's side that the finger moved sets the turn.
+    private func turn(_ recognizer: SleeveFlowRecognizer, _ coordinator: Coordinator, translation: CGPoint) {
+        let across = coordinator.vertical ? translation.x : -translation.y
+        switch recognizer.state {
+        case .began:
+            // As with the riffle, the first few points aren't applied, so the cover doesn't jump.
+            coordinator.across = across
+            guard let id = flow.flippedID ?? frontID() else { return }
+            flow.settle()
+            flow.beginFlip(id: id, at: recognizer.touchTime)
+        case .changed:
+            flow.dragFlip(Double((across - coordinator.across) / max(layout.side, 1)), at: recognizer.touchTime)
+        case .ended:
+            flow.releaseFlip(at: recognizer.touchTime)
+        case .cancelled, .failed:
+            flow.releaseFlip()
+        default:
+            break
+        }
+    }
+
     /// The title goes to the part of the sleeve away from where the finger has mostly been during this drag.
     private func noteSide(_ recognizer: SleeveFlowRecognizer, _ coordinator: Coordinator) {
         guard coordinator.vertical, let x = recognizer.averageX, let width = recognizer.view?.window?.bounds.width else { return }
@@ -1213,7 +1404,11 @@ private struct SleeveFlowGesture: UIGestureRecognizerRepresentable {
         var vertical = true
         var reduceMotion = false
         var enabled: () -> Bool = { true }
+        var zone: (CGPoint) -> SleeveFlowZone = { _ in .outside }
         var along: CGFloat = 0
+        var across: CGFloat = 0
+        /// This drag turns the cover rather than riffling.
+        var turning = false
 
         init(converter: CoordinateSpaceConverter) {
             self.converter = converter
@@ -1221,9 +1416,22 @@ private struct SleeveFlowGesture: UIGestureRecognizerRepresentable {
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             guard let pan = recognizer as? SleeveFlowRecognizer else { return true }
+            turning = false
             guard enabled() else { return false }
             let t = pan.moved
-            return vertical ? abs(t.y) > abs(t.x) : abs(t.x) > abs(t.y)
+            let along = vertical ? abs(t.y) > abs(t.x) : abs(t.x) > abs(t.y)
+            switch zone(converter.convert(globalPoint: pan.startPoint)) {
+            case .back:
+                return false
+            case .backHeading:
+                turning = !along
+                return turning
+            case .front:
+                turning = !along
+                return true
+            case .outside:
+                return along
+            }
         }
 
         func gestureRecognizer(_: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
@@ -1235,7 +1443,8 @@ private struct SleeveFlowGesture: UIGestureRecognizerRepresentable {
 /// A pan that also says when a finger touches down, taps, long presses and lets go, with the time of each touch, so
 /// the flow can stop under the finger and measure its speed, and where the touches of a drag lie on average.
 final class SleeveFlowRecognizer: UIPanGestureRecognizer {
-    var onDown: ((TimeInterval, UIView?) -> Void)?
+    /// The time of the touch and where it touched down in the window.
+    var onDown: ((TimeInterval, CGPoint) -> Void)?
     /// A point in the window.
     var onTap: ((CGPoint) -> Void)?
     var onLongPress: ((CGPoint) -> Void)?
@@ -1252,6 +1461,9 @@ final class SleeveFlowRecognizer: UIPanGestureRecognizer {
     private(set) var moved: CGPoint = .zero
     /// The average horizontal place of the touch events since the finger touched down, in the window.
     var averageX: CGFloat? { touches > 0 ? sumX / CGFloat(touches) : nil }
+
+    /// Where the finger touched down, in the window.
+    var startPoint: CGPoint { start }
 
     private var start: CGPoint = .zero
     private var travelled: CGFloat = 0
@@ -1270,7 +1482,7 @@ final class SleeveFlowRecognizer: UIPanGestureRecognizer {
         sumX = start.x
         self.touches = 1
         touchTime = touch.timestamp
-        onDown?(touch.timestamp, view)
+        onDown?(touch.timestamp, start)
         pressTimer?.invalidate()
         pressTimer = Timer.scheduledTimer(withTimeInterval: Self.longPressDuration, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.pressedLong() }

@@ -82,6 +82,7 @@ extension MockServices {
     /// A cover for the Mac's albums, so the songs face shows covers next to the empty ones of iPhone songs. The hue
     /// comes from the album's letters, so each album keeps its cover between launches.
     static func cover(for album: String) -> Data? {
+        if let tone = toneCover(side: 300) { return tone.pngData() }
         let seed = album.unicodeScalars.reduce(7) { ($0 * 31 + Int($1.value)) % 360 }
         let hue = CGFloat(seed) / 360
         let size = CGSize(width: 300, height: 300)
@@ -100,5 +101,31 @@ extension MockServices {
             }
         }
         return image.pngData()
+    }
+
+    /// With `--cover-tone=grey` every cover is a mid grey, and with `--cover-tone=bright` an almost white one, the two
+    /// covers that the veil behind the lists has the most to do on, in the light and the dark appearance.
+    static let coverTone = ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--cover-tone=") }.map { String($0.dropFirst(13)) }
+
+    static func toneCover(side: CGFloat) -> UIImage? {
+        guard let tone = coverTone, tone == "grey" || tone == "bright" else { return nil }
+        let grey = tone == "grey"
+        let size = CGSize(width: side, height: side)
+        return UIGraphicsImageRenderer(size: size).image { context in
+            let cg = context.cgContext
+            let top = grey ? UIColor(white: 0.6, alpha: 1) : UIColor(hue: 0.13, saturation: 0.06, brightness: 1, alpha: 1)
+            let bottom = grey ? UIColor(white: 0.44, alpha: 1) : UIColor(hue: 0.11, saturation: 0.1, brightness: 0.95, alpha: 1)
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [top.cgColor, bottom.cgColor] as CFArray, locations: [0, 1]) {
+                cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: side, y: side), options: [])
+            }
+            (grey ? UIColor(white: 0.36, alpha: 1) : UIColor(white: 1, alpha: 1)).setFill()
+            cg.fillEllipse(in: CGRect(x: side * 0.08, y: side * 0.5, width: side * 0.42, height: side * 0.42))
+            UIColor(white: grey ? 0.7 : 0.88, alpha: 0.5).setStroke()
+            cg.setLineWidth(side * 0.02)
+            for i in 0 ..< 4 {
+                let r = side * (0.12 + CGFloat(i) * 0.07)
+                cg.strokeEllipse(in: CGRect(x: side * 0.7 - r, y: side * 0.3 - r, width: r * 2, height: r * 2))
+            }
+        }
     }
 }

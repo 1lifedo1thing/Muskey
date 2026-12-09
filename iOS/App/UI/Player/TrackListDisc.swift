@@ -140,7 +140,7 @@ struct TrackListDisc: View {
             .padding(.bottom, inset * 0.5)
         }
         .frame(width: size, height: size)
-        .background { SleeveBackdrop(cover: ui.cover, glow: ui.glow, size: size) }
+        .background { CoverBackdrop(cover: ui.cover, glow: ui.glow, size: size) }
         .clipShape(shape)
         .overlay { shape.strokeBorder(Theme.cardLine, lineWidth: 1) }
         .compositingGroup()
@@ -209,7 +209,8 @@ struct TrackListDisc: View {
                 Text(verbatim: "\(number)")
                     .font(Theme.font(12, .bold))
                     .monospacedDigit()
-                    .foregroundStyle(current ? Theme.honeyText : Theme.muted.opacity(0.6))
+                    // The faintest text that the veil over the cover keeps readable.
+                    .foregroundStyle(current ? Theme.honeyText : Theme.muted.opacity(CoverVeil.mutedOpacity))
                     .frame(width: numbers, alignment: .leading)
                 VStack(alignment: .leading, spacing: 1) {
                     // One size for every row, so a title never wraps differently when it becomes the one that plays.
@@ -219,7 +220,7 @@ struct TrackListDisc: View {
                     if artist {
                         Text(song.artist)
                             .font(Theme.font(12, .medium))
-                            .foregroundStyle(Theme.muted.opacity(0.75))
+                            .foregroundStyle(Theme.muted.opacity(CoverVeil.mutedOpacity))
                     }
                 }
                 .lineLimit(1)
@@ -229,7 +230,7 @@ struct TrackListDisc: View {
                 Text(song.duration > 0 ? timeText(song.duration) : "")
                     .font(Theme.font(12, .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(Theme.muted.opacity(0.75))
+                    .foregroundStyle(Theme.muted.opacity(CoverVeil.mutedOpacity))
                     .frame(width: 36, alignment: .trailing)
             }
             .padding(.horizontal, Self.rowPad)
@@ -309,40 +310,5 @@ private struct TrackList {
                 name = player.song?.album ?? ""
             }
         }
-    }
-}
-
-/// Behind the list on the sleeve: the cover, blurred to its colours, under a veil of the background colour that keeps
-/// the text readable over any cover. Without a cover, the card colour with the cover's glow.
-private struct SleeveBackdrop: View {
-    let cover: UIImage?
-    let glow: (vivid: Color, average: Color)?
-    let size: CGFloat
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let dark = scheme == .dark
-        ZStack {
-            Theme.card
-            if let cover {
-                Image(uiImage: cover)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: size, height: size)
-                    .blur(radius: size * 0.08, opaque: true)
-                    // The blur darkens the edges; a little larger, they stay outside the sleeve.
-                    .scaleEffect(1.15)
-            } else if let glow {
-                RadialGradient(stops: [
-                    .init(color: glow.average.opacity(dark ? 0.3 : 0.34), location: 0),
-                    .init(color: glow.vivid.opacity(dark ? 0.26 : 0.2), location: 0.55),
-                    .init(color: .clear, location: 1),
-                ], center: .center, startRadius: 0, endRadius: size * 0.7)
-            }
-            Theme.background.opacity(dark ? 0.58 : 0.64)
-        }
-        .frame(width: size, height: size)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }

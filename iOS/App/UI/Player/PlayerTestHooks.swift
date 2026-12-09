@@ -9,6 +9,7 @@ import UIKit
 ///     --share=0.6   --share-failed   --tracks   --flip=0.4   --activity=copying|failed   --notes   --transcribing=0.4
 ///     --transcribe-failed=model|separation|copy|download|error   --transcribe-separating=0.4   --skip-buttons=seconds|songs
 ///     --zoom=3   --loop-start=10   --wave-style=matrix   --wave-fps   --lyrics-unavailable   --lyrics-full   --pinch=1.2   --no-cover   --dock
+///     --cover-tone=grey|bright (every mock cover a mid grey or almost white)
 ///     --lyrics-writing=0.4 (-1 before the progress is known)   --lyrics-write-failed   --mock-write (MockLyrics writes every song by ear)
 @MainActor
 enum PlayerTestHooks {
@@ -126,6 +127,7 @@ enum PlayerTestHooks {
     /// Mocks have no artwork, so each album gets a made-up cover of soft colour fields, for the glow and the label.
     static func mockCover(for song: Song) -> UIImage? {
         guard active, !flag("no-cover") else { return nil }
+        if let tone = MockServices.toneCover(side: 600) { return tone }
         var hash: UInt64 = 1_469_598_103_934_665_603
         for byte in song.albumID.utf8 { hash = (hash ^ UInt64(byte)) &* 1_099_511_628_211 }
         let hue = Double(hash % 360)

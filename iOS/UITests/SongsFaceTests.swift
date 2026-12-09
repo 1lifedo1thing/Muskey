@@ -422,6 +422,119 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertTrue(sleeveFlow.exists)
     }
 
+    // MARK: The back of the front cover
+
+    private var coverBackTitle: XCUIElement { app.staticTexts["cover-back-title"] }
+    private var albumSongs: XCUIElementQuery { app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'album.'")) }
+
+    /// A drag from one point of the screen to another, as a finger that moves at a steady speed and lifts at once.
+    private func swipe(from: XCUICoordinate, to: XCUICoordinate, velocity: XCUIGestureVelocity = .fast) {
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: velocity, thenHoldForDuration: 0)
+    }
+
+    /// A swipe across the front cover in portrait turns it over to its songs: the album's title, the artist with Queue
+    /// and More, and its songs, of which one plays with the album. The cover stays turned while the record shows, and a
+    /// swipe across the back's heading turns it back.
+    func testSwipeOnTheFrontCoverShowsItsSongs() {
+        launch("library", ["--albums=40", "--album-order=random"])
+        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 4))
+        let album = flowValue().components(separatedBy: ", ").first ?? ""
+        waitForProbe("cover=front")
+        swipe(from: point(0.25, 0.45), to: point(0.85, 0.45))
+        waitForProbe("cover=back")
+        XCTAssertTrue(coverBackTitle.waitForExistence(timeout: 3))
+        XCTAssertEqual(coverBackTitle.label, album)
+        XCTAssertTrue(app.buttons["album-queue"].exists)
+        XCTAssertTrue(app.buttons["album-more"].exists)
+        let song = albumSongs.firstMatch
+        XCTAssertTrue(song.waitForExistence(timeout: 3))
+        XCTAssertTrue(song.isHittable)
+        // The title and artist that float over the front hide while the back has them.
+        shot("cover-back")
+
+        // A drag up and down on the back doesn't riffle.
+        let before = flowValue()
+        point(0.5, 0.6).press(forDuration: 0.05, thenDragTo: point(0.5, 0.5), withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertEqual(flowValue(), before)
+        waitForProbe("cover=back")
+
+        // A swipe across the heading turns it back, and another swipe across the front turns it over the other way.
+        let heading = coverBackTitle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        swipe(from: heading, to: heading.withOffset(CGVector(dx: 220, dy: 0)))
+        waitForProbe("cover=front")
+        XCTAssertTrue(coverBackTitle.waitForNonExistence(timeout: 3))
+        swipe(from: point(0.8, 0.45), to: point(0.2, 0.45))
+        waitForProbe("cover=back")
+
+        // A song plays with its album, and the cover is still turned when the songs face comes back.
+        let title = albumSongs.firstMatch.identifier.replacingOccurrences(of: "album.", with: "")
+        albumSongs.firstMatch.tap()
+        XCTAssertTrue(onPlayerFace())
+        waitForProbe("song=\(title)|context=album:")
+        backToSongs()
+        waitForProbe("cover=back")
+        XCTAssertTrue(coverBackTitle.waitForExistence(timeout: 3))
+    }
+
+    /// While the front cover shows its back, a riffle from the stacks brings another album to the front, which shows its
+    /// cover. A tap on a stacked sleeve does the same.
+    func testRiffleFromTheStackWhileTurnedShowsTheNewFront() {
+        launch("library", ["--albums=40", "--album-order=random", "--sleeve-flow-at=6", "--cover-flipped"])
+        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 4))
+        waitForProbe("cover=back")
+        let first = flowValue()
+        guard let start = flowPlace(first)?.index else { return XCTFail("no place in \(first)") }
+        let below = point(0.5, 0.86)
+        below.press(forDuration: 0.1, thenDragTo: below.withOffset(CGVector(dx: 0, dy: -90)), withVelocity: XCUIGestureVelocity(60),
+                    thenHoldForDuration: 0.3)
+        let moved = flowValue()
+        XCTAssertNotEqual(flowPlace(moved)?.index, start, "the drag on the stack didn't riffle")
+        waitForProbe("cover=front")
+        XCTAssertFalse(coverBackTitle.exists)
+        shot("cover-riffled-front")
+
+        // Turned again, a tap on the stack above brings the album before it to the front, with its cover.
+        swipe(from: point(0.25, 0.45), to: point(0.85, 0.45))
+        waitForProbe("cover=back")
+        let now = flowPlace(flowValue())?.index ?? 0
+        point(0.5, 0.2).tap()
+        let tapped = flowValue()
+        XCTAssertLessThan(flowPlace(tapped)?.index ?? now, now, tapped)
+        waitForProbe("cover=front")
+    }
+
+    /// In landscape the riffle takes drags from side to side, so a swipe up the front cover turns it over, and a swipe
+    /// down its back's heading turns it back.
+    func testLandscapeTurnsTheCoverWithASwipeUp() {
+        launch("library", ["--albums=40", "--album-order=random"])
+        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 4))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        waitForProbe("flow=row|caption=below", timeout: 8)
+        let before = flowValue()
+        swipe(from: point(0.48, 0.62), to: point(0.48, 0.12))
+        waitForProbe("cover=back")
+        XCTAssertEqual(flowValue(), before, "the swipe up riffled")
+        XCTAssertTrue(coverBackTitle.waitForExistence(timeout: 3))
+        XCTAssertTrue(albumSongs.firstMatch.waitForExistence(timeout: 3))
+        shot("landscape-cover-back")
+        let heading = coverBackTitle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        swipe(from: heading, to: heading.withOffset(CGVector(dx: 0, dy: 200)))
+        waitForProbe("cover=front")
+    }
+
+    /// The front cover reaches both edges of the screen in portrait, and a swipe from the very edge still turns the page
+    /// to the record rather than the cover.
+    func testEdgeSwipeOverTheCoverTurnsThePage() {
+        launch("library", ["--albums=40", "--album-order=random"])
+        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 4))
+        for start in [0.003, 0.997] {
+            swipe(from: point(start, 0.45), to: point(start < 0.5 ? 0.6 : 0.4, 0.45))
+            XCTAssertTrue(onPlayerFace())
+            backToSongs()
+            waitForProbe("cover=front")
+        }
+    }
+
     /// A link pasted in Random shows what it holds in the list, Add Album included, and closing the search bar brings
     /// the sleeves back.
     func testPastedLinkInRandomShowsTheLinkSection() {

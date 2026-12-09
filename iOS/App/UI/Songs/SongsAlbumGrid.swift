@@ -48,11 +48,7 @@ struct SongsAlbumGrid: View {
     /// The songs of the open album, under the row of sleeves that holds it.
     private func openAlbumSongs(_ album: Album) -> some View {
         Section {
-            ForEach(album.songs) { song in
-                SongsRow(song: song, context: .album(id: album.id), leading: .track, state: state, testID: "album")
-                    .songsSwipes(song, state: state)
-                    .listRowBackground(Theme.card)
-            }
+            SongsAlbumSongs(album: album, state: state, rowBackground: Theme.card)
         } header: {
             SongsOpenAlbumHeader(album: album, state: state)
         }
@@ -464,23 +460,10 @@ struct SongsAlbumSheet: View {
     var body: some View {
         List {
             Section {
-                ForEach(album.songs) { song in
-                    SongsRow(song: song, context: .album(id: album.id), leading: .track, state: state, testID: "album")
-                        .songsSwipes(song, state: state)
-                        .listRowBackground(Theme.card)
-                }
+                SongsAlbumSongs(album: album, state: state, rowBackground: Theme.card)
             } header: {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(album.title)
-                        .font(Theme.font(24, .bold))
-                        .foregroundStyle(Theme.ink)
-                        .lineLimit(2)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("album-sheet-title")
-                    SongsOpenAlbumHeader(album: album, state: state)
-                }
-                .padding(.top, 14)
-                .textCase(nil)
+                SongsAlbumTitle(album: album, state: state, titleID: "album-sheet-title")
+                    .padding(.top, 14)
             }
         }
         .listStyle(.insetGrouped)
@@ -491,5 +474,43 @@ struct SongsAlbumSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .accessibilityIdentifier("album-sheet")
+    }
+}
+
+/// The album's title over the heading that the grid's open album has: the artist, Queue and More. The album's sheet
+/// and the back of the riffle's front cover show it over the songs.
+struct SongsAlbumTitle: View {
+    let album: Album
+    let state: SongsState
+    /// The title's identifier for UI tests, which tells the sheet from the back of the cover.
+    let titleID: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(album.title)
+                .font(Theme.font(24, .bold))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(2)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier(titleID)
+            SongsOpenAlbumHeader(album: album, state: state)
+        }
+        .textCase(nil)
+    }
+}
+
+/// The album's songs as rows of a list, numbered by track, with the swipes of every song row. A song plays with the
+/// album after it.
+struct SongsAlbumSongs: View {
+    let album: Album
+    let state: SongsState
+    let rowBackground: Color
+
+    var body: some View {
+        ForEach(album.songs) { song in
+            SongsRow(song: song, context: .album(id: album.id), leading: .track, state: state, testID: "album")
+                .songsSwipes(song, state: state)
+                .listRowBackground(rowBackground)
+        }
     }
 }

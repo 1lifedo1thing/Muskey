@@ -101,7 +101,9 @@ struct SongsRow: View {
                         Text(song.trackNumber > 0 ? "\(song.trackNumber)" : "·")
                             .font(Theme.font(15, .semibold))
                             .monospacedDigit()
-                            .foregroundStyle(Theme.muted.opacity(0.6))
+                            // As faint as the veil over a cover allows, since the back of the riffle's cover lists
+                            // these rows too.
+                            .foregroundStyle(Theme.muted.opacity(CoverVeil.mutedOpacity))
                     }
                 }
                 .frame(width: 24)
