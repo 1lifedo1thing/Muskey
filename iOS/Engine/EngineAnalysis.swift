@@ -113,6 +113,9 @@ final class SongAnalysisStore {
 
     func entry(for song: Song) -> Entry? { entries[Self.id(of: song)] }
 
+    /// The entry stored under an id of `store(_:forID:)`, such as a recording's.
+    func entry(forID id: String) -> Entry? { entries[id] }
+
     func store(_ entry: Entry, for song: Song) {
         entries[Self.id(of: song)] = entry
         store(entry, forID: Self.id(of: song))

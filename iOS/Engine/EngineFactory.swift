@@ -12,8 +12,8 @@ extension LiveServices {
 
     static func analyzer() -> SongAnalyzer? { EssentiaAnalyzer() }
     static func recorder() -> MicRecorder? { LiveMicRecorder() }
-    /// The recording screen's engine. None yet: `LiveRecordingStudio` takes its place.
-    static func studio() -> RecordingStudio? { nil }
+    /// The recording screen's engine.
+    static func studio() -> RecordingStudio? { LiveRecordingStudio() }
 }
 
 /// `--engine-check` plays the first song of the Muskey folder two semitones up at 90% speed and writes what the engine
