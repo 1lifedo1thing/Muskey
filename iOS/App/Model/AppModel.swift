@@ -289,7 +289,9 @@ final class Library {
         let rootPath = root.standardizedFileURL.path
         var scanned: [String: ScannedFile] = [:]
         var changed: [(file: URL, rel: String, size: Int64, modified: Double)] = []
-        let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys))?.allObjects as? [URL] ?? []
+        // Hidden files are left out: the Trash, where the folder sync puts the songs it replaces or removes, and songs
+        // that are still being written under a hidden name.
+        let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])?.allObjects as? [URL] ?? []
         for file in files where audioExtensions.contains(file.pathExtension.lowercased()) {
             let values = try? file.resourceValues(forKeys: keys)
             guard values?.isRegularFile != false else { continue }
@@ -1162,10 +1164,9 @@ final class AppModel {
             Task {
                 let access = url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
-                let dest = Library.folder.appendingPathComponent(url.lastPathComponent)
+                var dest = Library.folder.appendingPathComponent(url.lastPathComponent)
                 if url.standardizedFileURL.path != dest.standardizedFileURL.path {
-                    try? FileManager.default.removeItem(at: dest)
-                    try? FileManager.default.copyItem(at: url, to: dest)
+                    dest = Self.copyIn(url, to: dest)
                 }
                 await library.scanLocal()
                 if let song = library.localSongs.first(where: { $0.source.path == dest.lastPathComponent }) {
@@ -1177,6 +1178,24 @@ final class AppModel {
             ShareInbox.clear()
             showShared(link)
         }
+    }
+
+    /// Copies a file opened from another app into the Muskey folder, and gives where it went. A file of the same name
+    /// with other content stays, and the copy takes the next free name, since the folder syncs with the Mac and a song
+    /// written over here would be written over there too. The copy is made under a hidden name and then renamed, so
+    /// a sync never sees half of it.
+    nonisolated static func copyIn(_ url: URL, to dest: URL) -> URL {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: dest.path), let hash = ContentHash.of(dest), hash == ContentHash.of(url) { return dest }
+        let hidden = dest.deletingLastPathComponent().appendingPathComponent(".muskey-\(UUID().uuidString).\(dest.pathExtension)")
+        defer { try? fm.removeItem(at: hidden) }
+        guard (try? fm.copyItem(at: url, to: hidden)) != nil else { return dest }
+        // A name that is taken in between fails the move rather than replacing that file, and the next name is tried.
+        for _ in 0 ..< 5 {
+            let target = MacLink.unique(dest)
+            if (try? fm.moveItem(at: hidden, to: target)) != nil { return target }
+        }
+        return dest
     }
 
     /// The link that Muskey in the Share sheet left in the App Group when iOS didn't open the app with it.

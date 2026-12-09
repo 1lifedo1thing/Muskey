@@ -208,8 +208,12 @@ enum MacWire {
     /// `GET /api/sync`: the files of the Mac's Synced folder and the tombstones of the removed ones.
     struct SyncListing: Codable, Sendable {
         var name: String
+        /// Made by the Mac for each folder that the setting points at. Missing from older Macs.
+        var id: String?
         var files: [SyncEntry]
         var tombstones: [SyncTombstone]
+        /// Files and folders that the Mac couldn't read this time, which the sync leaves alone. Missing from older Macs.
+        var held: [String]?
     }
 }
 

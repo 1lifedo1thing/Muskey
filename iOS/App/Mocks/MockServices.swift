@@ -440,6 +440,23 @@ final class MockMac: MacService {
     }
     func sync() async throws {}
 
+    /// `--sync-stopped` stands for a sync that stopped before removing 120 files on the iPhone and 3 on the Mac.
+    var syncStop: SyncStop? = ProcessInfo.processInfo.arguments.contains("--sync-stopped")
+        ? SyncStop(onIPhone: (1 ... 120).map { "Album/\($0).m4a" }, onMac: ["One.m4a", "Two.m4a", "Three.m4a"]) : nil
+    private(set) var syncAnswers: [Bool] = []
+
+    func answerSyncStop(remove: Bool) async throws {
+        syncAnswers.append(remove)
+        try await Task.sleep(for: .milliseconds(600))
+        syncStop = nil
+        onChange?()
+    }
+
+    func dismissSyncStop() {
+        syncStop = nil
+        onChange?()
+    }
+
     private(set) var albumsAdded = 0
 
     /// Adds the songs of the mock playlist one by one, slow enough for a UI test to see `3 of 6`. `--fail=album` fails

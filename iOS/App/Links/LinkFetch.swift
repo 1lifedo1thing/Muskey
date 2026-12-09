@@ -170,18 +170,22 @@ enum LinkFile {
     static func finish(_ source: URL, ext: String, names: Names, cover: Data?, into folder: URL) async throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let base = baseName(names)
-        let target = MacLink.unique(folder.appending(path: "\(base).m4a"))
         let asset = AVURLAsset(url: source)
         let video = ((try? await asset.loadTracks(withMediaType: .video)) ?? []).isEmpty == false
         if let export = AVAssetExportSession(asset: asset, presetName: video ? AVAssetExportPresetAppleM4A : AVAssetExportPresetPassthrough) {
             export.metadata = metadata(names, cover: cover)
+            // Written under a hidden name and renamed once whole, so the folder sync never sends half a file, and
+            // the rename never replaces a file that took the name in between.
+            let hidden = folder.appending(path: ".muskey-\(UUID().uuidString).m4a")
+            defer { try? FileManager.default.removeItem(at: hidden) }
             do {
-                try await export.export(to: target, as: .m4a)
+                try await export.export(to: hidden, as: .m4a)
+                let target = MacLink.unique(folder.appending(path: "\(base).m4a"))
+                try FileManager.default.moveItem(at: hidden, to: target)
                 try? FileManager.default.removeItem(at: source)
                 return target
             } catch {
                 log.error("writing an M4A failed, keeping the \(ext, privacy: .public) file: \(error.localizedDescription, privacy: .public)")
-                try? FileManager.default.removeItem(at: target)
             }
         }
         let kept = MacLink.unique(folder.appending(path: "\(base).\(ext.isEmpty ? "m4a" : ext)"))

@@ -6,6 +6,7 @@ struct SettingsSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var pairing = false
+    @State private var answeringSync = false
 
     static let sizeLimits = [5, 10, 25, 50, 100]
 
@@ -205,19 +206,71 @@ struct SettingsSheet: View {
 
     private var syncedSection: some View {
         Section {
-            LabeledContent("Folder") {
+            let stop = syncStop
+            LabeledContent {
                 Text(syncedValue)
                     .font(Theme.font(16))
                     .foregroundStyle(Theme.muted.opacity(0.8))
                     .lineLimit(1)
+            } label: {
+                HStack(spacing: 8) {
+                    Text("Folder")
+                    if stop != nil { Pill(text: "Sync stopped", tint: Theme.redTint, textColor: Theme.redText) }
+                }
             }
             .listRowBackground(Theme.card)
+            if let stop { syncStopRow(stop) }
         } header: {
             SongsHeader("Synced folder")
         } footer: {
             Text("Chosen in the Mac's Settings > Remote")
                 .font(Theme.font(13))
                 .foregroundStyle(Theme.muted.opacity(0.7))
+        }
+    }
+
+    private var syncStop: SyncStop? {
+        _ = state.version
+        return model.mac?.syncStop
+    }
+
+    /// A sync that would delete many files stopped before doing anything: how many it would delete on each side, and
+    /// the answers that run it again.
+    private func syncStopRow(_ stop: SyncStop) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            LabeledContent("Files to delete") {
+                HStack(spacing: 6) {
+                    if !stop.onIPhone.isEmpty { Pill(text: "\(spacedCount(stop.onIPhone.count)) on iPhone") }
+                    if !stop.onMac.isEmpty { Pill(text: "\(spacedCount(stop.onMac.count)) on \(model.mac?.current?.name ?? "Mac")") }
+                }
+            }
+            HStack(spacing: 8) {
+                SongsCapsuleButton(title: stop.count == 1 ? "Delete 1 File" : "Delete \(spacedCount(stop.count)) Files", tint: Theme.redTint,
+                                   textColor: Theme.redText) { answerSyncStop(remove: true) }
+                    .accessibilityIdentifier("sync-delete")
+                SongsCapsuleButton(title: "Keep Files") { answerSyncStop(remove: false) }
+                    .accessibilityIdentifier("sync-keep")
+                SongsDismissButton {
+                    Haptics.tap()
+                    model.mac?.dismissSyncStop()
+                    state.version += 1
+                }
+                Spacer(minLength: 0)
+            }
+            .disabled(answeringSync)
+            .padding(.bottom, 4)
+        }
+        .listRowBackground(Theme.card)
+    }
+
+    private func answerSyncStop(remove: Bool) {
+        guard let mac = model.mac, !answeringSync else { return }
+        Haptics.tap()
+        answeringSync = true
+        Task {
+            try? await mac.answerSyncStop(remove: remove)
+            answeringSync = false
+            state.version += 1
         }
     }
 

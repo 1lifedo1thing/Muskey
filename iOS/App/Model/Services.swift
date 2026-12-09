@@ -238,6 +238,13 @@ protocol MacService: AnyObject {
     func download(link: URL, names: MacWire.LinkNames?, progress: @Sendable @escaping (Double) -> Void) async throws -> URL
     /// Two-way sync of the Mac's Synced folder with the iPhone's Muskey folder.
     func sync() async throws
+    /// A sync that stopped before removing many files, while its reminder shows.
+    var syncStop: SyncStop? { get }
+    /// Runs the stopped sync again: `remove` removes the files that it named, otherwise they are copied back to the side
+    /// that lacks them.
+    func answerSyncStop(remove: Bool) async throws
+    /// Puts the reminder of a stopped sync away, until a sync stops for other files.
+    func dismissSyncStop()
     /// Add Album: the Mac downloads every song of an album or a playlist into its synced folder, tagged and with the
     /// album's cover, and the folder sync brings them over. `progress` gets each status until the album is added.
     func addAlbum(link: URL, progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus

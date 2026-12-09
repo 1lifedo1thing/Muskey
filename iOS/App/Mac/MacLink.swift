@@ -1279,91 +1279,103 @@ final class MacLink: MacService {
         try await task.value
     }
 
+    /// A sync that stopped before removing many files, until Delete Files or Keep Files answers it, or another sync
+    /// runs without removing that many.
+    private var stoppedSync: SyncStop?
+    /// The stop whose reminder was put away, which shows again only for other files.
+    private var dismissedSync: SyncStop?
+    /// The answer that the next sync runs with.
+    private var syncAnswer: SyncAnswer?
+
+    var syncStop: SyncStop? { stoppedSync == dismissedSync ? nil : stoppedSync }
+
+    func answerSyncStop(remove: Bool) async throws {
+        guard let stop = stoppedSync else { return }
+        syncAnswer = remove ? .remove(stop) : .keep(stop)
+        try await sync()
+        // A sync that was already running when the answer came didn't take it.
+        if syncAnswer != nil { try await sync() }
+    }
+
+    func dismissSyncStop() {
+        dismissedSync = stoppedSync
+        onChange?()
+    }
+
     private func runSync() async throws {
         guard let mac = current else { throw Failure.noMac }
-        let remote: MacWire.SyncListing
+        var state = SyncState.load()
+        let answer = syncAnswer
+        syncAnswer = nil
+        let report: SyncReport
         do {
-            // Nothing on screen waits for a sync, so it asks a Mac that didn't answer the last probe.
-            remote = try await get("/api/sync", mac: mac, asks: true)
+            report = try await SyncRun.run(root: Library.folder, remote: SyncRequests(link: self, mac: mac), state: &state, macID: mac.id,
+                                           macName: mac.name, answer: answer)
         } catch Failure.mac(let text) where text.hasPrefix("No synced folder") {
             setHasSyncedFolder(false)
             AppModel.shared?.settings.syncedFolder = nil
             throw Failure.noSyncedFolder
         }
         setHasSyncedFolder(true)
-        if AppModel.shared?.settings.syncedFolder != remote.name { AppModel.shared?.settings.syncedFolder = remote.name }
-        let root = Library.folder
-        var state = SyncState.load()
-        let now = Date()
-        let local = LocalFolder.list(root, known: state.lastLocal)
-        state.tombstones = SyncPlanner.tombstones(previous: state.lastLocal, current: local, tombstones: state.tombstones, now: now)
-        let baseKey = "\(mac.id)/\(remote.name)"
-        let actions = SyncPlanner.plan(local: local, remote: remote.files, localTombstones: Array(state.tombstones.values),
-                                       remoteTombstones: remote.tombstones, base: state.bases[baseKey] ?? [:], macName: mac.name)
-        let remoteFiles = Dictionary(remote.files.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
-        var failure: Error?
-        for action in actions {
-            guard !Task.isCancelled else { break }
-            do {
-                switch action {
-                case let .upload(path):
-                    try await upload(path, root: root, mac: mac)
-                case let .download(path):
-                    try await fetch(path, modified: remoteFiles[path]?.modified, root: root, mac: mac)
-                case let .deleteLocal(path):
-                    if let url = LocalFolder.resolve(path, in: root) { try? FileManager.default.removeItem(at: url) }
-                case let .deleteRemote(path):
-                    try await post("/api/sync/delete", ["path": path], mac: mac, asks: true)
-                    // Done its job: a file that comes back to the Mac later comes down again.
-                    state.tombstones[path] = nil
-                case let .conflict(path, keptAs):
-                    try await post("/api/sync/move", ["from": path, "to": keptAs], mac: mac, asks: true)
-                    try await fetch(keptAs, modified: remoteFiles[path]?.modified, root: root, mac: mac)
-                    try await upload(path, root: root, mac: mac)
-                }
-            } catch {
-                failure = failure ?? error
+        if AppModel.shared?.settings.syncedFolder != report.folder { AppModel.shared?.settings.syncedFolder = report.folder }
+        if let stop = report.stop {
+            if stoppedSync != stop {
+                stoppedSync = stop
+                onChange?()
+            }
+            throw SyncFailure.stopped
+        }
+        if stoppedSync != nil {
+            stoppedSync = nil
+            dismissedSync = nil
+            onChange?()
+        }
+        state.save()
+        lastSync = Date()
+        if !report.actions.isEmpty { await AppModel.shared?.library.scanLocal() }
+        if let failure = report.failures.first { throw failure.error }
+    }
+
+    /// The sync's requests to the Mac's Synced folder.
+    private struct SyncRequests: SyncRemote {
+        let link: MacLink
+        let mac: MacInfo
+
+        /// A header carries ASCII only, so every other byte of a path is percent-encoded.
+        static let headerSafe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+
+        func list() async throws -> MacWire.SyncListing {
+            // Nothing on screen waits for a sync, so it asks a Mac that didn't answer the last probe.
+            try await link.get("/api/sync", mac: mac, asks: true)
+        }
+
+        func download(_ path: String, to destination: URL) async throws {
+            let link = link, mac = mac
+            _ = try await link.transfer(mac, asks: true) { route in
+                try await MacTransfer.download(link.makeRequest("/api/sync/file", query: [URLQueryItem(name: "path", value: path)], mac: mac, route: route),
+                                               to: destination)
             }
         }
-        // What both sides hold now is the base of the next sync.
-        let after = LocalFolder.list(root, known: Dictionary(local.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a }))
-        let remoteAfter: MacWire.SyncListing = actions.isEmpty ? remote : try await get("/api/sync", mac: mac, asks: true)
-        let theirs = Dictionary(remoteAfter.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
-        var base: [String: String] = [:]
-        for entry in after where theirs[entry.path] == entry.hash { base[entry.path] = entry.hash }
-        state.bases[baseKey] = base
-        state.lastLocal = Dictionary(after.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
-        state.tombstones = SyncPlanner.tombstones(previous: [:], current: after, tombstones: state.tombstones, now: now)
-        state.lastSync[baseKey] = now
-        state.save()
-        lastSync = now
-        if !actions.isEmpty { await AppModel.shared?.library.scanLocal() }
-        if let failure { throw failure }
-    }
 
-    private func upload(_ path: String, root: URL, mac: MacInfo) async throws {
-        guard let file = LocalFolder.resolve(path, in: root) else { return }
-        let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0
-        _ = try await transfer(mac, asks: true) { [self] route in
-            var request = makeRequest("/api/sync/file", method: "PUT", mac: mac, route: route)
-            request.setValue(path.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? path, forHTTPHeaderField: "x-sync-path")
-            request.setValue(String(modified), forHTTPHeaderField: "x-modified")
-            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-            return try await MacTransfer.upload(request, from: file)
+        func upload(_ path: String, from file: URL, modified: Double, hash: String, replaces: String?) async throws {
+            let link = link, mac = mac
+            _ = try await link.transfer(mac, asks: true) { route in
+                var request = link.makeRequest("/api/sync/file", method: "PUT", mac: mac, route: route)
+                request.setValue(path.addingPercentEncoding(withAllowedCharacters: Self.headerSafe) ?? path, forHTTPHeaderField: "x-sync-path")
+                request.setValue(String(modified), forHTTPHeaderField: "x-modified")
+                request.setValue(hash, forHTTPHeaderField: "x-content-hash")
+                request.setValue(replaces ?? "none", forHTTPHeaderField: "x-replaces")
+                request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+                return try await MacTransfer.upload(request, from: file)
+            }
         }
-    }
 
-    private func fetch(_ path: String, modified: Double?, root: URL, mac: MacInfo) async throws {
-        guard let target = LocalFolder.resolve(path, in: root) else { return }
-        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("sync-\(UUID().uuidString)")
-        _ = try await transfer(mac, asks: true) { [self] route in
-            try await MacTransfer.download(makeRequest("/api/sync/file", query: [URLQueryItem(name: "path", value: path)], mac: mac, route: route), to: temporary)
+        func delete(_ path: String, hash: String) async throws {
+            try await link.post("/api/sync/delete", ["path": path, "hash": hash], mac: mac, asks: true)
         }
-        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? FileManager.default.removeItem(at: target)
-        try FileManager.default.moveItem(at: temporary, to: target)
-        if let modified, modified > 0 {
-            try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: modified)], ofItemAtPath: target.path)
+
+        func move(_ path: String, to: String, hash: String) async throws {
+            try await link.post("/api/sync/move", ["from": path, "to": to, "hash": hash], mac: mac, asks: true)
         }
     }
 

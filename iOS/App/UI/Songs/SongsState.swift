@@ -539,7 +539,10 @@ final class SongsState {
             }
             let fm = FileManager.default
             for song in local {
-                if case let .local(path) = song.source { try? fm.removeItem(at: Library.folder.appendingPathComponent(path)) }
+                guard case let .local(path) = song.source else { continue }
+                // To the Trash, as the sync removes files, since the removal syncs to the Mac too.
+                let url = Library.folder.appendingPathComponent(path)
+                if (try? LocalFolder.recycle(url)) == nil { try? fm.removeItem(at: url) }
             }
             let gone = Set(songs.map(\.id) + copies.map(\.id))
             if !local.isEmpty { library.localSongs.removeAll { gone.contains($0.id) } }

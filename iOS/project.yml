@@ -160,6 +160,11 @@ targets:
     platform: iOS
     sources:
       - path: Tests
+      # The Mac's side of the folder sync, which the sync tests run against on temporary folders.
+      - path: ../Sources/WebSync.swift
+        group: Mac
+      - path: ../Sources/ContentHash.swift
+        group: Mac
     dependencies:
       - target: Muskey
     settings:
