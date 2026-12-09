@@ -1003,10 +1003,13 @@ private struct SleeveFlowEdges: View {
     let screenInsets: EdgeInsets
     @Environment(\.displayScale) private var scale
 
-    /// The blur's radius at the screen's edge, how much of the page's colour covers it, and how strong its grain is.
-    /// The tint is stronger behind the status bar, which has nothing else to keep it readable over the covers.
-    static let radius: CGFloat = 16
-    static let tint = (start: 0.22, end: 0.1)
+    /// At the screen's edge: the blur's radius, how much larger and more colourful the sleeves show, how much of the
+    /// page's colour covers them, and how strong the grain is. The tint is stronger behind the status bar, which has
+    /// nothing else to keep it readable over the covers.
+    static let radius: CGFloat = 26
+    static let zoom = 0.35
+    static let saturation = 0.35
+    static let tint = (start: 0.12, end: 0.03)
     static let grain = 0.09
 
     /// The depth of the top, bottom, leading and trailing bands, in points.
@@ -1021,8 +1024,10 @@ private struct SleeveFlowEdges: View {
         let count = albums.count
         let side = layout.side
         let geometry = layout.geometry
-        let lo = max(0, Int((pos - geometry.range).rounded(.up)))
-        let hi = min(count - 1, Int((pos + geometry.range).rounded(.down)))
+        // Two sleeves past the stage's last ones, which reach past the screen's edge, so covers rather than the page
+        // fill the edge where the stage fades its last sleeves out.
+        let lo = max(0, Int((pos - geometry.range - 2).rounded(.up)))
+        let hi = min(count - 1, Int((pos + geometry.range + 2).rounded(.down)))
         let bands = bands
         let edging: [(album: Album, placement: SleeveFlowGeometry.Placement)] = lo <= hi
             ? (lo ... hi).compactMap { i in
@@ -1038,8 +1043,6 @@ private struct SleeveFlowEdges: View {
                     SongsCover(song: album.coverSong, size: side, radius: layout.radius)
                         .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade)) }
                         .projectionEffect(ProjectionTransform(placement.transform))
-                        // Faded later than on the stage, so covers rather than the page reach the edge of the screen.
-                        .opacity(min(1, placement.opacity * 2))
                         .zIndex(placement.zIndex)
                 }
             }
@@ -1049,9 +1052,12 @@ private struct SleeveFlowEdges: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .layerEffect(ShaderLibrary.sleeveEdges(.float2(layout.size),
                                                .float4(Float(bands.top), Float(bands.bottom), Float(bands.leading), Float(bands.trailing)),
-                                               .float(Self.radius), .float(scale), .color(Theme.background),
+                                               .float(Self.radius), .float(Self.zoom), .float(Self.saturation),
+                                               .float(scale), .color(Theme.background),
                                                .float2(Float(Self.tint.start), Float(Self.tint.end)), .float(Self.grain)),
-                     maxSampleOffset: CGSize(width: Self.radius, height: Self.radius))
+                     // Every sample is held inside the view, which needs no room around it. Room around it also left
+                     // the top rows of the layer empty.
+                     maxSampleOffset: .zero)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
