@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Turns the whole disc, the record with the ring around it, over around its horizontal middle to show the songs that
-/// the song plays among on its back. A slide up on the record turns it over; a pull down past the top of the list,
-/// a swipe left or right on it, or a tap on a song turns it back.
+/// the song plays among on its back. A slide up on the record turns it over. A slide down on the list's heading, a
+/// pull down past the top of the list, a swipe left or right on it, or a tap on a song turns it back.
 struct DiscTracks: ViewModifier {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
@@ -77,14 +77,27 @@ struct TrackListDisc: View {
         let shape = RoundedRectangle(cornerRadius: size * 0.09, style: .continuous)
         let numbers = Self.numberWidth(list.songs.count)
         VStack(spacing: 0) {
-            header(list)
-                .padding(.horizontal, inset)
-                .padding(.top, inset)
-            Rectangle()
-                .fill(Theme.ink.opacity(0.14))
-                .frame(height: 1)
-                .padding(.horizontal, inset)
-                .padding(.top, 10)
+            VStack(spacing: 0) {
+                header(list)
+                    .padding(.horizontal, inset)
+                    .padding(.top, inset)
+                Rectangle()
+                    .fill(Theme.ink.opacity(0.14))
+                    .frame(height: 1)
+                    .padding(.horizontal, inset)
+                    .padding(.top, 10)
+            }
+            // The heading doesn't scroll, so a slide down that starts on it turns the disc back to the record without
+            // the list having to reach its top first.
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 12)
+                    .onEnded { value in
+                        let dx = value.translation.width, dy = value.translation.height
+                        guard dy > abs(dx) * 1.3, dy > 40 || value.predictedEndTranslation.height > 120 else { return }
+                        ui.showTracks(false, of: model)
+                    }
+            )
             ScrollViewReader { reader in
                 ScrollView(.vertical) {
                     VStack(spacing: 0) {

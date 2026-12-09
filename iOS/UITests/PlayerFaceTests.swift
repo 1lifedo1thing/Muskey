@@ -122,6 +122,15 @@ final class PlayerFaceTests: XCTestCase {
         waitFor { self.element("record").isHittable }
     }
 
+    /// The list's heading doesn't scroll, so a short slide down on it turns back while the list is scrolled anywhere.
+    func testSlideDownOnTracksHeadingTurnsBack() {
+        launch("--tracks")
+        let name = element("tracksName")
+        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        drag(name, by: CGVector(dx: 0, dy: 90))
+        waitFor { self.element("record").isHittable }
+    }
+
     func testSongsButtonTurnsThePage() {
         launch()
         XCTAssertTrue(element("record").isHittable)
@@ -278,6 +287,18 @@ final class PlayerFaceTests: XCTestCase {
         // The mock separates the stems first, and the button shows its progress until the vocals turn off.
         element("vocalsButton").tap()
         waitFor { self.value("vocalsButton") == "Off" }
+    }
+
+    /// A long press on Vocals starts the song again without its vocals, and the record turns to the lyrics.
+    func testLongPressOnVocalsShowsLyricsFromTheBeginning() {
+        launch("--seek=60")
+        waitFor { self.elapsed() >= 60 }
+        XCTAssertTrue(element("record").isHittable)
+        XCTAssertFalse(element("lyrics").exists)
+        element("vocalsButton").press(forDuration: 0.8)
+        XCTAssertTrue(element("lyrics").waitForExistence(timeout: 4))
+        waitFor { self.value("vocalsButton") == "Off" }
+        waitFor { self.elapsed() < 20 }
     }
 
     func testSwipeOnRecordClosesFullScreenLyricsForNextTime() {
