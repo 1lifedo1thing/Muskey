@@ -4,7 +4,10 @@ import WidgetKit
 
 @main
 struct MuskeyLiveBundle: WidgetBundle {
-    var body: some Widget { LyricsLiveActivity() }
+    var body: some Widget {
+        LyricsLiveActivity()
+        RecordingLiveActivity()
+    }
 }
 
 /// The lyrics line in the CarPlay Dashboard (the small family), and on the Lock Screen and in the Dynamic Island
@@ -66,6 +69,38 @@ private struct FamilyView: View {
         switch family {
         case .small: LiveLyricsView(state: state, size: .small)
         default: LiveLyricsView(state: state, size: .medium)
+        }
+    }
+}
+
+/// A recording on the recording screen, on the Lock Screen and in the Dynamic Island while the app is in the
+/// background: the time, the level and a button that pauses or records.
+struct RecordingLiveActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: RecordingActivityAttributes.self) { context in
+            RecordingLockScreenView(state: context.state)
+                .activityBackgroundTint(RecordingPalette.card.background)
+                .activitySystemActionForegroundColor(RecordingPalette.card.ink)
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    RecordingIslandExpandedClock(state: context.state)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    RecordingButton(state: context.state, surface: .island, size: 44)
+                        .padding(.trailing, 4)
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    RecordingIslandExpandedDetails(state: context.state)
+                }
+            } compactLeading: {
+                RecordingIslandClock(state: context.state)
+            } compactTrailing: {
+                RecordingIslandLevel(state: context.state)
+            } minimal: {
+                RecordingDot(state: context.state, surface: .island, size: 10)
+            }
+            .keylineTint(RecordingPalette.island.red)
         }
     }
 }

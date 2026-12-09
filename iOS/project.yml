@@ -70,6 +70,8 @@ targets:
       - path: ../Sources/TestFlags.swift
         group: Mac
       - path: LiveActivity/LyricsActivityViews.swift
+      - path: LiveActivity/RecordingActivityViews.swift
+      - path: LiveActivity/RecordingColors.xcassets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey
@@ -114,8 +116,12 @@ targets:
       - path: LiveActivity
         optional: true
       - path: App/Model/LiveLyrics.swift
+      # The recording's activity, and its button's intent, which iOS runs in the app.
+      - path: App/Model/RecordingActivityAttributes.swift
+      - path: App/Recording/RecordingActivityIntent.swift
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) MUSKEY_LIVE_EXTENSION
         PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey.Live
         PRODUCT_NAME: MuskeyLive
         INFOPLIST_FILE: LiveActivity/Info.plist

@@ -1,13 +1,14 @@
 import Foundation
 import notify
 
-/// Starts everything that shows the song outside the app's screen: the system's Now Playing, CarPlay and the
-/// Dashboard Live Activity. Called once from `Services.start()`.
+/// Starts everything that shows the song outside the app's screen: the system's Now Playing, CarPlay, the
+/// Dashboard Live Activity and the Live Activity of a recording. Called once from `Services.start()`.
 @MainActor
 enum NowPlayingHub {
     static func start(_ model: AppModel) {
         NowPlayingCenter.shared.attach(model)
         DashboardActivity.shared.attach(model)
+        RecordingActivity.shared.attach(model)
         model.observers.append { model in
             NowPlayingCenter.shared.update(model)
             CarPlayHub.shared.playerChanged(model)
