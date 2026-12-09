@@ -72,6 +72,11 @@ private struct SongsFaceContent: View {
         .songsDeleteDialogs(state: state)
         .task(id: macID) { await state.loadMacSongs() }
         .task(id: state.linkInQuery) { await state.readLink() }
+        .onChange(of: model.sharedLink, initial: true) { _, link in
+            guard let link else { return }
+            model.sharedLink = nil
+            state.takeShared(link)
+        }
         .task(id: model.face) {
             guard model.face == .songs else { return }
             // Saved shifts and kept songs may have changed while the record was up.

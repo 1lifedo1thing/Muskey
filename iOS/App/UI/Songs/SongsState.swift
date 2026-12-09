@@ -611,6 +611,17 @@ final class SongsState {
 
     // MARK: Links
 
+    /// A link from Muskey in the Share sheet goes into the search bar as a paste would, and is read the same way. The
+    /// sheets, a folder and Select of the Queue close, so the link shows at once.
+    func takeShared(_ link: URL) {
+        showSettings = false
+        showPairing = false
+        queueSelecting = false
+        queueSelection = []
+        path = []
+        query = link.absoluteString
+    }
+
     /// A link in the search bar, also with words or spaces around it.
     var linkInQuery: URL? {
         if foundLink.query != query { foundLink = (query, LinkFinder.find(in: query)) }

@@ -951,6 +951,8 @@ final class AppModel {
     let artwork = ArtworkStore()
 
     var face: Face = .player
+    /// A link from the Share sheet of another app, which the songs face takes into its search bar as if it was pasted.
+    var sharedLink: URL?
     /// The recording screen is up (Record on the songs face). The Live Activity of a recording lasts as long.
     var recordingScreen = false
     var discFace: DiscFace = .record
@@ -1152,8 +1154,9 @@ final class AppModel {
 
     func playerChanged() { observers.forEach { $0(self) } }
 
-    /// Files opened in Muskey from another app (Open in, the share sheet, Files) are copied into the Muskey folder and
-    /// play; `muskey://pair?...` links from the Mac's pairing code pair that Mac.
+    /// Files opened in Muskey from another app (Open in, Files) are copied into the Muskey folder and play.
+    /// `muskey://link?url=…` from Muskey in the Share sheet shows the link on the songs face. A pairing link isn't
+    /// taken here, since any web page can open the app's scheme: a Mac pairs only in Pair a Mac.
     func handle(_ url: URL) {
         if url.isFileURL {
             Task {
@@ -1170,8 +1173,21 @@ final class AppModel {
                     await player.play(song, context: .single)
                 }
             }
-        } else if url.scheme == "muskey", let mac {
-            Task { _ = try? await mac.pair(with: url) }
+        } else if let link = ShareInbox.link(from: url) {
+            ShareInbox.clear()
+            showShared(link)
         }
+    }
+
+    /// The link that Muskey in the Share sheet left in the App Group when iOS didn't open the app with it.
+    func takeSharedLink() {
+        if let link = ShareInbox.take() { showShared(link) }
+    }
+
+    /// Turns to the songs face, which takes the link into its search bar. The recording screen stays up over it,
+    /// since closing it would stop a recording.
+    func showShared(_ link: URL) {
+        face = .songs
+        sharedLink = link
     }
 }

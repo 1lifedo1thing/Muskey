@@ -1,40 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// Finds a link in the search bar's text, also with words or spaces around it, as a link shared from another app
-/// often comes with its title.
-enum LinkFinder {
-    static func find(in text: String) -> URL? {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.count >= 4 else { return nil }
-        // A Spotify URI, as Spotify's Copy Song URI gives it.
-        if let range = text.range(of: #"spotify:(track|album|playlist|artist):[A-Za-z0-9]+"#, options: .regularExpression) {
-            let parts = text[range].split(separator: ":")
-            return URL(string: "https://open.spotify.com/\(parts[1])/\(parts[2])")
-        }
-        guard text.contains("."), let detector else { return nil }
-        for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            guard let url = match.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-                  let host = url.host(), host.contains(".") else { continue }
-            let written = (text as NSString).substring(with: match.range)
-            if written.lowercased().hasPrefix("http://") || written.lowercased().hasPrefix("https://") { return url }
-            // Without its scheme, a link counts only with a path, like `youtu.be/…`: a title with a dot in it, like
-            // `Radio.fm`, would read as a link too.
-            guard url.path().count > 1, let secure = URL(string: "https://" + written) else { continue }
-            return secure
-        }
-        return nil
-    }
-
-    /// Matching doesn't change the detector, which is safe to share.
-    nonisolated(unsafe) private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-
-    /// A Spotify link downloads only from the YouTube search that is found for it, so it waits until it is read.
-    static func isSpotify(_ url: URL) -> Bool {
-        url.host()?.lowercased().hasSuffix("spotify.com") == true
-    }
-}
-
 /// The covers of links' songs and lists, loaded from their addresses once and kept while the app runs.
 @MainActor
 final class LinkCovers {

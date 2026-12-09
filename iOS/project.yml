@@ -111,6 +111,8 @@ targets:
       - target: MuskeyLive
         embed: true
         optional: true
+      - target: MuskeyShare
+        embed: true
       - framework: ../vendor/Essentia.xcframework
         embed: false
       - framework: ../vendor/Python.xcframework
@@ -135,6 +137,22 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey.Live
         PRODUCT_NAME: MuskeyLive
         INFOPLIST_FILE: LiveActivity/Info.plist
+        SKIP_INSTALL: YES
+
+  # Muskey in the Share sheet: hands a shared link to the app. Only the small file that finds the link is shared with
+  # the app, since a share extension has little memory.
+  MuskeyShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Share
+      - path: App/Links/SharedLinks.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey.Share
+        PRODUCT_NAME: MuskeyShare
+        INFOPLIST_FILE: Share/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Share/MuskeyShare.entitlements
         SKIP_INSTALL: YES
 
   MuskeyTests:

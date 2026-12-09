@@ -10,6 +10,10 @@ struct MuskeyApp: App {
             RootView()
                 .environment(AppModel.shared)
                 .onOpenURL { url in AppModel.shared.handle(url) }
+                // A link that the Share sheet couldn't open the app with waits in the App Group.
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                    AppModel.shared.takeSharedLink()
+                }
         }
     }
 }
@@ -38,6 +42,8 @@ enum Services {
         defer { if let model = AppModel.shared { NowPlayingHub.start(model) } }
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--mock") {
+            // A link that an earlier share left behind would show up in the search bar of every test.
+            ShareInbox.clear()
             AppModel.shared = MockServices.model(scenario: args.first { $0.hasPrefix("--scenario=") }.map { String($0.dropFirst(11)) })
             return
         }
