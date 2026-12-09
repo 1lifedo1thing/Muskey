@@ -45,6 +45,8 @@ targets:
       # Lyrics, the models and notes, compiled from the Mac's sources.
       - path: ../Sources/AlignerModel.swift
         group: Mac
+      - path: ../Sources/RecordingAnalysis.swift
+        group: Mac
       - path: ../Sources/Dettato.swift
         group: Mac
       - path: ../Sources/ForcedAligner.swift

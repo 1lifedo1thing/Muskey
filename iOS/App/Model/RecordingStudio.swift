@@ -116,7 +116,8 @@ protocol RecordingStudio: AnyObject, Observable {
     var loop: ClosedRange<TimeInterval>? { get set }
     /// The length of the recording. It grows while the recording runs, and is read on every frame then.
     var duration: TimeInterval { get }
-    /// The key heard so far as a Muskey key name ("F#m", "E"), nil until enough music was heard.
+    /// The key heard so far as a Muskey key name ("F#m", "E"), nil until enough music was heard. Only the parts that
+    /// the lanes keep count, as on the Mac.
     var key: String? { get }
     var bpm: Double? { get }
     /// There are changes since the last Save, or the recording was never saved.
@@ -138,6 +139,32 @@ protocol RecordingStudio: AnyObject, Observable {
     /// `columns` levels from 0 to 1 over `range`: of one lane, or of the mix when `lane` is nil. A column with no audio
     /// is 0; a column after the end is −1.
     func peaks(lane: UUID?, columns: Int, in range: ClosedRange<TimeInterval>) -> [Float]
+
+    // MARK: What was heard
+
+    /// What a lane sounds like, quarter second by quarter second, in the recording's time, from Apple's sound
+    /// classifier as the Mac's microphone recording hears it: the kind of each cell (music, speech, noise, silence),
+    /// the cells that the classifier hasn't reached yet (a music score of −1), the edits, and so the parts that the
+    /// lane keeps (`regions()`) and the pieces that a tap changes (`pieces()`). Cells where the lane has no audio are
+    /// silent. Nil for a lane with no audio yet. While the recording runs it grows, and it is read on every frame then.
+    func analysis(of lane: UUID) -> RecordingAnalysis?
+    /// A tap on a lane's waveform: a part that the lane keeps is left out, and a run of one kind that it leaves out is
+    /// kept, as `RecordingAnalysis.toggle(at:)` does.
+    func togglePart(of lane: UUID, at time: TimeInterval)
+    /// A drag of an edge of a part that a lane keeps, as `RecordingAnalysis.moveEdge(of:start:to:)` does.
+    func moveEdge(of lane: UUID, part: ClosedRange<TimeInterval>, start: Bool, to time: TimeInterval)
+    /// How readily silence, noise and speech are heard, for every lane of the open recording. A change sorts what was
+    /// already recorded again at once. A new recording starts with the last one's.
+    var sensitivity: RecordingSensitivity { get set }
+    /// The kind that the microphone hears now, while recording or paused. Nil while playing, and before the
+    /// classifier's first window.
+    var hearing: SoundKind? { get }
+    /// Where the sound heard now sits on each of the three sensitivity bars, 0…1, as the Mac's sensitivity row marks
+    /// it: a bar filled past its mark takes that sound as its kind. Empty while `hearing` is nil.
+    var marks: [SoundKind: Double] { get }
+    /// What Save keeps, inside the trim: the time where any lane keeps a part. Empty when no lane keeps a part, and
+    /// Save then keeps the whole trim.
+    var kept: [ClosedRange<TimeInterval>] { get }
 
     // MARK: Transport
 
@@ -169,6 +196,8 @@ protocol RecordingStudio: AnyObject, Observable {
     func autoTrim() -> ClosedRange<TimeInterval>?
     /// Mixes the lanes, as set, into an Apple Lossless file in Muskey/Recordings named `name` (replacing the earlier
     /// save of this recording), drops the takes that weren't chosen, and stores the key and tempo for the library.
+    /// Only `kept` is saved, its parts joined with 15 ms fades, as the Mac's Save Song does with a recording; inside
+    /// it, the parts that a lane leaves out are muted with 15 ms fades. With nothing kept, the whole trim is saved.
     func save(name: String) async throws -> URL
     /// Drops the changes since the last Save. A recording that was never saved is deleted.
     func discard()
