@@ -48,6 +48,15 @@ struct RootView: View {
         })
         .animation(style.animation, value: model.face)
         .onChange(of: model.face) { Haptics.flip() }
+        // Record on the songs face opens the recording screen over both faces.
+        .fullScreenCover(isPresented: Binding(get: { model.recordingScreen && model.studio != nil },
+                                              set: { if !$0 { model.recordingScreen = false } })) {
+            if let studio = model.studio {
+                RecordingScreen(studio: studio)
+                    .environment(model)
+            }
+        }
+        .task { await RecordingHooks.apply(model) }
     }
 }
 

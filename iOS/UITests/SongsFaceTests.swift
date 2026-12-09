@@ -931,31 +931,6 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertTrue(row.label.contains("Download on Studio Mac"), row.label)
     }
 
-    func testMicrophoneRecordsAndStops() {
-        launch("songs")
-        waitForProbe("local=6")
-        app.buttons["Record"].tap()
-        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["recording-time"].exists)
-        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
-        shot("recording")
-        app.buttons["Stop"].tap()
-        XCTAssertTrue(app.staticTexts["Saved in Recordings"].waitForExistence(timeout: 3))
-        waitForProbe("local=7")
-        reveal(app.buttons["folder.iPhone"]).tap()
-        XCTAssertTrue(reveal(app.buttons["folder.Recording"]).exists)
-        XCTAssertTrue(app.staticTexts["Recordings"].exists)
-    }
-
-    func testFailedMicrophoneShowsRetry() {
-        launch("songs", ["--fail=record"])
-        app.buttons["Record"].tap()
-        XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 3))
-        shot("record-failed")
-        app.buttons["Dismiss"].tap()
-        XCTAssertFalse(app.buttons["Retry"].exists)
-    }
-
     // MARK: Empty
 
     func testEmptyStateSaysWhatToDo() {

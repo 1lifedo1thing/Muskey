@@ -22,8 +22,9 @@ struct DiscTracks: ViewModifier {
 }
 
 /// The turn itself, drawn frame by frame: the bottom edge comes up towards the eye, as the finger pushed it, and a
-/// turn back brings the top edge down again, as the pull down past the top of the list does.
-private struct DiscFlip<Back: View>: ViewModifier, Animatable {
+/// turn back brings the top edge down again, as the pull down past the top of the list does. The recording screen's
+/// field turns over to its recordings the same way.
+struct DiscFlip<Back: View>: ViewModifier, Animatable {
     var progress: Double
     let back: Back
 

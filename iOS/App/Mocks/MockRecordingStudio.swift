@@ -166,6 +166,10 @@ final class MockRecordingStudio: RecordingStudio {
             failure = .noInput
             return
         }
+        if MockServices.failing.contains("mic-denied") {
+            failure = .microphoneDenied
+            return
+        }
         finishPass()
         let start = loop?.lowerBound ?? position
         let atEnd = start >= storedDuration - 0.05

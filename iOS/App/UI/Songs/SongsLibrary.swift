@@ -10,6 +10,48 @@ struct FolderGroup: Identifiable {
 }
 
 extension Library {
+    /// Puts a file into the Muskey folder (if it isn't there already) and into the list of iPhone songs, without
+    /// reading the whole folder again. A file that is listed already is read again, since a recording saved over its
+    /// earlier save changed length.
+    func importFile(_ file: URL) async -> Song {
+        let fm = FileManager.default
+        let root = Self.folder.standardizedFileURL.path
+        var dest = file.standardizedFileURL
+        if !dest.path.hasPrefix(root + "/") {
+            dest = Self.folder.appendingPathComponent(file.lastPathComponent)
+            var n = 2
+            while fm.fileExists(atPath: dest.path) {
+                let base = file.deletingPathExtension().lastPathComponent
+                dest = Self.folder.appendingPathComponent("\(base) \(n).\(file.pathExtension)")
+                n += 1
+            }
+            try? fm.copyItem(at: file, to: dest)
+        }
+        let rel = Self.relativePath(of: dest)
+        let song = await Self.readTags(dest, id: "local:" + rel, source: .local(path: rel))
+        localSongs.removeAll { $0.id == song.id }
+        localSongs.append(song)
+        return song
+    }
+
+    /// The listed iPhone song of a file in the Muskey folder.
+    func song(atFile file: URL) -> Song? {
+        let id = "local:" + Self.relativePath(of: file)
+        return localSongs.first { $0.id == id }
+    }
+
+    /// Takes a file's song out of the list of iPhone songs, after the file was deleted or replaced.
+    func forgetFile(_ file: URL) {
+        let id = "local:" + Self.relativePath(of: file)
+        localSongs.removeAll { $0.id == id }
+    }
+
+    /// A file's path inside the Muskey folder, as the songs of the iPhone name it.
+    private static func relativePath(of file: URL) -> String {
+        let root = folder.standardizedFileURL.path
+        return String(file.standardizedFileURL.path.dropFirst(root.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
     /// Text without case or accents, which a search is checked against.
     static func folded(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)

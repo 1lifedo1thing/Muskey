@@ -10,7 +10,7 @@ enum FolderRef: Hashable {
 }
 
 /// A pill at the bottom of the songs face after an action that can't be seen otherwise: a removal with Undo, a queued
-/// album, a saved recording.
+/// album.
 struct SongsToast: Identifiable {
     let id = UUID()
     var text: String
@@ -60,8 +60,6 @@ final class SongsState {
     /// Play all of a pasted list, while its first song downloads or after it failed. The url is the pasted link.
     var playingAll: LinkJob?
     var nowPlaying: Song?
-    var isRecording = false
-    var micFailed = false
     var keeping: Set<String> = []
     /// Songs whose Mac Retry asks whether it answers again, by song id.
     var checking: Set<String> = []
@@ -657,58 +655,9 @@ final class SongsState {
         }
     }
 
-    /// Puts a file into the Muskey folder (if it isn't there already) and into the list of iPhone songs, without
-    /// reading the whole folder again.
+    /// Puts a file into the Muskey folder (if it isn't there already) and into the list of iPhone songs.
     func importFile(_ file: URL) async -> Song {
-        let fm = FileManager.default
-        let root = Library.folder.standardizedFileURL.path
-        var dest = file.standardizedFileURL
-        if !dest.path.hasPrefix(root + "/") {
-            dest = Library.folder.appendingPathComponent(file.lastPathComponent)
-            var n = 2
-            while fm.fileExists(atPath: dest.path) {
-                let base = file.deletingPathExtension().lastPathComponent
-                dest = Library.folder.appendingPathComponent("\(base) \(n).\(file.pathExtension)")
-                n += 1
-            }
-            try? fm.copyItem(at: file, to: dest)
-        }
-        let rel = String(dest.standardizedFileURL.path.dropFirst(root.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let song = await Library.readTags(dest, id: "local:" + rel, source: .local(path: rel))
-        library.localSongs.removeAll { $0.id == song.id }
-        library.localSongs.append(song)
-        return song
-    }
-
-    // MARK: Recording
-
-    func toggleRecording() {
-        guard let recorder = model.recorder else { return }
-        if recorder.isRecording {
-            stopRecording()
-            return
-        }
-        do {
-            try recorder.start()
-            Haptics.tap()
-            micFailed = false
-            isRecording = true
-        } catch {
-            micFailed = true
-        }
-    }
-
-    func stopRecording() {
-        guard let recorder = model.recorder else { return }
-        Haptics.tap()
-        isRecording = false
-        Task {
-            guard let file = try? await recorder.stop() else { return }
-            let song = await importFile(file)
-            show(SongsToast(text: "Saved in Recordings", actionLabel: "Play", action: { [weak self] in
-                self?.play(song, .folder(id: self?.model.player.folderID(of: song) ?? ""))
-            }))
-        }
+        await library.importFile(file)
     }
 
     // MARK: The Mac
