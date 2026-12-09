@@ -182,10 +182,12 @@ final class StudioAudioGraph {
 
     // MARK: Audio session
 
-    /// Recording and playback together, out of the speaker unless headphones are on, AirPods included.
+    /// Recording and playback together, out of the speaker unless headphones are on, AirPods included. AirPods that
+    /// record in full bandwidth are offered as a microphone; without that support iOS ignores the option, and the
+    /// call-quality Bluetooth profile, which would also lower the playback's quality, is never used.
     static func activateSession() throws {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
+        try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP, .bluetoothHighQualityRecording])
         try? session.setPreferredSampleRate(48000)
         // Short buffers keep the microphone in the headphones close to the playing.
         try? session.setPreferredIOBufferDuration(0.005)
