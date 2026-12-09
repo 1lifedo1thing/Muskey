@@ -250,12 +250,13 @@ struct SongsSleeve: View {
     let side: CGFloat
     let open: Bool
     var shadow = true
+    var radius = Self.radius
 
     static let radius: CGFloat = 3
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
-        SongsCover(song: song, size: side, radius: Self.radius)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        SongsCover(song: song, size: side, radius: radius)
             // Card under the cover, so a sleeve without a cover hides its record like the others.
             .background { shape.fill(Theme.card) }
             .overlay {

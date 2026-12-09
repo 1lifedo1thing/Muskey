@@ -205,19 +205,22 @@ struct SongsFloatingControls: View {
         .accessibilityIdentifier("albums-order")
     }
 
-    /// Another Smart or Random order, which the sleeves riffle back to the start of.
+    /// Another Smart or Random order, which the sleeves riffle back to the start of. Smart draws familiar and new albums
+    /// in turns rather than a plain shuffle, so its button carries a star instead of the shuffle arrows.
     private var shuffleButton: some View {
-        Button {
+        let smart = model.settings.songsAlbums == .smart
+        return Button {
             Haptics.tick()
             setOpen(false)
             withAnimation(.snappy(duration: 0.3)) { state.drawAlbumsAgain() }
         } label: {
-            glyph("shuffle")
+            glyph(smart ? "sparkle" : "shuffle")
+                .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .circle)
         .glassEffectID("shuffle", in: glass)
-        .accessibilityLabel("Shuffle albums")
+        .accessibilityLabel(smart ? "Smart shuffle" : "Shuffle albums")
         .accessibilityIdentifier("albums-shuffle")
     }
 

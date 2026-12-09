@@ -454,6 +454,8 @@ struct SleeveFlowLayout: Equatable {
     var showsRecord: Bool { !vertical }
     /// How far a title moves for each album that the flow moves: further than the sleeves, so it floats in front of them.
     var parallax: CGFloat { side * 0.78 }
+    /// The corners of the sleeves, rounder than the small sleeves of the grid since these fill the screen.
+    var radius: CGFloat { (side * 0.025).rounded() }
 
     var front: CGRect { CGRect(x: centre.x - side / 2, y: centre.y - side / 2, width: side, height: side) }
 
@@ -789,9 +791,9 @@ private struct SleeveFlowStage: View {
             if lo <= hi {
                 ForEach(Array(albums[lo ... hi].enumerated()), id: \.element.id) { offset, album in
                     let placement = geometry.place(Double(lo + offset) - pos)
-                    SleeveFlowFace(album: album, side: side, open: album.id == expandedID, waiting: album.id == waitingID)
+                    SleeveFlowFace(album: album, side: side, radius: layout.radius, open: album.id == expandedID, waiting: album.id == waitingID)
                         .equatable()
-                        .overlay { RoundedRectangle(cornerRadius: SongsSleeve.radius, style: .continuous).fill(.black.opacity(placement.shade)) }
+                        .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade)) }
                         .projectionEffect(ProjectionTransform(placement.transform))
                         .opacity(placement.opacity)
                         .zIndex(placement.zIndex)
@@ -1006,18 +1008,19 @@ private struct SleeveFlowVoiceOver: ViewModifier {
 private struct SleeveFlowFace: View, Equatable {
     let album: Album
     let side: CGFloat
+    let radius: CGFloat
     let open: Bool
     let waiting: Bool
 
     static func == (a: Self, b: Self) -> Bool {
-        a.album.id == b.album.id && a.album.coverSong?.id == b.album.coverSong?.id && a.side == b.side && a.open == b.open
-            && a.waiting == b.waiting
+        a.album.id == b.album.id && a.album.coverSong?.id == b.album.coverSong?.id && a.side == b.side && a.radius == b.radius
+            && a.open == b.open && a.waiting == b.waiting
     }
 
     var body: some View {
         ZStack {
-            SleeveFlowShadow(width: side, height: side, corner: SongsSleeve.radius, blur: side * 0.035, y: side * 0.025)
-            SongsSleeve(song: album.coverSong, side: side, open: open, shadow: false)
+            SleeveFlowShadow(width: side, height: side, corner: radius, blur: side * 0.035, y: side * 0.025)
+            SongsSleeve(song: album.coverSong, side: side, open: open, shadow: false, radius: radius)
                 .overlay {
                     // Faded toward the page like a dimmed sleeve of the grid, without showing the sleeves behind it.
                     if waiting { Theme.background.opacity(1 - SongsRow.waitingOpacity) }
