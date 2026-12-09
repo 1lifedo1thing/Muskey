@@ -48,6 +48,8 @@ struct SongsRecord: View {
     let song: Song?
     var size: CGFloat = 72
     var spinning = false
+    /// Off for the record of the sleeve flow, which moves on every frame of a riffle.
+    var shadow = true
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var image: UIImage?
@@ -67,7 +69,7 @@ struct SongsRecord: View {
                 .allowsHitTesting(false)
         }
         .frame(width: size, height: size)
-        .shadow(color: Theme.shadow, radius: size * 0.06, y: size * 0.04)
+        .modifier(SongsShadow(on: shadow, radius: size * 0.06, y: size * 0.04, composite: false))
         .task(id: model.coverRequest(song)) {
             guard let song else { return }
             image = model.artwork.cachedThumbnail(song)

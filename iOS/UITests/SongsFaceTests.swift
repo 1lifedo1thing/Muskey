@@ -213,7 +213,7 @@ final class SongsFaceTests: XCTestCase {
     /// The albums' order as CarPlay has it: A–Z by default, Smart and Random from the menu on the first heading, and
     /// a shuffle button in those two that draws another order.
     func testAlbumOrders() {
-        launch("library")
+        launch("library", ["--albums=30"])
         let order = reveal(app.buttons["albums-order"])
         XCTAssertEqual(order.value as? String, "A–Z")
         XCTAssertFalse(app.buttons["albums-shuffle"].exists)
@@ -227,15 +227,20 @@ final class SongsFaceTests: XCTestCase {
         let shuffle = app.buttons["albums-shuffle"]
         XCTAssertTrue(shuffle.waitForExistence(timeout: 3))
         XCTAssertEqual(app.buttons["albums-order"].value as? String, "Random")
+        // Random and Smart show the sleeves as a flow instead of the grid.
+        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 3))
+        XCTAssertTrue(shownAlbums().isEmpty)
         settle(shuffle)
-        let before = shownAlbums()
-        XCTAssertGreaterThanOrEqual(before.count, 3)
-        // A new draw: three in a row that keep the same albums in the same places would mean the button does nothing.
+        let before = flowValue()
+        XCTAssertEqual(flowPlace(before)?.index, 1, before)
+        // A new draw riffles back to its first album. Three draws in a row that start with the same one of about 40 albums
+        // would mean the button does nothing.
         var changed = false
         for _ in 0 ..< 3 where !changed {
             shuffle.tap()
-            settle(shuffle)
-            changed = shownAlbums() != before
+            let now = flowValue()
+            XCTAssertEqual(flowPlace(now)?.index, 1, now)
+            changed = now != before
         }
         XCTAssertTrue(changed, "the shuffle button kept \(before)")
         shot("albums-order-random")
@@ -245,6 +250,7 @@ final class SongsFaceTests: XCTestCase {
         app.buttons["Smart"].tap()
         XCTAssertTrue(app.buttons["albums-shuffle"].waitForExistence(timeout: 3))
         XCTAssertEqual(app.buttons["albums-order"].value as? String, "Smart")
+        XCTAssertTrue(sleeveFlow.exists)
         shot("albums-order-smart")
 
         app.buttons["albums-order"].tap()
@@ -252,7 +258,108 @@ final class SongsFaceTests: XCTestCase {
         app.buttons["A–Z"].tap()
         let gone = NSPredicate(format: "exists == false")
         expectation(for: gone, evaluatedWith: app.buttons["albums-shuffle"])
+        expectation(for: gone, evaluatedWith: sleeveFlow)
         waitForExpectations(timeout: 3)
+        XCTAssertFalse(shownAlbums().isEmpty)
+    }
+
+    // MARK: Sleeve flow
+
+    private var sleeveFlow: XCUIElement { app.descendants(matching: .any)["sleeve-flow"] }
+
+    /// The flow's VoiceOver value once it stands still: the album in front, its artist and its place.
+    private func flowValue(timeout: TimeInterval = 5) -> String {
+        var last = sleeveFlow.value as? String ?? ""
+        var since = Date()
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            let now = sleeveFlow.value as? String ?? ""
+            if now != last {
+                last = now
+                since = Date()
+            } else if Date().timeIntervalSince(since) > 0.6 {
+                break
+            }
+        }
+        return last
+    }
+
+    /// The place at the end of the flow's value, like 3 of 120.
+    private func flowPlace(_ value: String) -> (index: Int, count: Int)? {
+        guard let match = value.firstMatch(of: /(\d+) of (\d+)$/), let index = Int(match.1), let count = Int(match.2) else { return nil }
+        return (index, count)
+    }
+
+    /// A point on the sleeves, half way down the part of the band above the caption.
+    private func flowStage(dy: CGFloat = 0) -> XCUICoordinate {
+        sleeveFlow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 6 + 170 + dy))
+    }
+
+    /// A point on the list beside the band, which a drag from there scrolls.
+    private func besideFlow(above: Bool) -> XCUICoordinate {
+        let frame = sleeveFlow.frame, list = app.collectionViews.firstMatch.frame
+        return app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: list.minX + 40, dy: above ? frame.minY - 24 : frame.maxY + 16))
+    }
+
+    /// Smart and Random show the albums as a flow of sleeves. A slow drag on it moves one album or two, a fast swipe
+    /// reaches the last album, a drag that starts beside it scrolls the list, and a tap on the front sleeve plays it.
+    func testSleeveFlowRiffles() {
+        launch("library", ["--albums=120"])
+        reveal(app.buttons["albums-order"]).tap()
+        XCTAssertTrue(app.buttons["Random"].waitForExistence(timeout: 3))
+        app.buttons["Random"].tap()
+        let flow = sleeveFlow
+        XCTAssertTrue(flow.waitForExistence(timeout: 3))
+        XCTAssertTrue(shownAlbums().isEmpty)
+
+        // The whole band on screen, scrolled by drags that start above it.
+        let list = app.collectionViews.firstMatch
+        var drags = 0
+        while flow.frame.maxY > list.frame.maxY - 80, drags < 4 {
+            let from = besideFlow(above: true)
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -220)), withVelocity: .slow, thenHoldForDuration: 0.2)
+            settle(flow)
+            drags += 1
+        }
+        let first = flowValue()
+        guard let start = flowPlace(first) else { return XCTFail("no place in \(first)") }
+        // The made-up albums, the library's own and two folders without tags.
+        XCTAssertGreaterThan(start.count, 120)
+        shot("sleeve-flow-rest")
+
+        // A slow drag of 45 points moves one album or two, and the list stays where it is.
+        let top = flow.frame.minY
+        flowStage().press(forDuration: 0.1, thenDragTo: flowStage(dy: -45), withVelocity: XCUIGestureVelocity(60), thenHoldForDuration: 0.3)
+        XCTAssertEqual(flow.frame.minY, top, accuracy: 1)
+        let slow = flowValue()
+        guard let moved = flowPlace(slow)?.index else { return XCTFail("no place in \(slow)") }
+        XCTAssertTrue((start.index + 1 ... start.index + 2).contains(moved), "a slow drag went from \(start.index) to \(moved)")
+
+        // A drag that starts just under the band scrolls the list and leaves the flow where it was.
+        let below = besideFlow(above: false)
+        below.press(forDuration: 0.05, thenDragTo: below.withOffset(CGVector(dx: 0, dy: 140)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        settle(flow)
+        XCTAssertGreaterThan(flow.frame.minY, top + 60)
+        XCTAssertEqual(flowPlace(flowValue())?.index, moved)
+        let back = besideFlow(above: true)
+        back.press(forDuration: 0.05, thenDragTo: back.withOffset(CGVector(dx: 0, dy: -140)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        settle(flow)
+        XCTAssertEqual(flowPlace(flowValue())?.index, moved)
+
+        // One fast swipe over most of the screen reaches the last album.
+        let from = flowStage(dy: 120)
+        let to = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: from.screenPoint.x, dy: 70))
+        from.press(forDuration: 0.02, thenDragTo: to, withVelocity: XCUIGestureVelocity(3000), thenHoldForDuration: 0)
+        let last = flowValue()
+        XCTAssertEqual(flowPlace(last)?.index, start.count, last)
+        shot("sleeve-flow-last")
+
+        // A tap on the front sleeve plays its album.
+        flowStage().tap()
+        XCTAssertTrue(onPlayerFace())
+        waitForProbe("context=album:")
     }
 
     func testFolderLetterHeadings() {

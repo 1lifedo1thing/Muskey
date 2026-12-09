@@ -104,6 +104,8 @@ final class SongsState {
     @ObservationIgnored private var drawnAlbums: [String] = []
     /// Bumped after each new draw, so the grid reads the albums again.
     private(set) var draws = 0
+    /// Where the sleeve flow of Smart and Random stands, kept here so it stays after the list scrolls it away.
+    @ObservationIgnored let albumFlow = SleeveFlowModel()
     /// The row that the list scrolls to the top next, set when an album opens.
     var scrollTarget: String?
     /// Select is on for the Queue, and the rows picked by their place in it.

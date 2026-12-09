@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// The albums as vinyl sleeves in a grid that fills the width, in the order that the first heading sets: A–Z, Smart or
-/// Random, as in CarPlay. In A–Z they are sorted by artist, and a library of more than 24 albums is split under the
-/// first letters of its artists, which the index on the right edge jumps to, with folders of songs without tags last.
-/// Smart and Random show every album under one heading, in the order of the last draw. A tap on a sleeve plays the
-/// album, and a long press opens its songs under its row, which the list then scrolls to the top so they start on
-/// screen.
+/// The albums as vinyl sleeves, in the order that the first heading sets: A–Z, Smart or Random, as in CarPlay. In A–Z
+/// they stand in a grid that fills the width, sorted by artist, and a library of more than 24 albums is split under
+/// the first letters of its artists, which the index on the right edge jumps to, with folders of songs without tags
+/// last. Smart and Random show every album in the order of the last draw, as a column of sleeves that a finger riffles
+/// through. A tap on a sleeve plays the album, and a long press opens its songs under its row, which the list then
+/// scrolls to the top so they start on screen.
 struct SongsAlbumGrid: View {
     let state: SongsState
     /// The width of a row of the list, which the first row measures.
@@ -13,10 +13,32 @@ struct SongsAlbumGrid: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        if model.settings.songsAlbums == .alphabetical {
+            grid
+        } else {
+            flow
+        }
+    }
+
+    @ViewBuilder private var flow: some View {
+        let albums = state.orderedAlbums()
+        if !albums.isEmpty {
+            Section {
+                SongsSleeveFlow(albums: albums, state: state)
+                    .id(SongsSleeveRowItems.scrollID(SongsSleeveFlow.rowID))
+            } header: {
+                SongsHeader("Albums") { SongsAlbumOrderControls(state: state) }
+            }
+            .listSectionSpacing(.compact)
+            if let album = albums.first(where: { $0.id == state.expandedAlbumID }) {
+                openAlbumSongs(album)
+            }
+        }
+    }
+
+    @ViewBuilder private var grid: some View {
         let layout = SongsSleeveLayout(width: width)
-        let groups = model.settings.songsAlbums == .alphabetical
-            ? SongsAlbumGroup.groups(model.library.artists)
-            : [SongsAlbumGroup(title: "Albums", albums: state.orderedAlbums())]
+        let groups = SongsAlbumGroup.groups(model.library.artists)
         let first = groups.first?.id
         ForEach(groups) { group in
             let rows = group.rows(of: layout.columns)
@@ -32,21 +54,26 @@ struct SongsAlbumGrid: View {
             .listSectionSpacing(.compact)
             // The open album's songs go under the row that holds its sleeve, and the rows after it follow them.
             if let open, let album = rows[open].albums.first(where: { $0.id == state.expandedAlbumID }) {
-                Section {
-                    ForEach(album.songs) { song in
-                        SongsRow(song: song, context: .album(id: album.id), leading: .track, state: state, testID: "album")
-                            .songsSwipes(song, state: state)
-                            .listRowBackground(Theme.card)
-                    }
-                } header: {
-                    SongsOpenAlbumHeader(album: album, state: state)
-                }
+                openAlbumSongs(album)
                 if open + 1 < rows.count {
                     Section {
                         sleeveRows(rows.suffix(from: open + 1), layout: layout)
                     }
                 }
             }
+        }
+    }
+
+    /// The songs of the open album, under the row of sleeves or the flow that holds it.
+    private func openAlbumSongs(_ album: Album) -> some View {
+        Section {
+            ForEach(album.songs) { song in
+                SongsRow(song: song, context: .album(id: album.id), leading: .track, state: state, testID: "album")
+                    .songsSwipes(song, state: state)
+                    .listRowBackground(Theme.card)
+            }
+        } header: {
+            SongsOpenAlbumHeader(album: album, state: state)
         }
     }
 
@@ -236,12 +263,14 @@ private struct SongsSleeveTile: View {
 }
 
 /// A record sleeve: the cover printed on thin card, with a paper edge, a soft shadow and the shade of its open side.
-private struct SongsSleeve: View {
+/// The sleeves of the flow go without the shadow, since it would be drawn again on every frame that they move.
+struct SongsSleeve: View {
     let song: Song?
     let side: CGFloat
     let open: Bool
+    var shadow = true
 
-    private static let radius: CGFloat = 3
+    static let radius: CGFloat = 3
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
@@ -258,8 +287,26 @@ private struct SongsSleeve: View {
             }
             .overlay { shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.75) }
             .overlay { shape.strokeBorder(SongsPalette.honey, lineWidth: open ? 3 : 0) }
-            .compositingGroup()
-            .shadow(color: Theme.shadow, radius: side * 0.035, y: side * 0.025)
+            .modifier(SongsShadow(on: shadow, radius: side * 0.035, y: side * 0.025))
+    }
+}
+
+/// The soft shadow under a sleeve or a record, left out where it would be drawn on every frame of a motion.
+struct SongsShadow: ViewModifier {
+    let on: Bool
+    let radius: CGFloat
+    let y: CGFloat
+    /// One shadow for the whole view, rather than one for each of its layers.
+    var composite = true
+
+    func body(content: Content) -> some View {
+        if !on {
+            content
+        } else if composite {
+            content.compositingGroup().shadow(color: Theme.shadow, radius: radius, y: y)
+        } else {
+            content.shadow(color: Theme.shadow, radius: radius, y: y)
+        }
     }
 }
 
@@ -390,7 +437,7 @@ struct SongsControlFailure: View {
 
 /// The order of the albums, on the right of their first heading: a pill that names the order and opens a menu of the
 /// three, and in Smart and Random the shuffle button that draws another order, as CarPlay's bar has them.
-private struct SongsAlbumOrderControls: View {
+struct SongsAlbumOrderControls: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
 
