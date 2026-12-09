@@ -28,7 +28,10 @@ FIRST="$SLICE/lib-${ARCH_LIST[0]}/python$MINOR"
 # The build's settings for sysconfig, which differ for the iPhone and the simulator.
 rsync -a --exclude lib-dynload "$FIRST/" "$DEST/lib/python$MINOR/"
 
-LEFT_OUT='^(_test|_ctypes_test|xxlimited|xxsubtype|_xxtestfuzz|_remote_debugging|_interp|_dbm|_sqlite3|_lsprof)'
+# `_hashlib` carries a second static copy of OpenSSL besides the one in `_ssl`. Without it, hashlib and hmac use
+# Python's built-in MD5, SHA and HMAC modules, and only `hashlib.pbkdf2_hmac` goes away, which yt-dlp calls only to
+# decrypt cookies from a desktop browser. `_zstd` backs `compression.zstd`, which yt-dlp doesn't use.
+LEFT_OUT='^(_test|_ctypes_test|xxlimited|xxsubtype|_xxtestfuzz|_remote_debugging|_interp|_dbm|_sqlite3|_lsprof|_hashlib|_zstd)'
 INFO_TEMPLATE="$XCFRAMEWORK/build/iOS-dylib-Info-template.plist"
 IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:-}"
 [ -n "$IDENTITY" ] || IDENTITY="-"
@@ -39,7 +42,11 @@ mkdir -p "$INSTALLED"
 for so in "$FIRST/lib-dynload/"*.so; do
     file="$(basename "$so")"
     module="${file%%.*}"
-    if [[ "$module" =~ $LEFT_OUT ]]; then continue; fi
+    if [[ "$module" =~ $LEFT_OUT ]]; then
+        # An earlier build may have installed it.
+        rm -rf "$CODESIGNING_FOLDER_PATH/Frameworks/$module.framework" "$DEST/lib/python$MINOR/lib-dynload/${file%.so}.fwork"
+        continue
+    fi
     full="$module"
     framework="Frameworks/$full.framework"
     binary="$CODESIGNING_FOLDER_PATH/$framework/$full"
