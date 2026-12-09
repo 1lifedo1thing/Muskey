@@ -2,7 +2,6 @@ import Accelerate
 import AVFoundation
 import Foundation
 import os
-import SoundAnalysis
 
 private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "Studio")
 
@@ -41,8 +40,10 @@ final class StudioRecorder: @unchecked Sendable {
     let rate: Double
     /// Called on the queue that feeds the recorder.
     var deliver: @Sendable (Event) -> Void = { _ in }
-    /// Gets the samples that were recorded, for the key and tempo.
+    /// Gets the music that was recorded, for the key and tempo, from the classifier.
     var listener: StudioListener?
+    /// Hears each clip as it is written.
+    var classifier: StudioClassifier?
 
     private let lock = NSLock()
     private var _live: Live?
@@ -157,7 +158,6 @@ final class StudioRecorder: @unchecked Sendable {
             _live?.peaks = peaks
             _live?.clip.frames = frames
         }
-        listener?.take(samples)
     }
 
     private func startWriter(at frame: Int64, arm: Arm) -> Bool {
@@ -175,7 +175,8 @@ final class StudioRecorder: @unchecked Sendable {
             nextTake += 1
         }
         let clip = ProjectClip(id: id, file: file, start: frame, frames: 0, takes: arm.takes, take: take, fresh: true, open: true)
-        writer = Writer(clip: clip, url: url, handle: handle, binFrames: StudioPeaks.binFrames(rate))
+        classifier?.startClip(url, listener: listener)
+        writer = Writer(clip: clip, url: url, handle: handle, binFrames: StudioPeaks.binFrames(rate), classifier: classifier)
         lock.withLock { _live = Live(lane: arm.lane, clip: clip, peaks: []) }
         deliver(.started(arm: arm.id, clip: clip, lane: arm.lane))
         return true
@@ -185,26 +186,29 @@ final class StudioRecorder: @unchecked Sendable {
         guard let writer, let arm else { return }
         self.writer = nil
         writer.close()
+        classifier?.finishClip(writer.clip.file)
         lock.withLock { _live = nil }
         deliver(.finished(arm: arm.id, clip: writer.clip.id, frames: writer.frames, peaks: writer.peaks))
     }
 
-    /// One clip file being written, and its peaks.
+    /// One clip file being written, and its peaks. The classifier hears what is written, silence filled in included.
     private final class Writer {
         let clip: ProjectClip
         let url: URL
         let handle: FileHandle
         let binFrames: Int
+        let classifier: StudioClassifier?
         private(set) var frames: Int64 = 0
         /// The last one is the bin being filled.
         private(set) var peaks: [Float] = []
         private var lastSync = Date()
 
-        init(clip: ProjectClip, url: URL, handle: FileHandle, binFrames: Int) {
+        init(clip: ProjectClip, url: URL, handle: FileHandle, binFrames: Int, classifier: StudioClassifier?) {
             self.clip = clip
             self.url = url
             self.handle = handle
             self.binFrames = binFrames
+            self.classifier = classifier
         }
 
         var next: Int64 { clip.start + frames }
@@ -215,6 +219,7 @@ final class StudioRecorder: @unchecked Sendable {
             } catch {
                 log.error("studio: samples couldn't be written: \(error.localizedDescription, privacy: .public)")
             }
+            classifier?.takeClip(clip.file, samples)
             var i = 0
             while i < samples.count {
                 let inBin = Int(frames % Int64(binFrames))
@@ -241,9 +246,10 @@ final class StudioRecorder: @unchecked Sendable {
     }
 }
 
-/// Listens to what gets recorded for the key and tempo, as the microphone recording does: Apple's sound classifier
-/// marks the parts that are music, the key is read from those, and the tempo from the last 30 seconds recorded. A new
-/// reading comes every 10 seconds once 8 seconds of music were heard.
+/// Listens for the key and tempo of what gets recorded, as the Mac's microphone recording does: the classifier hands it
+/// the parts of the recording that it hears as music (ClipSound in RecordingHearing.swift), the key is read from the
+/// first two minutes of them and the tempo from the last 30 seconds of them. A new reading comes every 10 seconds of
+/// music once 8 seconds of it were heard.
 final class StudioListener: @unchecked Sendable {
     static let keySeconds = 120.0
     static let tempoSeconds = 30.0
@@ -256,111 +262,63 @@ final class StudioListener: @unchecked Sendable {
     var onMusic: @Sendable (_ seconds: Double) -> Void = { _ in }
 
     private let queue = DispatchQueue(label: "muskey.studio.listener", qos: .utility)
-    private var analyzer: SNAudioStreamAnalyzer?
-    private var observer: Observer?
-    private var format: AVAudioFormat?
-    private var frames: AVAudioFramePosition = 0
-    private var ring: [Float] = []
-    private var ringStart: AVAudioFramePosition = 0
     private var music: [Float] = []
-    private var musicUntil: AVAudioFramePosition = 0
+    private var recent: [Float] = []
+    /// Frames of music that this listener got, and how many it had at the last reading.
+    private var heard: Int64 = 0
+    private var lastReading: Int64 = 0
     private var musicSeconds = 0.0
-    private var lastReading: AVAudioFramePosition = 0
     private var reading = false
+    private var stopped = false
 
     init(rate: Double, musicSeconds: Double) {
         self.rate = rate
         self.musicSeconds = musicSeconds
-        queue.async { [self] in
-            guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false) else { return }
-            self.format = format
-            let analyzer = SNAudioStreamAnalyzer(format: format)
-            guard let request = try? SNClassifySoundRequest(classifierIdentifier: .version1) else { return }
-            request.windowDuration = CMTime(seconds: MicRecordingSession.window, preferredTimescale: 1000)
-            request.overlapFactor = 0.5
-            let observer = Observer { [weak self] result in self?.queue.async { self?.classified(result) } }
-            if (try? analyzer.add(request, withObserver: observer)) != nil {
-                self.analyzer = analyzer
-                self.observer = observer
-            }
-        }
     }
 
-    func take(_ samples: UnsafeBufferPointer<Float>) {
-        let copy = Array(samples)
-        queue.async { [self] in add(copy) }
+    /// Samples that the classifier heard as music, in the order that they were recorded.
+    func music(_ samples: [Float]) {
+        queue.async { [self] in add(samples) }
     }
 
     func stop() {
-        queue.async { [self] in
-            analyzer?.completeAnalysis()
-            analyzer = nil
-            observer = nil
-        }
+        queue.async { [self] in stopped = true }
     }
 
     private func add(_ samples: [Float]) {
-        if let format, let analyzer, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) {
-            buffer.frameLength = AVAudioFrameCount(samples.count)
-            samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
-            analyzer.analyze(buffer, atAudioFramePosition: frames)
-        }
-        frames += AVAudioFramePosition(samples.count)
-        ring += samples
+        guard !stopped, !samples.isEmpty else { return }
+        heard += Int64(samples.count)
+        musicSeconds += Double(samples.count) / rate
+        onMusic(musicSeconds)
+        if Double(music.count) / rate < Self.keySeconds { music += samples }
+        recent += samples
         let keep = Int(rate * Self.tempoSeconds)
-        if ring.count > keep + Int(rate) {
-            ringStart += AVAudioFramePosition(ring.count - keep)
-            ring.removeFirst(ring.count - keep)
-        }
-        guard !reading, musicSeconds >= Self.enough, Double(frames - lastReading) >= Self.every * rate else { return }
-        lastReading = frames
+        if recent.count > keep + Int(rate) { recent.removeFirst(recent.count - keep) }
+        guard !reading, Double(heard) >= Self.enough * rate, lastReading == 0 || Double(heard - lastReading) >= Self.every * rate else { return }
+        lastReading = heard
         reading = true
-        let music = music, recent = ring, rate = rate
+        let music = music, recent = recent, rate = rate
         DispatchQueue.global(qos: .utility).async { [self] in
             let key = EssentiaAnalyzer.key(music, rate: rate)
             let bpm = EssentiaAnalyzer.bpm(recent, rate: rate)
             queue.async { [self] in
                 reading = false
-                onReading(key, bpm)
+                if !stopped { onReading(key, bpm) }
             }
-        }
-    }
-
-    /// The middle half of each window that the classifier heard as music is kept for the key, up to two minutes of it.
-    private func classified(_ result: SNClassificationResult) {
-        var musicScore: Float = 0, speech: Float = 0
-        for item in result.classifications {
-            if MicRecordingSession.musicLabels.contains(item.identifier) { musicScore = max(musicScore, Float(item.confidence)) }
-            if MicRecordingSession.speechLabels.contains(item.identifier) { speech = max(speech, Float(item.confidence)) }
-        }
-        guard musicScore >= 0.5, musicScore > speech else { return }
-        let start = result.timeRange.start.seconds, length = result.timeRange.duration.seconds
-        let lower = max(AVAudioFramePosition((start + length / 4) * rate), musicUntil, ringStart)
-        let upper = min(AVAudioFramePosition((start + length * 3 / 4) * rate), ringStart + AVAudioFramePosition(ring.count))
-        guard upper > lower else { return }
-        musicSeconds += Double(upper - lower) / rate
-        if Double(music.count) / rate < Self.keySeconds { music += ring[Int(lower - ringStart) ..< Int(upper - ringStart)] }
-        musicUntil = upper
-        onMusic(musicSeconds)
-    }
-
-    private final class Observer: NSObject, SNResultsObserving {
-        let handle: (SNClassificationResult) -> Void
-        init(_ handle: @escaping (SNClassificationResult) -> Void) { self.handle = handle }
-        func request(_: SNRequest, didProduce result: SNResult) {
-            if let result = result as? SNClassificationResult { handle(result) }
         }
     }
 }
 
-/// The microphone's way in: mono, at the project's rate, with the gain, then to the meter and the recorder. Runs on a
-/// serial queue of its own, or on the caller's thread when `queue` is nil (tests).
+/// The microphone's way in: mono, at the project's rate, with the gain, then to the meter, the recorder and the
+/// classifier. Runs on a serial queue of its own, or on the caller's thread when `queue` is nil (tests).
 final class StudioInputPipeline: @unchecked Sendable {
     let queue: DispatchQueue?
     let rate: Double
     let recorder: StudioRecorder
     let meter: StudioMeter
     let clock: StudioClock
+    /// Hears the microphone all the time that the screen is up.
+    let classifier: StudioClassifier?
 
     private let lock = NSLock()
     private var _gain: Float = 1
@@ -368,11 +326,12 @@ final class StudioInputPipeline: @unchecked Sendable {
     private var converter: AVAudioConverter?
     private var converterRate = 0.0
 
-    init(recorder: StudioRecorder, meter: StudioMeter, clock: StudioClock, queue: DispatchQueue?) {
+    init(recorder: StudioRecorder, meter: StudioMeter, clock: StudioClock, queue: DispatchQueue?, classifier: StudioClassifier? = nil) {
         self.recorder = recorder
         self.meter = meter
         self.clock = clock
         self.queue = queue
+        self.classifier = classifier
         rate = recorder.rate
     }
 
@@ -403,6 +362,7 @@ final class StudioInputPipeline: @unchecked Sendable {
         samples.withUnsafeBufferPointer { buffer in
             meter.take(buffer, host: host, now: clock.now())
             recorder.ingest(buffer, host: host)
+            classifier?.hear(buffer)
         }
     }
 

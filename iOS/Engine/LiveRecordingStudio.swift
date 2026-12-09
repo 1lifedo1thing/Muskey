@@ -26,7 +26,15 @@ final class LiveRecordingStudio: RecordingStudio {
 
     private(set) var recordingID: String?
     private(set) var name = "Recording 1"
-    private(set) var state: StudioState = .paused
+    private(set) var state: StudioState = .paused {
+        didSet {
+            guard state != oldValue else { return }
+            // What the microphone hears while playing is the playback, so the kind heard now waits for a new window.
+            if state == .playing { micHeard = nil }
+            updateHearing()
+        }
+    }
+
     var mode: StudioMode = .overdub
     private(set) var lanes: [StudioLane] = []
     var selectedLane: UUID? {
@@ -96,6 +104,18 @@ final class LiveRecordingStudio: RecordingStudio {
         didSet { UserDefaults.standard.set(preRoll, forKey: Self.preRollKey) }
     }
 
+    var sensitivity = RecordingSensitivity() {
+        didSet {
+            guard sensitivity != oldValue, !publishing else { return }
+            sensitivityChanged()
+        }
+    }
+
+    var hearing: SoundKind?
+    var marks: [SoundKind: Double] = [:]
+    /// Changes whenever what was heard, the edits or the sensitivity change, so the screen draws the kinds again.
+    var soundRevision = 0
+
     /// The length of what was recorded, without the pass that is being recorded.
     private(set) var storedDuration: TimeInterval = 0
 
@@ -107,9 +127,20 @@ final class LiveRecordingStudio: RecordingStudio {
     /// Seconds that an overdub is moved earlier by in tests, in place of the session's latency.
     @ObservationIgnored var manualLatency: TimeInterval = 0
     /// The project that is open, as it is on disk after `persist()`.
-    @ObservationIgnored private var project: RecordingProjectFile?
+    @ObservationIgnored var project: RecordingProjectFile?
     @ObservationIgnored private var transport: StudioTransport?
-    @ObservationIgnored private var recorder: StudioRecorder?
+    @ObservationIgnored var recorder: StudioRecorder?
+    /// Hears the microphone and each clip as it records (RecordingHearing.swift).
+    @ObservationIgnored var classifier: StudioClassifier?
+    /// What was heard in the open recording's clip files that are no longer recording, by file name.
+    @ObservationIgnored var clipSounds: [String: RecordingAnalysis] = [:]
+    /// Each lane's analysis, and what it was made from.
+    @ObservationIgnored var soundCache: [UUID: (key: LaneSoundKey, analysis: RecordingAnalysis)] = [:]
+    /// The microphone's newest scored quarter second, while it isn't playback that it hears.
+    @ObservationIgnored var micHeard: StudioClassifier.Heard?
+    /// The key and tempo read from the kept parts after a change, and what they were read from.
+    @ObservationIgnored var keyTask: Task<Void, Never>?
+    @ObservationIgnored var keyRead: KeySource?
     @ObservationIgnored private var pipeline: StudioInputPipeline?
     @ObservationIgnored private var inputMeter: StudioMeter?
     @ObservationIgnored private var outputMeter: StudioMeter?
@@ -130,14 +161,14 @@ final class LiveRecordingStudio: RecordingStudio {
     @ObservationIgnored private var clipPeaks: [String: [Float]] = [:]
     /// Programs that the render thread may still hold, so it never frees one.
     @ObservationIgnored private var retired: [StudioProgram] = []
-    @ObservationIgnored private var deletedLane: (lane: ProjectLane, index: Int, takes: [ProjectTakes])?
+    @ObservationIgnored var deletedLane: (lane: ProjectLane, index: Int, takes: [ProjectTakes])?
     @ObservationIgnored private var deletedRecording: (moves: [(from: URL, to: URL)], recording: StudioRecording, index: Int)?
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     /// The screen is up: the microphone stays on.
     @ObservationIgnored private var isOpen = false
     @ObservationIgnored private var pendingRecord = false
-    @ObservationIgnored private var publishing = false
+    @ObservationIgnored var publishing = false
     @ObservationIgnored private var listGeneration = 0
     @ObservationIgnored private var closeGeneration = 0
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -169,7 +200,7 @@ final class LiveRecordingStudio: RecordingStudio {
     }
 
     private var linearGain: Float { pow(10, gain / 20) }
-    private var rate: Double { project?.rate ?? transport?.rate ?? Self.manualRate }
+    var rate: Double { project?.rate ?? transport?.rate ?? Self.manualRate }
     private var projectFolder: URL? { project.map { folders.project($0.id) } }
 
     // MARK: Live values
@@ -217,6 +248,8 @@ final class LiveRecordingStudio: RecordingStudio {
         let number = nextNumber()
         var file = RecordingProjectFile(id: UUID(), rate: output == .manual ? Self.manualRate : 0, number: number)
         file.unsaved = true
+        // A new recording hears as the last one did.
+        file.state.sensitivity = Self.lastSensitivity
         project = file
         anchor = 0
         isOpen = true
@@ -228,9 +261,10 @@ final class LiveRecordingStudio: RecordingStudio {
     func open(_ id: String) async throws {
         leaveCurrent()
         var file: RecordingProjectFile
+        var imported: (clip: String, url: URL)?
         if id.hasPrefix("file:") {
             let name = String(id.dropFirst(5))
-            file = try await importRecording(named: name)
+            (file, imported) = try await importRecording(named: name)
         } else {
             guard let uuid = UUID(uuidString: id), let loaded = RecordingProjectFile.load(folders.project(uuid)) else {
                 throw CocoaError(.fileNoSuchFile)
@@ -247,6 +281,7 @@ final class LiveRecordingStudio: RecordingStudio {
             Dictionary(uniqueKeysWithValues: names.map { ($0, StudioPeaks.read(for: folder.appendingPathComponent($0), rate: rate)) })
         }.value
         clips = [:]
+        await loadSound(file, imported: imported)
         anchor = 0
         state = .paused
         isOpen = true
@@ -395,6 +430,7 @@ final class LiveRecordingStudio: RecordingStudio {
     func save(name requested: String) async throws -> URL {
         if state != .paused { pause() }
         await settleRecorder()
+        await settleSound()
         guard var file = project, file.state.endFrame() > 0 else {
             failure = .saveFailed(StudioMixdown.Failure.nothingRecorded.localizedDescription)
             throw StudioMixdown.Failure.nothingRecorded
@@ -410,21 +446,32 @@ final class LiveRecordingStudio: RecordingStudio {
             number += 1
         }
         let rate = file.rate
-        let end = file.state.endFrame()
-        var range: Range<Int64> = 0 ..< end
-        if let trim = file.state.trim {
-            let lower = max(0, Int64(trim.lowerBound * rate)), upper = min(end, Int64(trim.upperBound * rate))
-            if upper > lower { range = lower ..< upper }
-        }
+        let range = Self.trimFrames(file)
         let (lanes, data) = renderLanes(file.state)
+        // Only the parts that the lanes keep, or the whole trim when they keep nothing.
+        let plan = soundPlan(within: Double(range.lowerBound) / rate ... Double(range.upperBound) / rate)
+        let cut = plan.source.cut ?? .whole(range)
+        let readKey = plan.readsKey && keyRead != plan.source
         let folder = folders.project(file.id)
         let temporary = folder.appendingPathComponent("save.m4a")
         do {
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            try await Task.detached(priority: .userInitiated) {
+            let reading = try await Task.detached(priority: .userInitiated) { () -> (key: String?, bpm: Double?)? in
                 // The mapped files stay open while the mix reads them.
-                try withExtendedLifetime(data) { try StudioMixdown.write(lanes, range: range, rate: rate, to: temporary) }
+                try withExtendedLifetime(data) {
+                    try StudioMixdown.write(lanes, cut: cut, rate: rate, to: temporary)
+                    return readKey ? EssentiaAnalyzer.analyze(StudioMixdown.mono(lanes, cut: cut, rate: rate), rate: rate) : nil
+                }
             }.value
+            if let reading {
+                keyRead = plan.source
+                if let key = reading.key { file.state.key = key }
+                if let bpm = reading.bpm { file.state.bpm = bpm }
+            } else if plan.scored, !plan.readsKey {
+                // Too little is kept for a key: only the kept parts count.
+                file.state.key = nil
+                file.state.bpm = nil
+            }
             if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
             try fm.moveItem(at: temporary, to: target)
         } catch {
@@ -480,6 +527,8 @@ final class LiveRecordingStudio: RecordingStudio {
         if state != .paused { pause() }
         isOpen = false
         pendingRecord = false
+        micHeard = nil
+        updateHearing()
         closeGeneration += 1
         let generation = closeGeneration
         let finish = { [weak self] in
@@ -638,11 +687,30 @@ final class LiveRecordingStudio: RecordingStudio {
         let transport = StudioTransport(rate: rate)
         let recorder = StudioRecorder(transport: transport)
         let inputMeter = StudioMeter(rate: rate, input: true)
+        let manual = output == .manual
+        let classifier = StudioClassifier(rate: rate, source: soundSource,
+                                          queue: manual ? nil : DispatchQueue(label: "muskey.studio.classifier", qos: .userInitiated))
+        classifier.sensitivity = sensitivity
+        classifier.onHeard = { [weak self] heard in
+            if manual {
+                MainActor.assumeIsolated { self?.heardMicrophone(heard) }
+            } else {
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.heardMicrophone(heard) } }
+            }
+        }
+        classifier.onFinished = { [weak self] in
+            if manual {
+                MainActor.assumeIsolated { self?.drainSound() }
+            } else {
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.drainSound() } }
+            }
+        }
+        recorder.classifier = classifier
         let pipeline = StudioInputPipeline(recorder: recorder, meter: inputMeter, clock: clock,
-                                           queue: output == .manual ? nil : DispatchQueue(label: "muskey.studio.input", qos: .userInteractive))
+                                           queue: manual ? nil : DispatchQueue(label: "muskey.studio.input", qos: .userInteractive),
+                                           classifier: classifier)
         pipeline.gain = linearGain
         let events = EventBox()
-        let manual = output == .manual
         recorder.deliver = { [weak self, events] event in
             events.add(event)
             if manual {
@@ -651,6 +719,7 @@ final class LiveRecordingStudio: RecordingStudio {
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.drainEvents() } }
             }
         }
+        self.classifier = classifier
         inputMeter.tunerOn = state == .paused
         self.transport = transport
         self.recorder = recorder
@@ -703,7 +772,7 @@ final class LiveRecordingStudio: RecordingStudio {
     }
 
     /// The lanes as the transport and Save play them, with the files mapped.
-    private func renderLanes(_ state: ProjectState, mute: (lane: UUID, from: Int64)? = nil) -> ([RenderLane], [ClipData]) {
+    func renderLanes(_ state: ProjectState, mute: (lane: UUID, from: Int64)? = nil) -> ([RenderLane], [ClipData]) {
         var lanes: [RenderLane] = []
         var used: [ClipData] = []
         for lane in state.lanes {
@@ -806,6 +875,11 @@ final class LiveRecordingStudio: RecordingStudio {
                 if frames > 0 {
                     file.state.lanes[i].clips[j].frames = frames
                     file.state.lanes[i].clips[j].open = false
+                    // A part kept or left out where the clip was recorded was a choice about the audio under it.
+                    if let edits = file.state.lanes[i].edits, !edits.isEmpty {
+                        let rate = file.rate
+                        file.state.lanes[i].edits = StudioSound.cutting(edits, Double(clip.start) / rate ... Double(clip.start + frames) / rate)
+                    }
                 } else {
                     file.state.lanes[i].clips.remove(at: j)
                 }
@@ -900,7 +974,7 @@ final class LiveRecordingStudio: RecordingStudio {
         recorder?.listener = listener
     }
 
-    private func heard(key: String?, bpm: Double?, in id: UUID) {
+    func heard(key: String?, bpm: Double?, in id: UUID) {
         guard project?.id == id, key != nil || bpm != nil else { return }
         if let key { project?.state.key = key }
         if let bpm { project?.state.bpm = bpm }
@@ -908,25 +982,16 @@ final class LiveRecordingStudio: RecordingStudio {
         publish()
     }
 
-    /// The key and tempo of the whole mix, after each recording, once there was enough music.
+    /// The key and tempo of the mix of the kept parts, after each recording.
     private func analyzeMix() {
-        guard let file = project, file.state.musicSeconds >= StudioListener.enough else { return }
-        let (lanes, data) = renderLanes(file.state)
-        let end = file.state.endFrame(), rate = file.rate, id = file.id
-        Task { @MainActor [weak self] in
-            let result = await Task.detached(priority: .utility) { () -> (key: String?, bpm: Double?) in
-                let mix = withExtendedLifetime(data) { StudioMixdown.mono(lanes, range: 0 ..< end, rate: rate) }
-                return EssentiaAnalyzer.analyze(mix, rate: rate)
-            }.value
-            self?.heard(key: result.key, bpm: result.bpm, in: id)
-        }
+        readKeySoon(after: .zero)
     }
 
     // MARK: State for the screen
 
     /// Copies the project into the observed properties. `all` also copies what the screen sets: the loop, the trim
     /// and the selected lane.
-    private func publish(all: Bool = false) {
+    func publish(all: Bool = false) {
         publishing = true
         defer { publishing = false }
         guard let file = project else {
@@ -955,6 +1020,13 @@ final class LiveRecordingStudio: RecordingStudio {
         let length = Double(file.state.endFrame(live: live.map { ($0.lane, $0.clip) })) / rate
         if storedDuration != length { storedDuration = length }
         if selectedLane != file.state.selectedLane { selectedLane = file.state.selectedLane }
+        // A recording from before the sound kinds hears as the last one did.
+        let shownSensitivity = file.state.sensitivity ?? Self.lastSensitivity
+        if sensitivity != shownSensitivity {
+            sensitivity = shownSensitivity
+            updateHearing()
+        }
+        classifier?.sensitivity = shownSensitivity
         if all {
             if loop != file.state.loop { loop = file.state.loop }
             if trim != file.state.trim { trim = file.state.trim }
@@ -979,6 +1051,7 @@ final class LiveRecordingStudio: RecordingStudio {
         project = nil
         clips = [:]
         clipPeaks = [:]
+        forgetSound()
         anchor = 0
         finishing = nil
         deletedLane = nil
@@ -987,11 +1060,13 @@ final class LiveRecordingStudio: RecordingStudio {
         publish(all: true)
     }
 
-    /// A change of the lanes or takes: saved, shown and heard.
+    /// A change of the lanes or takes: saved, shown and heard. A take or a lane that comes or goes changes the parts
+    /// that are kept, so the key and tempo are read again.
     private func changed(soon: Bool = false) {
         persist(soon: soon)
         publish()
         reschedule()
+        if !soon { readKeySoon() }
     }
 
     static func merge(_ spans: [ClosedRange<TimeInterval>]) -> [ClosedRange<TimeInterval>] {
@@ -1010,7 +1085,7 @@ final class LiveRecordingStudio: RecordingStudio {
 
     /// Writes project.json. A new recording gets its folder with the first take. `soon` waits a moment, for a volume
     /// that changes while a finger slides.
-    private func persist(force: Bool = false, soon: Bool = false) {
+    func persist(force: Bool = false, soon: Bool = false) {
         guard var file = project else { return }
         let folder = folders.project(file.id)
         guard force || !file.state.lanes.isEmpty || FileManager.default.fileExists(atPath: folder.path) else { return }
@@ -1042,8 +1117,10 @@ final class LiveRecordingStudio: RecordingStudio {
         for name in names where name.hasSuffix(".pcm") && !used.contains(name) {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
             try? FileManager.default.removeItem(at: StudioPeaks.url(folder.appendingPathComponent(name)))
+            try? FileManager.default.removeItem(at: StudioSound.url(folder.appendingPathComponent(name)))
             clips[name] = nil
             clipPeaks[name] = nil
+            clipSounds[name] = nil
         }
     }
 
@@ -1060,6 +1137,7 @@ final class LiveRecordingStudio: RecordingStudio {
         project = nil
         clips = [:]
         clipPeaks = [:]
+        forgetSound()
         deletedLane = nil
         current = nil
         finishing = nil
@@ -1082,13 +1160,14 @@ final class LiveRecordingStudio: RecordingStudio {
         return String(name.prefix(200))
     }
 
-    /// A recording from before the recording screen, read into a project of its own.
-    private func importRecording(named name: String) async throws -> RecordingProjectFile {
+    /// A recording from before the recording screen, read into a project of its own. Also returns the clip that was made
+    /// from the file, whose sound kinds are read from the file.
+    private func importRecording(named name: String) async throws -> (RecordingProjectFile, (clip: String, url: URL)?) {
         let url = folders.recordings.appendingPathComponent(name)
         // A project that saved this file already is the one to open.
         let projects = folders.projects
         if let existing = await Task.detached(priority: .userInitiated, operation: { StudioLibrary.project(savedAs: name, in: projects) }).value {
-            return existing
+            return (existing, nil)
         }
         let id = UUID()
         let folder = folders.project(id)
@@ -1105,11 +1184,10 @@ final class LiveRecordingStudio: RecordingStudio {
             file.state.key = entry.key
             file.state.bpm = entry.bpm
         }
-        // A key means that it was heard as music, so later recordings over it read the key again from the mix.
-        if file.state.key != nil { file.state.musicSeconds = Double(imported.frames) / imported.rate }
+        file.state.sensitivity = Self.lastSensitivity
         file.saved = file.state
         try file.write(to: folder)
-        return file
+        return (file, (imported.file, url))
     }
 
     @discardableResult

@@ -34,6 +34,9 @@ struct ProjectLane: Codable, Equatable, Sendable {
     var volume: Float = 1
     /// In the order they were recorded: a later clip covers what an earlier one has at the same time.
     var clips: [ProjectClip] = []
+    /// Taps and edge drags on the lane's waveform, in the recording's time, applied in order over the parts that the
+    /// lane keeps by what was heard (`RecordingAnalysis.edits`). Nil in projects made before the sound kinds.
+    var edits: [RecordingAnalysis.Edit]?
 }
 
 /// Takes recorded over a loop, one clip per pass. Only the chosen one is heard.
@@ -58,6 +61,9 @@ struct ProjectState: Codable, Equatable, Sendable {
     /// Seconds that the sound classifier heard as music while recording. The key and tempo are read from the mix only
     /// once there was enough music, so a spoken note doesn't get a key.
     var musicSeconds: Double = 0
+    /// How readily silence, noise and speech are heard in every lane. Nil in projects made before the sound kinds,
+    /// which take the last recording's.
+    var sensitivity: RecordingSensitivity?
 }
 
 /// A part of a clip that is heard.

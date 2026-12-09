@@ -19,15 +19,16 @@ enum StudioMixdown {
 
     static let chunk = 1 << 16
 
-    /// The lanes mixed as they play, frames `range`, into an Apple Lossless file of 24 bits. A mix that goes over full
-    /// scale is turned down as a whole to just under it, so the file doesn't clip where the lanes add up.
-    static func write(_ lanes: [RenderLane], range: Range<Int64>, rate: Double, to url: URL) throws {
-        guard range.count > 0 else { throw Failure.nothingRecorded }
+    /// The lanes mixed as they play over a cut (see `forEachChunk(_:cut:rate:_:)`), into an Apple Lossless file of 24
+    /// bits. A mix that goes over full scale is turned down as a whole to just under it, so the file doesn't clip where
+    /// the lanes add up.
+    static func write(_ lanes: [RenderLane], cut: StudioCut, rate: Double, to url: URL) throws {
+        guard cut.frames > 0 else { throw Failure.nothingRecorded }
         guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(chunk))
         else { throw Failure.unreadable }
         var peak: Float = 0
-        forEachChunk(lanes, range: range) { samples, count in
+        forEachChunk(lanes, cut: cut, rate: rate) { samples, count in
             var chunkPeak: Float = 0
             vDSP_maxmgv(samples, 1, &chunkPeak, vDSP_Length(count))
             peak = max(peak, chunkPeak)
@@ -39,7 +40,7 @@ enum StudioMixdown {
         do {
             let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
             var failure: Error?
-            forEachChunk(lanes, range: range) { samples, count in
+            forEachChunk(lanes, cut: cut, rate: rate) { samples, count in
                 guard failure == nil else { return }
                 let out = buffer.floatChannelData![0]
                 vDSP_vsmul(samples, 1, &gain, out, 1, vDSP_Length(count))
@@ -48,33 +49,83 @@ enum StudioMixdown {
             }
             if let failure { throw failure }
         }
-        guard let check = try? AVAudioFile(forReading: url), check.length >= Int64(range.count) - 4096 else { throw Failure.unreadable }
+        guard let check = try? AVAudioFile(forReading: url), check.length >= cut.frames - 4096 else { throw Failure.unreadable }
     }
 
-    /// The mix in chunks, at the lanes' volumes.
-    static func forEachChunk(_ lanes: [RenderLane], range: Range<Int64>, _ body: (UnsafePointer<Float>, Int) -> Void) {
-        var mix = [Float](repeating: 0, count: chunk)
-        var from = range.lowerBound
-        while from < range.upperBound {
-            let count = Int(min(Int64(chunk), range.upperBound - from))
-            mix.withUnsafeMutableBufferPointer { out in
-                out.baseAddress!.update(repeating: 0, count: count)
-                StudioTransport.mix(lanes, from: from, count: count, into: out.baseAddress!)
-                body(out.baseAddress!, count)
-            }
-            from += Int64(count)
-        }
-    }
-
-    /// The whole mix in memory, for the key and tempo. At most ten minutes of it.
-    static func mono(_ lanes: [RenderLane], range: Range<Int64>, rate: Double) -> [Float] {
-        let upper = min(range.upperBound, range.lowerBound + Int64(EssentiaAnalyzer.fileLimit * rate))
+    /// The mix over a cut in memory, for the key and tempo. At most ten minutes of it.
+    static func mono(_ lanes: [RenderLane], cut: StudioCut, rate: Double) -> [Float] {
+        let limit = Int(EssentiaAnalyzer.fileLimit * rate)
         var out = [Float]()
-        out.reserveCapacity(Int(max(0, upper - range.lowerBound)))
-        forEachChunk(lanes, range: range.lowerBound ..< upper) { samples, count in
-            out.append(contentsOf: UnsafeBufferPointer(start: samples, count: count))
+        out.reserveCapacity(min(limit, Int(cut.frames)))
+        forEachChunk(lanes, cut: cut, rate: rate) { samples, count in
+            guard out.count < limit else { return }
+            out.append(contentsOf: UnsafeBufferPointer(start: samples, count: min(count, limit - out.count)))
         }
         return out
+    }
+
+    /// The mix over a cut, chunk by chunk, at the lanes' volumes: the cut's parts one after the other, each faded in and
+    /// out over 15 ms where it meets another, as the Mac's Save Song joins the parts of a recording. Inside them, the
+    /// frames that a lane leaves out are muted, with 15 ms fades inside the muted frames where the lane's audio goes on
+    /// around them.
+    static func forEachChunk(_ lanes: [RenderLane], cut: StudioCut, rate: Double, _ body: (UnsafePointer<Float>, Int) -> Void) {
+        let fade = Int64(rate * StudioSound.fade)
+        var mix = [Float](repeating: 0, count: chunk)
+        var lane = [Float](repeating: 0, count: chunk)
+        var gain = [Float](repeating: 0, count: chunk)
+        for (index, part) in cut.parts.enumerated() {
+            let joinFade = min(fade, Int64(part.count) / 2)
+            var from = part.lowerBound
+            while from < part.upperBound {
+                let count = Int(min(Int64(chunk), part.upperBound - from))
+                let upper = from + Int64(count)
+                mix.withUnsafeMutableBufferPointer { mixed in
+                    let out = mixed.baseAddress!
+                    out.update(repeating: 0, count: count)
+                    for (l, render) in lanes.enumerated() {
+                        let mutes = l < cut.mutes.count ? cut.mutes[l].filter { $0.lowerBound < upper && $0.upperBound > from } : []
+                        guard !mutes.isEmpty else {
+                            StudioTransport.mix([render], from: from, count: count, into: out)
+                            continue
+                        }
+                        lane.withUnsafeMutableBufferPointer { laneOut in
+                            gain.withUnsafeMutableBufferPointer { gains in
+                                laneOut.baseAddress!.update(repeating: 0, count: count)
+                                StudioTransport.mix([render], from: from, count: count, into: laneOut.baseAddress!)
+                                gains.baseAddress!.update(repeating: 1, count: count)
+                                for mute in mutes {
+                                    for f in max(from, mute.lowerBound) ..< min(upper, mute.upperBound) {
+                                        gains[Int(f - from)] = muteGain(at: f, in: mute, part: part, fade: fade)
+                                    }
+                                }
+                                vDSP_vma(laneOut.baseAddress!, 1, gains.baseAddress!, 1, out, 1, out, 1, vDSP_Length(count))
+                            }
+                        }
+                    }
+                    // The joins, as `StereoAudio.joining` does them on the Mac.
+                    if joinFade > 0 {
+                        let frames = Int64(part.count)
+                        for f in from ..< upper {
+                            let p = f - part.lowerBound
+                            if index > 0, p < joinFade { out[Int(f - from)] *= Float(p) / Float(joinFade) }
+                            if index < cut.parts.count - 1, p >= frames - joinFade {
+                                out[Int(f - from)] *= Float(frames - 1 - p) / Float(joinFade)
+                            }
+                        }
+                    }
+                    body(out, count)
+                }
+                from = upper
+            }
+        }
+    }
+
+    /// The gain of a frame that a lane leaves out: 0, after a 15 ms fade from the lane's kept audio next to it.
+    static func muteGain(at frame: Int64, in mute: Range<Int64>, part: Range<Int64>, fade: Int64) -> Float {
+        let afterKept = mute.lowerBound > part.lowerBound ? frame - mute.lowerBound : .max
+        let beforeKept = mute.upperBound < part.upperBound ? mute.upperBound - 1 - frame : .max
+        let distance = min(afterKept, beforeKept)
+        return distance >= fade ? 0 : 1 - Float(distance + 1) / Float(fade + 1)
     }
 
     /// An older recording read into a new project folder as one raw clip with its peaks. Returns the clip's file name,
