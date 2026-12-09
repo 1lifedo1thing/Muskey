@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Done: a card over the dock with the rest of the screen blurred. The name that Save gives the file, the recording's
 /// waveform with two trim handles, the trim's ends with Auto trim between them, the key, tempo and length, then
-/// Discard, Keep recording and Save.
+/// Discard, Keep recording and Save in one row.
 struct RecordingDoneSheet: View {
     let state: RecordingScreenState
     @State private var name = ""
@@ -23,15 +23,15 @@ struct RecordingDoneSheet: View {
                     trimPills(studio)
                     infoPills(studio)
                     HStack(spacing: 8) {
-                        SheetButton(title: "Discard", tint: Theme.redTint, ink: Theme.redText, identifier: "rec-done-discard") {
+                        SheetButton(title: "Discard", icon: "trash", tint: Theme.redTint, ink: Theme.redText, identifier: "rec-done-discard") {
                             state.discard()
                         }
-                        SheetButton(title: "Keep recording", tint: Theme.fill, ink: Theme.ink, identifier: "rec-keep") {
+                        SheetButton(title: "Keep recording", icon: "record.circle", tint: Theme.fill, ink: Theme.ink, identifier: "rec-keep") {
                             editing = false
                             withAnimation(.snappy(duration: 0.3)) { state.showDone = false }
                         }
+                        saveButton(studio)
                     }
-                    saveButton(studio)
                 }
                 .padding(16)
                 .background(Theme.card, in: .rect(cornerRadius: 28, style: .continuous))
@@ -111,38 +111,45 @@ struct RecordingDoneSheet: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// Save in honey, or red with Retry after a save that failed, with ✕ to put it back.
+    /// Save in honey, or red with Retry after a save that failed, with an ✕ in its corner to put it back.
     @ViewBuilder
     private func saveButton(_ studio: RecordingStudio) -> some View {
         let failed: Bool = if case .saveFailed = studio.failure { true } else { false }
-        ZStack(alignment: .trailing) {
-            SheetButton(title: failed ? "Retry" : "Save", tint: failed ? Theme.redTint : Color(Theme.honey),
-                        ink: failed ? Theme.redText : Color(Theme.honeyInk), identifier: "rec-save", busy: state.saving) {
-                editing = false
-                Task { @MainActor in await state.save(name: name) }
-            }
+        SheetButton(title: failed ? "Retry" : "Save", icon: failed ? "arrow.clockwise" : "square.and.arrow.down",
+                    tint: failed ? Theme.redTint : Color(Theme.honey), ink: failed ? Theme.redText : Color(Theme.honeyInk),
+                    identifier: "rec-save", busy: state.saving) {
+            editing = false
+            Task { @MainActor in await state.save(name: name) }
+        }
+        .overlay(alignment: .topTrailing) {
             if failed {
                 Button {
                     studio.dismissFailure()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .heavy))
+                        .font(.system(size: 9, weight: .heavy))
                         .foregroundStyle(Theme.redText)
+                        .frame(width: 20, height: 20)
+                        .background(Theme.card, in: .circle)
+                        .overlay { Circle().strokeBorder(Theme.redTint, lineWidth: 1) }
                         .frame(width: 44, height: 44)
                         .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
+                .offset(x: 14, y: -14)
                 .accessibilityLabel("Dismiss")
                 .accessibilityIdentifier("rec-save-dismiss")
+                .transition(.scale.combined(with: .opacity))
             }
         }
         .animation(.snappy(duration: 0.2), value: failed)
     }
 }
 
-/// A full-width button of the Done sheet.
+/// One of the Done sheet's three buttons, which share a row: an icon over its name, so each one is found at a glance.
 private struct SheetButton: View {
     let title: String
+    let icon: String
     let tint: Color
     let ink: Color
     let identifier: String
@@ -151,17 +158,27 @@ private struct SheetButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(Theme.font(15, .heavy))
-                .foregroundStyle(ink)
-                .opacity(busy ? 0.5 : 1)
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .background(tint, in: .capsule)
-                .contentShape(.capsule)
+            VStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(height: 22)
+                Text(title)
+                    .font(Theme.font(13, .heavy))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(ink)
+            .opacity(busy ? 0.5 : 1)
+            .frame(maxWidth: .infinity)
+            .frame(height: 60)
+            .background(tint, in: .rect(cornerRadius: 18, style: .continuous))
+            .contentShape(.rect(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .disabled(busy)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier(identifier)
     }
 }
