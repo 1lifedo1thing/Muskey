@@ -1163,6 +1163,8 @@ private struct SleeveFlowTitle: View, Equatable {
 
     /// Room around the text for its glow, which the drawing group would cut off.
     private static let glowRoom: CGFloat = 28
+    /// SF Pro's semi-condensed width, between the standard width and `.condensed` (-0.2).
+    private static let semiCondensed = Font.Width(-0.1)
 
     var body: some View {
         let below = textSide == .below
@@ -1172,8 +1174,9 @@ private struct SleeveFlowTitle: View, Equatable {
         // background, in the text colours with a glow of the background.
         let glow = below ? Theme.background : Color.black
         VStack(alignment: alignment, spacing: below ? 1 : 3) {
+            // The album's name is set in the plain system face, heavy and semi-condensed, like the type on a sleeve.
             Text(title)
-                .font(Theme.font(below ? 26 : 34, .bold))
+                .font(.system(size: below ? 26 : 34, weight: .heavy).width(Self.semiCondensed))
                 .foregroundStyle(below ? Theme.ink : .white)
                 .lineLimit(below ? 1 : 2)
             Text(subtitle)
