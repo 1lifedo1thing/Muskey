@@ -13,6 +13,10 @@ enum SongsFailure: Equatable {
     case needsDownloader
     /// The Mac read the pasted link, and nothing at it plays.
     case noSongs
+    /// The iPhone couldn't reach the site of a pasted link.
+    case siteNotReachable
+    /// yt-dlp on the iPhone failed to read a pasted link, for a reason that has no pill of its own.
+    case readFailed
 
     var text: String {
         switch self {
@@ -24,6 +28,8 @@ enum SongsFailure: Equatable {
         case .didntStart: "Didn't start"
         case .needsDownloader: "Needs yt-dlp"
         case .noSongs: "No songs found"
+        case .siteNotReachable: "Site not reachable"
+        case .readFailed: "Reading failed"
         }
     }
 
@@ -42,6 +48,14 @@ enum SongsFailure: Equatable {
         if let failure = error as? SpotifyLinks.Failure {
             if case .notFound = failure { return .noSongs }
             return .notReachable
+        }
+        if let failure = error as? YTDLP.Failure {
+            switch failure {
+            case .unsupported: return .noSongs
+            case .network: return .siteNotReachable
+            case .failed: return .readFailed
+            case .cancelled: return nil
+            }
         }
         if error is URLError { return .notReachable }
         return nil

@@ -20,14 +20,14 @@ struct SongsToast: Identifiable {
     var expire: (@MainActor () -> Void)?
 }
 
-/// A pasted link that the Mac downloads.
+/// A pasted link that the Mac or the iPhone downloads.
 struct LinkJob: Equatable {
     var url: URL
     var progress: Double?
     var failed = false
 }
 
-/// What the Mac read from the link in the search bar.
+/// What the Mac or the iPhone read from the link in the search bar.
 enum LinkLookup: Equatable {
     case reading
     case ready(MacWire.LinkDetails)
@@ -411,13 +411,13 @@ final class SongsState {
         return linkRead.state
     }
 
-    /// Reads the link in the search bar on the Mac, a moment after the text stops changing, since a link typed by hand
-    /// would otherwise be read at every letter. A Spotify link is read through Noiseblend, also without a Mac. A link
-    /// that was read already is left as it is.
+    /// Reads the link in the search bar on the Mac, or on the iPhone while no Mac answers, a moment after the text stops
+    /// changing, since a link typed by hand would otherwise be read at every letter. A Spotify link is read through
+    /// Noiseblend. A link that was read already is left as it is.
     func readLink(again: Bool = false) async {
         guard let url = linkInQuery else { return }
         let spotify = LinkFinder.isSpotify(url)
-        guard spotify || model.mac?.current != nil else { return }
+        guard spotify || model.mac?.current != nil || model.links != nil else { return }
         if !again, linkRead?.url == url { return }
         if !again {
             try? await Task.sleep(for: .milliseconds(300))
@@ -425,7 +425,7 @@ final class SongsState {
         }
         linkRead = LinkRead(url: url, state: .reading)
         do {
-            let details = try await spotify ? readSpotify(url) : readOnMac(url)
+            let details = try await spotify ? readSpotify(url) : readDetails(url)
             guard linkRead?.url == url else { return }
             linkMatches = library.matches(of: details.song.map { [$0] } ?? details.entries ?? [])
             linkRead?.state = .ready(details)
@@ -443,10 +443,58 @@ final class SongsState {
         }
     }
 
-    private func readOnMac(_ url: URL) async throws -> MacWire.LinkDetails {
-        guard let mac = model.mac else { throw MacLink.Failure.noMac }
-        return try await mac.linkDetails(url)
+    // MARK: The Mac or the iPhone
+
+    /// The Mac that reads and downloads links: the current one while it answers. Without yt-dlp on the iPhone, the
+    /// current Mac is asked whether it answers or not, and its failure shows.
+    private var linkMac: MacService? {
+        guard let mac = model.mac, let current = mac.current else { return nil }
+        return model.macAnswers(current.id) || model.links == nil ? mac : nil
     }
+
+    /// Who downloads a pasted link now, for the link row: the Mac's name, or iPhone while no Mac answers.
+    var linkDownloader: String? {
+        if let mac = linkMac, let current = mac.current { return current.name }
+        return model.links != nil ? "iPhone" : nil
+    }
+
+    /// A failure of the Mac after which the iPhone does the work: the Mac went away, or it has no yt-dlp.
+    static func macAway(_ error: Error) -> Bool {
+        if let failure = error as? MacLink.Failure {
+            switch failure {
+            case .unreachable, .noMac, .needsDownloader: return true
+            case .refused, .noSyncedFolder, .notAMacSong, .gone, .mac: return false
+            }
+        }
+        return false
+    }
+
+    /// Reads a link on the Mac while it answers, and with the iPhone's yt-dlp otherwise or once the Mac fails.
+    private func readDetails(_ url: URL) async throws -> MacWire.LinkDetails {
+        if let mac = linkMac {
+            do {
+                return try await mac.linkDetails(url)
+            } catch where model.links != nil && Self.macAway(error) && !Task.isCancelled {}
+        }
+        guard let links = model.links else { throw MacLink.Failure.noMac }
+        return try await links.details(of: url)
+    }
+
+    /// Downloads a link's song on the Mac while it answers, and on the iPhone otherwise or once the Mac fails.
+    private func fetch(_ url: URL, names: MacWire.LinkNames?, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        if let mac = linkMac {
+            do {
+                return try await mac.download(link: url, names: names, progress: progress)
+            } catch where model.links != nil && Self.macAway(error) && !Task.isCancelled {
+                progress(0)
+            }
+        }
+        guard let links = model.links else { throw MacLink.Failure.noMac }
+        return try await links.download(link: url, names: names, progress: progress)
+    }
+
+    /// Whether a link's song can be downloaded now, by a Mac or by the iPhone.
+    private var canDownload: Bool { model.links != nil || model.mac?.current != nil }
 
     /// A Spotify link through Noiseblend, and through the Mac when Noiseblend can't be reached.
     private func readSpotify(_ url: URL) async throws -> MacWire.LinkDetails {
@@ -455,7 +503,7 @@ final class SongsState {
         } catch SpotifyLinks.Failure.notFound {
             throw SpotifyLinks.Failure.notFound
         } catch {
-            guard !Task.isCancelled, let mac = model.mac, mac.current != nil else { throw error }
+            guard !Task.isCancelled, let mac = linkMac, mac.current != nil else { throw error }
             return try await mac.linkDetails(url)
         }
     }
@@ -478,9 +526,9 @@ final class SongsState {
         play(song, .single)
     }
 
-    /// Whether a link's song can play: from the library, or downloaded by a Mac.
+    /// Whether a link's song can play: from the library, or downloaded by a Mac or by the iPhone.
     func canPlay(_ entry: MacWire.LinkDetails.Entry) -> Bool {
-        librarySong(for: entry) != nil || model.mac?.current != nil
+        librarySong(for: entry) != nil || canDownload
     }
 
     /// Retry beside a link that couldn't be read.
@@ -495,15 +543,15 @@ final class SongsState {
         linkRead = LinkRead(url: url, state: .plain)
     }
 
-    /// Sends a link to the Mac, which downloads it and returns the file, then plays it. A Spotify song comes with the
-    /// names that Spotify gives it, which its file is tagged with.
+    /// Downloads a link's song on the Mac, or on the iPhone while no Mac answers, then plays it. A Spotify song comes
+    /// with the names that Spotify gives it, which its file is tagged with.
     func download(_ url: URL, names: MacWire.LinkNames? = nil) {
-        guard let mac = model.mac else { return }
+        guard canDownload else { return }
         Haptics.tap()
         link = LinkJob(url: url, progress: 0)
         Task {
             do {
-                let file = try await mac.download(link: url, names: names) { progress in
+                let file = try await fetch(url, names: names) { progress in
                     Task { @MainActor [weak self] in
                         guard let self, self.link?.url == url, self.link?.failed == false else { return }
                         self.link?.progress = progress
@@ -536,13 +584,13 @@ final class SongsState {
             listTask = Task { await queueList(rest, of: details, after: song) }
             return
         }
-        guard let mac = model.mac, let url = URL(string: first.link) else { return }
+        guard canDownload, let url = URL(string: first.link) else { return }
         Haptics.tap()
         listTask?.cancel()
         playingAll = LinkJob(url: list, progress: 0)
         Task {
             do {
-                let file = try await mac.download(link: url, names: .of(first, in: details)) { progress in
+                let file = try await fetch(url, names: .of(first, in: details)) { progress in
                     Task { @MainActor [weak self] in
                         guard let self, self.playingAll?.url == list, self.playingAll?.failed == false else { return }
                         self.playingAll?.progress = progress
@@ -563,14 +611,15 @@ final class SongsState {
         }
     }
 
-    /// Songs that are downloaded ahead of the one that plays. Each one takes the Mac seconds to a minute, and a whole
-    /// playlist downloaded at once would fill the iPhone with songs that may never be played.
+    /// Songs that are downloaded ahead of the one that plays. Each one takes seconds to a minute, and a whole playlist
+    /// downloaded at once would fill the iPhone with songs that may never be played.
     static let listAhead = 2
 
     /// Downloads the songs of a list one by one, while fewer than `listAhead` of them wait in the Queue, and adds each
     /// one to the end of the Queue. It stops once the list is left: another song plays and the Queue holds none of the
     /// list's songs, as after Clear or a tap on an album. A song that can't be downloaded is skipped, and three in a
-    /// row stop it, since the Mac is then likely gone. A song that is in the library joins the Queue from there.
+    /// row stop it, since the Mac or the network is then likely gone. A song that is in the library joins the Queue
+    /// from there.
     private func queueList(_ entries: [MacWire.LinkDetails.Entry], of details: MacWire.LinkDetails, after first: Song) async {
         var ids: Set<String> = [first.id]
         var pending = entries[...]
@@ -594,9 +643,9 @@ final class SongsState {
                 continue
             }
             pending = pending.dropFirst()
-            guard let mac = model.mac, mac.current != nil, let url = URL(string: entry.link) else { continue }
+            guard canDownload, let url = URL(string: entry.link) else { continue }
             do {
-                let file = try await mac.download(link: url, names: .of(entry, in: details)) { _ in }
+                let file = try await fetch(url, names: .of(entry, in: details)) { _ in }
                 guard !Task.isCancelled else { return }
                 let song = await importFile(file)
                 ids.insert(song.id)

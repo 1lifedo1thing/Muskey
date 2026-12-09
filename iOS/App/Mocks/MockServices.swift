@@ -14,7 +14,7 @@ enum MockServices {
         let model = AppModel(engine: engine(), mac: MockMac(), lyrics: MockLyrics(), analyzer: nil,
                              models: MockModels(), recorder: MockRecorder(), notes: MockNotes(),
                              settings: AppSettings(defaults: defaults),
-                             memory: SongMemoryStore(url: memoryFile))
+                             memory: SongMemoryStore(url: memoryFile), links: MockPhoneLinks.make())
         model.library.recentIDs = []
         model.library.albumPlays = [:]
         model.library.queueIDs = []

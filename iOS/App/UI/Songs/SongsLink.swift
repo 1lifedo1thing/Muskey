@@ -29,7 +29,7 @@ enum LinkFinder {
     /// Matching doesn't change the detector, which is safe to share.
     nonisolated(unsafe) private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
-    /// A Spotify link downloads only from the YouTube search that the Mac finds for it, so it waits until it is read.
+    /// A Spotify link downloads only from the YouTube search that is found for it, so it waits until it is read.
     static func isSpotify(_ url: URL) -> Bool {
         url.host()?.lowercased().hasSuffix("spotify.com") == true
     }
@@ -86,8 +86,9 @@ struct SongsLinkCover: View {
     }
 }
 
-/// The rows of a link in the search bar: the link row while the Mac reads it or after a failed read, then the song,
-/// or the list with Play all and its songs. Without a paired Mac, the link row pairs one.
+/// The rows of a link in the search bar: the link row while the Mac or the iPhone reads it or after a failed read,
+/// then the song, or the list with Play all and its songs. The iPhone reads and downloads links while no Mac answers.
+/// Without a paired Mac and without yt-dlp on the iPhone, the link row pairs one.
 struct SongsLinkSections: View {
     let url: URL
     let state: SongsState
@@ -95,12 +96,12 @@ struct SongsLinkSections: View {
 
     var body: some View {
         let _ = state.version
-        let current = model.mac?.current
+        let downloader = state.linkDownloader
         // A Spotify link is read through Noiseblend, so its songs show without a Mac too.
-        if current != nil || LinkFinder.isSpotify(url) {
+        if downloader != nil || LinkFinder.isSpotify(url) {
             switch state.lookup {
             case let .ready(details):
-                if current == nil, model.mac != nil {
+                if downloader == nil, model.mac != nil {
                     Section {
                         SongsLinkPairRow(url: url, state: state)
                     }
@@ -119,7 +120,7 @@ struct SongsLinkSections: View {
                 }
             case let read:
                 Section {
-                    SongsLinkRow(url: url, macName: current?.name, read: read, state: state)
+                    SongsLinkRow(url: url, downloader: downloader, read: read, state: state)
                 }
             }
         } else if model.mac != nil {
@@ -158,12 +159,13 @@ private struct SongsLinkProgress: View {
     }
 }
 
-/// "Download on Studio Mac", while the Mac reads the link and after a read that failed: the Mac downloads the link as
-/// it is, sends the file back, and it plays. A failed read or download turns the row red, with Retry and an ✕.
+/// "Download on Studio Mac" or "Download on iPhone", while the link is read and after a read that failed: the Mac or
+/// the iPhone downloads the link as it is, and it plays. A failed read or download turns the row red, with Retry and
+/// an ✕.
 private struct SongsLinkRow: View {
     let url: URL
-    /// The Mac that downloads the link, or nil for a Spotify link read without a Mac.
-    let macName: String?
+    /// The Mac or the iPhone that downloads the link, or nil for a Spotify link read without either.
+    let downloader: String?
     let read: LinkLookup?
     let state: SongsState
 
@@ -181,7 +183,7 @@ private struct SongsLinkRow: View {
                         .foregroundStyle(failure != nil ? Theme.failedText : Theme.honeyText)
                         .frame(width: 24)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(macName.map { "Download on \($0)" } ?? "Spotify")
+                        Text(downloader.map { "Download on \($0)" } ?? "Spotify")
                             .font(Theme.font(16, .semibold))
                             .foregroundStyle(failure != nil ? Theme.failedText : Theme.ink)
                             .lineLimit(2)
@@ -209,8 +211,8 @@ private struct SongsLinkRow: View {
                 .frame(minHeight: 48)
             }
             .buttonStyle(SongsPressStyle())
-            // A Spotify link downloads from the YouTube search that the Mac finds for it, once the link is read.
-            .disabled(macName == nil || job != nil || failure != nil || (reading && LinkFinder.isSpotify(url)))
+            // A Spotify link downloads from the YouTube search that is found for it, once the link is read.
+            .disabled(downloader == nil || job != nil || failure != nil || (reading && LinkFinder.isSpotify(url)))
             .accessibilityIdentifier("link-row")
             if let failure {
                 if failure != .pairAgain {
@@ -228,13 +230,13 @@ private struct SongsLinkRow: View {
 }
 
 /// A song of a link: its cover, or its number in a list, its title, artist and length. A tap downloads it through the
-/// Mac and plays it, with the progress as a fill of the row.
+/// Mac or on the iPhone and plays it, with the progress as a fill of the row.
 private struct SongsLinkEntryRow: View {
     let entry: MacWire.LinkDetails.Entry
     let details: MacWire.LinkDetails
     var number: Int?
-    /// The link in the search bar, for a song link: a download started from the link row before the Mac read the
-    /// link goes on here, and the song's own link can differ from it, like a short `youtu.be` link.
+    /// The link in the search bar, for a song link: a download started from the link row before the link was read
+    /// goes on here, and the song's own link can differ from it, like a short `youtu.be` link.
     var pasted: URL?
     let state: SongsState
 
@@ -243,7 +245,7 @@ private struct SongsLinkEntryRow: View {
         let job = state.link.flatMap { $0.url == url || $0.url == pasted ? $0 : nil }
         let failed = job?.failed == true
         let inLibrary = state.librarySong(for: entry)
-        // Without a Mac, only the songs that are in the library can play.
+        // Without a Mac and without yt-dlp on the iPhone, only the songs that are in the library can play.
         let blocked = !state.canPlay(entry)
         HStack(spacing: 8) {
             Button {
@@ -360,7 +362,8 @@ private struct SongsLinkListHeader: View {
     }
 }
 
-/// A link in the search bar of an iPhone that no Mac was paired with, which only a Mac downloads.
+/// A link in the search bar of an iPhone that no Mac was paired with and that has no yt-dlp, so only a Mac downloads
+/// it.
 private struct SongsLinkPairRow: View {
     let url: URL
     let state: SongsState

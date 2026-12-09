@@ -49,3 +49,32 @@ enum MockLinks {
         return file.absoluteString
     }
 }
+
+/// Stands in for yt-dlp on the iPhone in UI tests: it reads a link as the mock Mac does, and downloads it with progress.
+/// `--no-phone-links` stands for an iPhone without it. `--fail=phone-details` makes a read fail as one without a
+/// network, `--fail=phone-download` makes a download fail, and `--fail=phone-once` fails only the first download.
+@MainActor
+final class MockPhoneLinks: PhoneLinkService {
+    static func make() -> MockPhoneLinks? {
+        ProcessInfo.processInfo.arguments.contains("--no-phone-links") ? nil : MockPhoneLinks()
+    }
+
+    private(set) var downloads = 0
+
+    func details(of link: URL) async throws -> MacWire.LinkDetails {
+        try await Task.sleep(for: .milliseconds(MockLinks.holdsReading ? 600_000 : 900))
+        if MockServices.failing.contains("phone-details") { throw YTDLP.Failure.network("The Internet connection appears to be offline.") }
+        return MockLinks.details(for: link)
+    }
+
+    func download(link: URL, names: MacWire.LinkNames?, progress: @Sendable @escaping (Double) -> Void) async throws -> URL {
+        downloads += 1
+        // Slow enough for a UI test to see the progress, and for a screenshot of it.
+        for i in 1 ... 10 { try await Task.sleep(for: .milliseconds(400)); progress(Double(i) / 10 * 0.95) }
+        if MockServices.failing.contains("phone-download") || (MockServices.failing.contains("phone-once") && downloads == 1) {
+            throw LinkFetch.Failure.status(403)
+        }
+        progress(1)
+        return URL(fileURLWithPath: "/mock/\(names?.title ?? MockLinks.title(for: link) ?? "link").m4a")
+    }
+}

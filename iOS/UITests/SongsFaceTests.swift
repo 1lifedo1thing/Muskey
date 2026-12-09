@@ -785,7 +785,7 @@ final class SongsFaceTests: XCTestCase {
     }
 
     func testLinkWithoutYtDlp() {
-        launch("songs", ["--fail=yt-dlp"])
+        launch("songs", ["--fail=yt-dlp", "--no-phone-links"])
         paste("https://www.youtube.com/watch?v=abc")
         XCTAssertTrue(waitForLabel(app.buttons["link-row"], "Needs yt-dlp"), app.buttons["link-row"].label)
         XCTAssertTrue(app.buttons["Retry"].exists)
@@ -805,7 +805,7 @@ final class SongsFaceTests: XCTestCase {
     }
 
     func testLinkWithoutAPairedMac() {
-        launch("songs", ["--no-mac"])
+        launch("songs", ["--no-mac", "--no-phone-links"])
         paste("https://www.youtube.com/watch?v=abc")
         let pair = app.buttons["link-pair"]
         XCTAssertTrue(pair.waitForExistence(timeout: 3))
@@ -816,7 +816,7 @@ final class SongsFaceTests: XCTestCase {
     }
 
     func testSpotifyPlaylistWithoutAMac() {
-        launch("songs", ["--no-mac"])
+        launch("songs", ["--no-mac", "--no-phone-links"])
         paste("https://open.spotify.com/playlist/abc")
         let head = app.descendants(matching: .any)["link-list"]
         XCTAssertTrue(head.waitForExistence(timeout: 6))
@@ -838,6 +838,97 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertTrue(onPlayerFace())
         backToSongs()
         waitForProbe("song=Salt and Cedar|context=single")
+    }
+
+    // MARK: Links on the iPhone
+
+    /// Without a paired Mac, yt-dlp on the iPhone reads the link and downloads its song, with the same rows.
+    func testLinkDownloadsOnTheiPhoneWithoutAMac() {
+        launch("songs", ["--no-mac"])
+        paste("https://www.youtube.com/watch?v=abc")
+        let song = app.buttons["link-song"]
+        XCTAssertTrue(song.waitForExistence(timeout: 6))
+        XCTAssertTrue(song.label.contains("Lighthouse Keeper"), song.label)
+        XCTAssertTrue(song.isEnabled)
+        XCTAssertFalse(app.buttons["link-pair"].exists)
+        shot("phone-link-song")
+        song.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["link-progress"].waitForExistence(timeout: 3))
+        shot("phone-link-progress")
+        XCTAssertTrue(onPlayerFace(), "the song plays once it downloads")
+        backToSongs()
+        waitForProbe("song=Lighthouse Keeper|context=single")
+    }
+
+    /// While the iPhone reads the link, its row downloads on the iPhone.
+    func testLinkRowSaysiPhoneWhileTheMacIsAway() {
+        launch("songs", ["--mac-offline", "--link-reading"])
+        paste("https://www.youtube.com/watch?v=abc")
+        let row = app.buttons["link-row"]
+        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(waitForLabel(row, "Download on iPhone"), row.label)
+        XCTAssertTrue(app.descendants(matching: .any)["link-reading"].waitForExistence(timeout: 3))
+        shot("phone-link-reading")
+        row.tap()
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Lighthouse Keeper|context=single")
+    }
+
+    /// A read on the iPhone that can't reach the site turns the row red, with Retry and an ✕.
+    func testPhoneReadFailureShowsRetry() {
+        launch("songs", ["--no-mac", "--fail=phone-details"])
+        paste("https://www.youtube.com/watch?v=abc")
+        let row = app.buttons["link-row"]
+        XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 6))
+        XCTAssertTrue(waitForLabel(row, "Site not reachable"), row.label)
+        shot("phone-link-unreachable")
+        app.buttons["Dismiss"].tap()
+        XCTAssertFalse(app.buttons["Retry"].exists)
+        XCTAssertTrue(row.isEnabled)
+    }
+
+    /// A download on the iPhone that fails shows Download failed with Retry, and Retry downloads it again.
+    func testPhoneDownloadFailureRetries() {
+        launch("songs", ["--mac-offline", "--fail=phone-once"])
+        paste("https://www.youtube.com/watch?v=abc")
+        let song = app.buttons["link-song"]
+        XCTAssertTrue(song.waitForExistence(timeout: 6))
+        song.tap()
+        XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 8))
+        XCTAssertTrue(waitForLabel(song, "Download failed"), song.label)
+        shot("phone-link-failed")
+        app.buttons["Retry"].tap()
+        XCTAssertTrue(onPlayerFace(), "the second download plays")
+        backToSongs()
+        waitForProbe("song=Lighthouse Keeper|context=single")
+    }
+
+    /// Spotify songs that aren't in the library download on the iPhone, through their YouTube search, and Play all
+    /// queues the next ones.
+    func testSpotifyPlaylistOnTheiPhone() {
+        launch("songs", ["--no-mac"])
+        paste("https://open.spotify.com/playlist/abc")
+        let head = app.descendants(matching: .any)["link-list"]
+        XCTAssertTrue(head.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["link-pair"].exists)
+        XCTAssertTrue(app.buttons["link-entry.Slow Signal"].isEnabled, "not dimmed")
+        shot("phone-link-spotify")
+        app.buttons["link-play-all"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["link-progress"].waitForExistence(timeout: 3))
+        XCTAssertTrue(onPlayerFace())
+        backToSongs()
+        waitForProbe("song=Slow Signal|context=single")
+        waitForProbe("queue=Tail Lights,Midnight Static", timeout: 16)
+    }
+
+    /// A Mac that answers stays first: the row downloads on the Mac even with yt-dlp on the iPhone.
+    func testMacThatAnswersStaysFirst() {
+        launch("songs", ["--link-reading"])
+        paste("https://www.youtube.com/watch?v=abc")
+        let row = app.buttons["link-row"]
+        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(row.label.contains("Download on Studio Mac"), row.label)
     }
 
     func testMicrophoneRecordsAndStops() {
