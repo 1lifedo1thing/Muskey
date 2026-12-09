@@ -95,9 +95,11 @@ struct RecordingDoneSheet: View {
         }
     }
 
-    /// The key, the tempo and the length that Save keeps.
+    /// The key, the tempo and the length that Save keeps: the kept parts, or the whole trim when no lane keeps a part.
     private func infoPills(_ studio: RecordingStudio) -> some View {
         let trim = studio.trim ?? 0 ... studio.duration
+        let kept = studio.kept
+        let length = kept.isEmpty ? trim.upperBound - trim.lowerBound : kept.reduce(0) { $0 + $1.upperBound - $1.lowerBound }
         return HStack(spacing: 6) {
             if let key = RecordingText.key(studio.key) {
                 Pill(text: key, tint: Theme.honeyTint)
@@ -105,7 +107,7 @@ struct RecordingDoneSheet: View {
             if let bpm = RecordingText.bpm(studio.bpm) {
                 Pill(text: bpm)
             }
-            Pill(text: timeText(trim.upperBound - trim.lowerBound))
+            Pill(text: timeText(length))
                 .accessibilityIdentifier("rec-done-length")
         }
         .frame(maxWidth: .infinity)
@@ -183,8 +185,9 @@ private struct SheetButton: View {
     }
 }
 
-/// The whole recording's waveform with the trim's two handles: the parts outside the trim are faded, and a handle
-/// slides its end, keeping half a second between the two.
+/// The whole recording's waveform with the trim's two handles, in the colours of the kinds heard: the parts outside
+/// the trim are faded, the parts that Save leaves out are dimmed, and a handle slides its end, keeping half a second
+/// between the two.
 private struct TrimWave: View {
     let studio: RecordingStudio
     @State private var moving: (end: StudioWaveModel.LoopEnd, from: TimeInterval)?
@@ -197,9 +200,13 @@ private struct TrimWave: View {
             let width = box.size.width - Self.handle * 2
             let trim = studio.trim ?? 0 ... duration
             let x = { (t: TimeInterval) in Self.handle + CGFloat(t / duration) * width }
+            let kept = studio.kept
+            // The mix: each column in the kind of the loudest lane there, and the parts kept by any lane behind them.
+            let analyses = studio.lanes.compactMap { studio.analysis(of: $0.id) }
+            let kinds = analyses.isEmpty ? nil : KindRow(analyses, regions: kept)
             ZStack(alignment: .topLeading) {
-                StudioWaveCanvas(studio: studio, rows: [nil], span: duration, position: 0, recording: nil, gap: 0,
-                                 date: .distantPast, trim: trim, showsPlayhead: false)
+                StudioWaveCanvas(studio: studio, rows: [nil], kinds: [kinds], span: duration, position: 0, gap: 0,
+                                 date: .distantPast, trim: trim, kept: kept, edges: false, showsPlayhead: false)
                     .frame(width: width, height: box.size.height)
                     .offset(x: Self.handle)
                 RoundedRectangle(cornerRadius: 8, style: .continuous)

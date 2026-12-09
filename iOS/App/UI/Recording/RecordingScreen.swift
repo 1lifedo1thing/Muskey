@@ -59,8 +59,6 @@ final class RecordingScreenState {
     var adjustingLane: UUID?
     /// How the recording that runs started: over earlier audio with Overdub or Replace, or at the end (nil).
     private(set) var over: StudioMode?
-    /// Where the pass that runs started, so the dock draws the part being recorded in red as it grows.
-    private(set) var passStart: TimeInterval = 0
 
     @ObservationIgnored private var discardTask: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
@@ -70,6 +68,8 @@ final class RecordingScreenState {
         self.studio = studio
         flipped = onList
         if studio.state != .paused { stateChanged(from: .paused, to: studio.state) }
+        // A tap or an edge drag on the waveform is a change to the recording, like a volume change.
+        wave.onEdit = { [weak self] in self?.recordingChanged() }
     }
 
     /// The recording has something that Discard would throw away.
@@ -82,15 +82,6 @@ final class RecordingScreenState {
         guard let failure = studio.failure else { return nil }
         if case .saveFailed = failure { return nil }
         return failure
-    }
-
-    /// The part being recorded now and the lane that it goes to: a new lane for Overdub over earlier audio, the selected
-    /// lane otherwise.
-    var livePass: (lane: UUID?, from: TimeInterval)? {
-        guard studio.state == .recording else { return nil }
-        let lanes = studio.lanes
-        let lane = over == .overdub ? lanes.last?.id : studio.selectedLane ?? lanes.first?.id
-        return (lane, passStart)
     }
 
     /// The takes that the chips pick from: those over the loop, or the newest.
@@ -110,16 +101,6 @@ final class RecordingScreenState {
             recordingChanged()
             if old != .preRoll {
                 over = studio.loop != nil || studio.position < studio.duration - 0.05 ? studio.mode : nil
-            }
-            if let loop = studio.loop {
-                passStart = loop.lowerBound
-            } else if over == nil {
-                // At the end, the selected lane goes on from where its audio ends, also when the screen opened after
-                // the recording started.
-                let lane = studio.lanes.first { $0.id == studio.selectedLane } ?? studio.lanes.first
-                passStart = lane?.spans.last?.upperBound ?? 0
-            } else {
-                passStart = studio.position
             }
         case .paused, .playing:
             over = nil
@@ -182,8 +163,9 @@ final class RecordingScreenState {
     }
 
     /// Takes away the Lane deleted pill once its Undo can't work any more: the studio forgets the deleted lane at the
-    /// next recording, take, volume change, Save, or when another recording opens.
-    private func recordingChanged() {
+    /// next recording, take, volume change, Save, or when another recording opens. A tap or an edge drag on the
+    /// waveform counts as a change too, since the engine may forget it then.
+    func recordingChanged() {
         guard toast?.endsWithChange == true else { return }
         toastTask?.cancel()
         withAnimation(.easeOut(duration: 0.2)) { toast = nil }
@@ -350,6 +332,15 @@ struct RecordingScreen: View {
             if RecordingEntry.opensInput { state.showInput = true }
             if RecordingEntry.armsDiscard { state.cancel() }
             self.state = state
+            if let press = RecordingHooks.frozenPress {
+                // Once the dock has laid out its waveform, which the finger's place is read against.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(600))
+                    let lanes = studio.lanes
+                    guard press.lane >= 1, press.lane <= lanes.count else { return }
+                    state.wave.showPress(lane: lanes[press.lane - 1].id, time: press.time, studio: studio)
+                }
+            }
         }
     }
 }
@@ -592,13 +583,21 @@ private struct RecordingToastView: View {
 /// With mocks, `--recording-screen` opens the recording screen at launch, on the studio's `--studio=` state, and
 /// `--recording-list`, `--recording-done`, `--recording-input` and `--recording-discard` open it turned over to the
 /// recordings, with the Done sheet, with the Input sheet, or with the Discard pill up. `--recording-record` presses
-/// Record as it opens. `--recording-flip=0.4` holds the field's turn there for a screenshot.
+/// Record as it opens. `--recording-flip=0.4` holds the field's turn there for a screenshot, and
+/// `--recording-press=45:2` holds a still finger at 0:45 on the second lane, which outlines what a tap would change.
 @MainActor
 enum RecordingHooks {
     private static let arguments = ProcessInfo.processInfo.arguments
     private static let mock = arguments.contains("--mock")
 
     static let frozenFlip: Double? = mock ? arguments.first { $0.hasPrefix("--recording-flip=") }.flatMap { Double($0.dropFirst(17)) } : nil
+
+    static let frozenPress: (time: TimeInterval, lane: Int)? = {
+        guard mock, let value = arguments.first(where: { $0.hasPrefix("--recording-press=") })?.dropFirst(18) else { return nil }
+        let parts = value.split(separator: ":")
+        guard let time = parts.first.flatMap({ Double($0) }) else { return nil }
+        return (time, parts.count > 1 ? Int(parts[1]) ?? 1 : 1)
+    }()
 
     static func apply(_ model: AppModel) async {
         guard mock, model.studio != nil else { return }

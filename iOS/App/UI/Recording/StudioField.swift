@@ -58,8 +58,9 @@ final class FieldSprings {
     }
 }
 
-/// The field: a card in the vinyl colour in both modes, with a grid of round dots that moves with the sound, the key
-/// and the tempo heard so far in its bottom corners, and the tuner in its middle while a steady note is held.
+/// The field: a card in the vinyl colour in both modes, with a grid of round dots that moves with the sound, the kind
+/// of sound heard now at its top left, the key and the tempo heard so far in its bottom corners, and the tuner in its
+/// middle while a steady note is held.
 struct StudioField: View {
     let studio: RecordingStudio
     /// The field shows. The dots stop moving while the field is turned over to the list.
@@ -139,9 +140,19 @@ struct StudioField: View {
         .allowsHitTesting(false)
     }
 
-    /// The key at the bottom left in honey once a key is heard, the tempo at the bottom right.
+    /// The kind of sound heard now at the top left, while recording and while paused with the microphone open. The key
+    /// at the bottom left in honey once a key is heard, the tempo at the bottom right.
     private var pills: some View {
-        VStack {
+        let hearing = studio.state == .playing ? nil : studio.hearing
+        return VStack {
+            HStack {
+                if let hearing {
+                    HearingPill(kind: hearing)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .animation(.snappy(duration: 0.2), value: hearing)
             Spacer(minLength: 0)
             HStack {
                 if let key = RecordingText.key(studio.key) {
@@ -158,6 +169,31 @@ struct StudioField: View {
         }
         .animation(.snappy(duration: 0.25), value: studio.key)
         .animation(.snappy(duration: 0.25), value: studio.bpm)
+    }
+}
+
+/// The kind of sound that the microphone hears now, with its icon, in its colour as the dark mode draws it, since
+/// the field is dark in both modes.
+private struct HearingPill: View {
+    let kind: SoundKind
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: kind.symbol)
+                .font(.system(size: 11, weight: .bold))
+            Text(kind.title)
+                .font(Theme.font(13, .heavy))
+        }
+        .foregroundStyle(kind.onVinyl)
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .background(kind.onVinyl.opacity(0.18), in: .capsule)
+        .contentTransition(.opacity)
+        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Sound")
+        .accessibilityValue(kind.title)
+        .accessibilityIdentifier("rec-hearing")
     }
 }
 

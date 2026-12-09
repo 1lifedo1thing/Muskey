@@ -124,6 +124,7 @@ private struct LaneNames: View {
 
     var body: some View {
         let studio = state.studio
+        let _ = (studio.sensitivity, state.wave.edits)
         VStack(alignment: .leading, spacing: DockWave.gap) {
             ForEach(Array(studio.lanes.enumerated()), id: \.element.id) { index, lane in
                 let selected = lane.id == studio.selectedLane
@@ -159,6 +160,8 @@ private struct LaneNames: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(lane.name)
+                    // The part of this lane at the playhead, which the waveform's actions keep or leave out.
+                    .accessibilityValue(studio.analysis(of: lane.id)?.partDescription(at: state.wave.position(studio)) ?? "")
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .accessibilityIdentifier("rec-lane-\(index + 1)")
                 }
@@ -286,14 +289,22 @@ private struct WaveArea: View {
     var body: some View {
         let studio = state.studio
         let wave = state.wave
-        let touched = wave.scrub != nil || wave.selection != nil || wave.movingEnd != nil
+        let touched = wave.scrub != nil || wave.selection != nil || wave.movingEnd != nil || wave.press != nil || wave.dragged != nil
+        // Read here, so that a tap, an edge drag or a change of sensitivity in the Input sheet draws the kinds again
+        // while nothing plays.
+        let _ = (studio.sensitivity, wave.edits)
         GeometryReader { box in
             let width = box.size.width
             let rowsHeight = box.size.height - DockWave.tabRoom
             TimelineView(.animation(paused: studio.state == .paused && !touched)) { context in
                 let span = StudioWaveModel.span(of: studio.duration)
-                let _ = wave.layout(width: width, span: span)
+                let _ = wave.layout(width: width, height: box.size.height, span: span, rows: rows, top: DockWave.tabRoom, gap: DockWave.gap)
                 let position = wave.position(studio)
+                let lanes = rows.map { StudioWaveModel.lane(of: $0, studio) }
+                let analyses = lanes.map { $0.flatMap(studio.analysis(of:)) }
+                let kinds = zip(analyses, lanes).map { analysis, lane in
+                    analysis.map { KindRow([$0], regions: wave.shownRegions($0, lane: lane)) }
+                }
                 ZStack(alignment: .topLeading) {
                     if let loop = studio.loop {
                         Rectangle()
@@ -309,8 +320,8 @@ private struct WaveArea: View {
                             .offset(x: selection.lowerBound, y: DockWave.tabRoom)
                     }
                     // A recording with no audio yet has nothing to seek in, so it gets no playhead until Record starts.
-                    StudioWaveCanvas(studio: studio, rows: rows, span: span, position: position, recording: state.livePass,
-                                     gap: DockWave.gap, date: context.date,
+                    StudioWaveCanvas(studio: studio, rows: rows, kinds: kinds, span: span, position: position,
+                                     gap: DockWave.gap, date: context.date, marks: marks(lanes: lanes, analyses: analyses),
                                      showsPlayhead: !studio.lanes.isEmpty || studio.state != .paused)
                         .frame(width: width, height: rowsHeight)
                         .offset(y: DockWave.tabRoom)
@@ -335,12 +346,50 @@ private struct WaveArea: View {
         .accessibilityAdjustableAction { direction in
             wave.seek(studio, to: studio.position + (direction == .increment ? 5 : -5))
         }
+        .accessibilityActions {
+            ForEach(partActions, id: \.lane) { action in
+                Button(action.name) { wave.togglePart(of: action.lane, studio: studio) }
+            }
+        }
+    }
+
+    /// The outline of what a tap would change on the lane under a still finger, and the edge of a kept part that a
+    /// slide moves.
+    private func marks(lanes: [UUID?], analyses: [RecordingAnalysis?]) -> WaveMarks {
+        let wave = state.wave
+        var marks = WaveMarks()
+        if let press = wave.press, let row = lanes.firstIndex(of: press.lane), let piece = analyses[row]?.piece(at: press.time) {
+            marks.outline = (row, piece.range, !piece.included)
+        }
+        if let edge = wave.dragged?.edge ?? wave.press?.edge, let row = lanes.firstIndex(of: edge.lane) {
+            let part = wave.draggedPart(duration: analyses[row]?.duration ?? state.studio.duration) ?? edge.part
+            marks.edge = (row, edge.start ? part.lowerBound : part.upperBound)
+        }
+        return marks
+    }
+
+    /// Keep part or Leave out part for the part at the playhead, on each lane, for VoiceOver.
+    private var partActions: [(lane: UUID, name: String)] {
+        let studio = state.studio
+        guard !state.recording else { return [] }
+        let lanes = studio.lanes
+        let position = state.wave.position(studio)
+        return lanes.compactMap { lane in
+            guard let piece = studio.analysis(of: lane.id)?.piece(at: position) else { return nil }
+            let name = piece.included ? "Leave out part" : "Keep part"
+            return (lane.id, lanes.count > 1 ? "\(name) in \(lane.name)" : name)
+        }
     }
 
     private var accessibilityValue: String {
         let studio = state.studio
-        var value = "\(timeText(state.wave.position(studio))) of \(timeText(studio.duration))"
+        let position = state.wave.position(studio)
+        var value = "\(timeText(position)) of \(timeText(studio.duration))"
         if let loop = studio.loop { value += ", loop \(timeText(loop.lowerBound)) to \(timeText(loop.upperBound))" }
+        // With one lane, the part at the playhead; with more, each lane's name says its own.
+        if studio.lanes.count == 1, let part = studio.analysis(of: studio.lanes[0].id)?.partDescription(at: position) {
+            value += ", " + part
+        }
         return value
     }
 }

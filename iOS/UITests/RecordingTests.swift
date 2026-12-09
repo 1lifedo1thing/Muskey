@@ -305,4 +305,153 @@ final class RecordingTests: XCTestCase {
         XCTAssertTrue(app.buttons["rec-open-settings"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["rec-dismiss"].exists)
     }
+
+    // MARK: Sound kinds
+
+    // The mock's first take, 1:42 long and paused at 0:52, talks to 0:06, is quiet to 0:08.5, and keeps its music from
+    // 0:08.5 to 0:31, 0:34.5 to 0:57, 1:00 to 1:27 and 1:31.5 to the end. The waveform shows 1:46.08 across its width,
+    // under a strip of 16 points for the loop's tabs, out of 108.
+
+    private static let span = 106.08
+
+    /// A point on the dock's waveform at `seconds`, in the middle of row `row` of `rows`.
+    private func wavePoint(_ seconds: Double, row: Int = 0, rows: Int = 1) -> XCUICoordinate {
+        let rowHeight = (108.0 - 16 - 4 * Double(rows - 1)) / Double(rows)
+        let y = 16 + Double(row) * (rowHeight + 4) + rowHeight / 2
+        return element("rec-wave").coordinate(withNormalizedOffset: CGVector(dx: seconds / Self.span, dy: y / 108))
+    }
+
+    private func value(_ identifier: String) -> String {
+        (element(identifier).value as? String) ?? ""
+    }
+
+    private func wait(value text: String, in identifier: String, timeout: TimeInterval = 4,
+                      file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if value(identifier).contains(text) { return }
+            pause(0.1)
+        }
+        XCTFail("\(identifier) never had \(text): \(value(identifier))", file: file, line: line)
+    }
+
+    func testTapTogglesPart() {
+        launch(["--studio=paused", "--recording-screen"])
+        wait(value: "Music, kept, 0:34 to 0:57", in: "rec-wave")
+        wavePoint(52).tap()
+        wait(value: "Music, left out, 0:34 to 0:57", in: "rec-wave")
+        // A tap doesn't move the playhead any more.
+        XCTAssertEqual(element("rec-time").label, "0:52")
+        wavePoint(52).tap()
+        wait(value: "Music, kept, 0:34 to 0:57", in: "rec-wave")
+        // The speech after it is left out, and a tap keeps it, which joins the two parts of the song around it.
+        wavePoint(58.5).tap()
+        wait(value: "Music, kept, 0:34 to 1:27", in: "rec-wave")
+        shot("kinds-tapped")
+    }
+
+    func testTapTogglesPartOnItsLane() {
+        launch(["--studio=lanes", "--recording-screen"])
+        XCTAssertTrue(app.buttons["rec-lane-2"].waitForExistence(timeout: 3))
+        // Paused at 1:01: the first take and the first overdub keep music there.
+        wait(value: "Music, kept, 1:00 to 1:27", in: "rec-lane-1")
+        wait(value: "Music, kept, 0:44 to 1:08", in: "rec-lane-2")
+        wavePoint(61, row: 1, rows: 3).tap()
+        wait(value: "Music, left out", in: "rec-lane-2")
+        XCTAssertTrue(value("rec-lane-1").contains("Music, kept"), value("rec-lane-1"))
+    }
+
+    func testSlideMovesPlayhead() {
+        launch(["--studio=paused", "--recording-screen"])
+        XCTAssertEqual(element("rec-time").label, "0:52")
+        wavePoint(45).press(forDuration: 0.05, thenDragTo: wavePoint(20), withVelocity: .default, thenHoldForDuration: 0.05)
+        let deadline = Date().addingTimeInterval(3)
+        while element("rec-time").label == "0:52", Date() < deadline { pause(0.1) }
+        let time = element("rec-time").label
+        XCTAssertTrue(["0:18", "0:19", "0:20", "0:21", "0:22"].contains(time), time)
+        // A slide moves the playhead and keeps the parts as they were.
+        wait(value: "Music, kept, 0:08 to 0:31", in: "rec-wave")
+    }
+
+    func testHoldThenSlideMakesLoop() {
+        launch(["--studio=paused", "--recording-screen"])
+        wait(value: "Music, kept, 0:34 to 0:57", in: "rec-wave")
+        // Held past 400 ms first, away from the edges of the parts, then slid to the right.
+        wavePoint(14).press(forDuration: 0.7, thenDragTo: wavePoint(26), withVelocity: .default, thenHoldForDuration: 0.1)
+        wait(value: "loop 0:1", in: "rec-wave")
+        let loop = value("rec-wave")
+        XCTAssertTrue(loop.contains(" to 0:2"), loop)
+        // The parts stay as they were.
+        XCTAssertTrue(loop.contains("Music, kept, 0:34 to 0:57") || loop.contains("Music, kept, 0:08 to 0:31"), loop)
+    }
+
+    func testEdgeDragMovesPart() {
+        launch(["--studio=paused", "--recording-screen"])
+        wait(value: "Music, kept, 0:34 to 0:57", in: "rec-wave")
+        // The start of the part at the playhead, dragged from 0:34.5 to 0:45.
+        wavePoint(34.7).press(forDuration: 0.05, thenDragTo: wavePoint(45), withVelocity: .slow, thenHoldForDuration: 0.1)
+        wait(value: "Music, kept, 0:4", in: "rec-wave")
+        let part = value("rec-wave")
+        XCTAssertTrue(part.contains("Music, kept, 0:44 to 0:57") || part.contains("Music, kept, 0:45 to 0:57"), part)
+        // The playhead stayed.
+        XCTAssertEqual(element("rec-time").label, "0:52")
+    }
+
+    func testSensitivityBars() {
+        launch(["--studio=paused", "--recording-screen", "--hearing=speech"])
+        app.buttons["rec-input"].tap()
+        XCTAssertTrue(app.navigationBars["Input"].waitForExistence(timeout: 3))
+        let silence = element("rec-sensitivity-silence"), noise = element("rec-sensitivity-noise"),
+            speech = element("rec-sensitivity-speech")
+        XCTAssertTrue(silence.waitForExistence(timeout: 3))
+        for bar in [silence, noise, speech] {
+            XCTAssertEqual(bar.value as? String, "50%")
+        }
+        shot("sensitivity")
+        // A slide to the right raises a bar.
+        noise.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: noise.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)),
+                   withVelocity: .default, thenHoldForDuration: 0.05)
+        let deadline = Date().addingTimeInterval(3)
+        while value("rec-sensitivity-noise") == "50%", Date() < deadline { pause(0.1) }
+        let raised = Int(value("rec-sensitivity-noise").dropLast()) ?? 0
+        XCTAssertGreaterThan(raised, 60, value("rec-sensitivity-noise"))
+        // A double tap puts it back in the middle.
+        noise.doubleTap()
+        wait(value: "50%", in: "rec-sensitivity-noise")
+        // A slide to the left lowers one.
+        speech.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: speech.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
+                   withVelocity: .default, thenHoldForDuration: 0.05)
+        let lowered = Date().addingTimeInterval(3)
+        while value("rec-sensitivity-speech") == "50%", Date() < lowered { pause(0.1) }
+        XCTAssertLessThan(Int(value("rec-sensitivity-speech").dropLast()) ?? 100, 40, value("rec-sensitivity-speech"))
+        // The other rows are still in view under the bars.
+        XCTAssertTrue(app.switches["rec-isolation"].isHittable)
+        XCTAssertTrue(app.segmentedControls["rec-preroll"].isHittable)
+    }
+
+    func testHearingPillWhileRecording() {
+        launch(["--studio=recording", "--recording-screen"])
+        let pill = element("rec-hearing")
+        XCTAssertTrue(pill.waitForExistence(timeout: 3))
+        // The mock's new recording talks for its first 6 seconds.
+        wait(value: "Speech", in: "rec-hearing")
+        shot("hearing")
+        app.buttons["rec-record"].tap()
+        wait(for: "Paused", in: "rec-status")
+        // While paused, the microphone stays open and the pill stays.
+        XCTAssertTrue(pill.exists)
+        app.buttons["rec-play"].tap()
+        wait(for: "Playing", in: "rec-status")
+        waitUntilGone(pill, timeout: 2)
+    }
+
+    func testDoneLengthCountsKeptParts() {
+        launch(["--studio=kinds", "--recording-done"])
+        // 0:08.5 to 0:31 and 0:34.5 to 1:27 are kept, with the speech between two parts of the song: 1:15 of 1:42.
+        XCTAssertTrue(element("rec-done-length").waitForExistence(timeout: 3))
+        XCTAssertEqual(element("rec-done-length").label, "1:15")
+        XCTAssertTrue(app.buttons["rec-keep"].label == "Keep recording")
+    }
 }

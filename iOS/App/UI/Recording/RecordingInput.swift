@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The Input button's sheet: the microphone, its gain and level, Monitor, Voice isolation and Pre-roll.
+/// The Input button's sheet: the microphone, its gain and level, how readily silence, noise and speech are heard,
+/// Monitor, Voice isolation and Pre-roll.
 struct RecordingInputSheet: View {
     let studio: RecordingStudio
     @Environment(\.dismiss) private var dismiss
@@ -35,6 +36,11 @@ struct RecordingInputSheet: View {
                         LevelMeter(studio: studio)
                             .frame(width: 150)
                     }
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Sensitivity")
+                        SensitivityBars(studio: studio)
+                    }
+                    .padding(.vertical, 4)
                     Toggle(isOn: monitor) {
                         HStack(spacing: 8) {
                             Text("Monitor")
@@ -77,7 +83,9 @@ struct RecordingInputSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        // Tall enough for every row with the Sensitivity bars, and low enough that the kind heard now stays in view
+        // at the top of the field.
+        .presentationDetents([.height(640), .large])
         .presentationBackground(Theme.background)
         .presentationDragIndicator(.visible)
     }

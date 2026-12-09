@@ -2,12 +2,15 @@ import Foundation
 import Observation
 
 /// The recording screen's engine without a microphone, for UI tests and screenshots (`--mock`). It keeps the clock,
-/// the lanes, the takes and the list as `LiveRecordingStudio` does, and makes up the sound: a song-like level with a
-/// beat at 92 BPM, different for each lane.
+/// the lanes, the takes and the list as `LiveRecordingStudio` does, and makes up the sound: talk, pauses, noise and a
+/// song-like level with a beat at 92 BPM, different for each lane, with what the classifier would hear in it
+/// (MockRecordingStudio+Sound.swift).
 ///
 /// `--studio=<state>` opens the mock in a state for screenshots: `recording` (a new recording, recording),
 /// `paused` (a 1:42 first take, paused at 0:52), `lanes` (a first take and two overdubs), `takes` (three takes over a
-/// loop), `tuner` (paused with an A held 6 cents flat), `clip` (recording, clipping), `empty` (no recordings).
+/// loop), `tuner` (paused with an A held 6 cents flat), `clip` (recording, clipping), `empty` (no recordings), `kinds`
+/// (the paused first take with a part of speech kept and the last part of music left out). `--hearing=speech` holds
+/// the kind heard now on one kind.
 @MainActor @Observable
 final class MockRecordingStudio: RecordingStudio {
     private(set) var recordingID: String?
@@ -20,7 +23,8 @@ final class MockRecordingStudio: RecordingStudio {
     var loop: ClosedRange<TimeInterval>?
     private(set) var key: String?
     private(set) var bpm: Double?
-    private(set) var unsaved = false
+    /// Set by the sound kinds' edits too (MockRecordingStudio+Sound.swift).
+    var unsaved = false
     private(set) var failure: StudioFailure?
     var trim: ClosedRange<TimeInterval>?
     private(set) var recordings: [StudioRecording] = []
@@ -31,19 +35,28 @@ final class MockRecordingStudio: RecordingStudio {
     private(set) var canMonitor = false
     var voiceIsolation = false
     var preRoll: TimeInterval = 2
+    /// What each lane keeps or leaves out on top of what was heard, as the taps and edge drags left it.
+    var laneEdits: [UUID: [RecordingAnalysis.Edit]] = [:]
+    /// The recording's sensitivity, kept for the next recording.
+    var tuning = RecordingSensitivity()
+    private(set) var hearing: SoundKind?
+    private(set) var marks: [SoundKind: Double] = [:]
 
     // The clock: the playhead was at `anchor` when `since` was.
     @ObservationIgnored private var anchor: TimeInterval = 0
     @ObservationIgnored private var since = Date()
     @ObservationIgnored private var storedDuration: TimeInterval = 0
     /// The lane being recorded and where its recording started.
-    @ObservationIgnored private var active: (lane: UUID, from: TimeInterval, takes: UUID?)?
-    @ObservationIgnored private var seeds: [UUID: Double] = [:]
+    @ObservationIgnored private(set) var active: (lane: UUID, from: TimeInterval, takes: UUID?)?
+    /// Which made-up sound each lane has, and where in the recording that sound starts.
+    @ObservationIgnored private(set) var seeds: [UUID: Double] = [:]
+    @ObservationIgnored private(set) var origins: [UUID: TimeInterval] = [:]
     @ObservationIgnored private var deletedLane: (lane: StudioLane, index: Int)?
     @ObservationIgnored private var deletedRecording: (recording: StudioRecording, index: Int)?
-    @ObservationIgnored private var heldNote = false
+    @ObservationIgnored private(set) var heldNote = false
     @ObservationIgnored private var clips = false
     @ObservationIgnored private var tick: Task<Void, Never>?
+    @ObservationIgnored private var listening: Task<Void, Never>?
 
     static let bpmBeat = 60.0 / 92
 
@@ -52,10 +65,16 @@ final class MockRecordingStudio: RecordingStudio {
         switch scenario {
         case "empty":
             recordings = []
-        case "paused", "tuner":
+        case "paused", "tuner", "kinds":
             openSample(length: 102)
             anchor = 52
             heldNote = scenario == "tuner"
+            if scenario == "kinds", let lane = lanes.first?.id {
+                // The speech between two parts of the song kept, and the last part of the song left out.
+                togglePart(of: lane, at: 58.5)
+                togglePart(of: lane, at: 95)
+                unsaved = false
+            }
         case "lanes":
             openSample(length: 102)
             addLane("Overdub 1", 24 ... 68, seed: 3)
@@ -74,6 +93,20 @@ final class MockRecordingStudio: RecordingStudio {
             record()
         default:
             break
+        }
+        listen()
+    }
+
+    /// The kind heard now and its marks, four times a second, as the classifier's windows come in.
+    private func listen() {
+        listening = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self else { return }
+                let heard = heardNow()
+                if heard.kind != hearing { hearing = heard.kind }
+                if heard.marks != marks { marks = heard.marks }
+            }
         }
     }
 
@@ -119,14 +152,14 @@ final class MockRecordingStudio: RecordingStudio {
             if t > end { return -1 }
             var peak = 0.0
             for lane in shown where spans(of: lane).contains(where: { $0.contains(t) }) {
-                peak = max(peak, Self.amplitude(t, seed: seeds[lane.id] ?? 1) * Double(min(1, lane.volume)))
+                peak = max(peak, sound(of: lane.id, at: t) * Double(min(1, lane.volume)))
             }
             return Float(peak)
         }
     }
 
     /// The lane's spans, with the one being recorded grown to the playhead.
-    private func spans(of lane: StudioLane) -> [ClosedRange<TimeInterval>] {
+    func spans(of lane: StudioLane) -> [ClosedRange<TimeInterval>] {
         guard let active, active.lane == lane.id, state == .recording else { return lane.spans }
         return lane.spans + [active.from ... max(active.from, position)]
     }
@@ -146,6 +179,7 @@ final class MockRecordingStudio: RecordingStudio {
         anchor = 0
         storedDuration = 0
         selectedLane = nil
+        laneEdits = [:]
         unsaved = true
     }
 
@@ -183,6 +217,7 @@ final class MockRecordingStudio: RecordingStudio {
         } else {
             lane = selectedLane ?? lanes[0].id
         }
+        if origins[lane] == nil { origins[lane] = start }
         var group: UUID?
         if let loop {
             let takes = StudioTakes(id: UUID(), lane: lane, range: loop, count: 1, chosen: 0)
@@ -330,7 +365,10 @@ final class MockRecordingStudio: RecordingStudio {
         takes = []
         let file = Library.folder.appendingPathComponent("Recordings/\(name).m4a")
         let id = recordingID ?? UUID().uuidString
-        let saved = StudioRecording(id: id, name: name, key: key, bpm: bpm, duration: trim.map { $0.upperBound - $0.lowerBound } ?? storedDuration,
+        // Only the kept parts are saved, or the whole trim when no lane keeps a part.
+        let kept = kept
+        let length = kept.isEmpty ? trim.map { $0.upperBound - $0.lowerBound } ?? storedDuration : kept.reduce(0) { $0 + $1.upperBound - $1.lowerBound }
+        let saved = StudioRecording(id: id, name: name, key: key, bpm: bpm, duration: length,
                                     date: Date(), unsaved: false, file: file, peaks: Self.rowPeaks(seed: 1))
         recordings.removeAll { $0.id == id }
         recordings.insert(saved, at: 0)
@@ -344,6 +382,7 @@ final class MockRecordingStudio: RecordingStudio {
         recordingID = nil
         lanes = []
         takes = []
+        laneEdits = [:]
         storedDuration = 0
         anchor = 0
         unsaved = false
@@ -385,6 +424,7 @@ final class MockRecordingStudio: RecordingStudio {
         bpm = 92
         lanes = []
         takes = []
+        laneEdits = [:]
         storedDuration = length
         addLane("First take", 0 ... length, seed: 1, fresh: false)
         unsaved = false
@@ -394,13 +434,14 @@ final class MockRecordingStudio: RecordingStudio {
     private func addLane(_ name: String, _ span: ClosedRange<TimeInterval>?, seed: Double, fresh: Bool = true) -> UUID {
         let id = UUID()
         seeds[id] = seed
+        if let span { origins[id] = span.lowerBound }
         lanes.append(StudioLane(id: id, name: name, volume: 1, spans: span.map { [$0] } ?? [], fresh: fresh ? span.map { [$0] } ?? [] : []))
         if selectedLane == nil { selectedLane = id }
         if let span { storedDuration = max(storedDuration, span.upperBound) }
         return id
     }
 
-    private func merge(_ spans: [ClosedRange<TimeInterval>]) -> [ClosedRange<TimeInterval>] {
+    func merge(_ spans: [ClosedRange<TimeInterval>]) -> [ClosedRange<TimeInterval>] {
         var out: [ClosedRange<TimeInterval>] = []
         for span in spans.sorted(by: { $0.lowerBound < $1.lowerBound }) {
             if let last = out.last, span.lowerBound <= last.upperBound + 0.01 {
