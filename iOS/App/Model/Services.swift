@@ -256,6 +256,15 @@ protocol MacService: AnyObject {
     func isKept(_ song: Song) -> Bool
     /// The cached copy of a Mac song, if it was copied before.
     func cachedFile(for song: Song) -> URL?
+    /// The folder of a Mac's last listing that is also its Synced folder: empty when none is, nil when the Mac doesn't
+    /// say, as an older Mac doesn't.
+    func syncedRoot(of macID: String) -> String?
+    /// Delete: the current Mac moves its songs among `songs` to its Trash, and the files of its Synced folder at the
+    /// paths of the iPhone songs among them. Gives the paths that the Mac moved or had no file at.
+    func trash(_ songs: [Song]) async throws -> [String]
+    /// Remove on a folder: the current Mac stops listing the songs of one of its folders, by its name in the listing.
+    /// No file is deleted.
+    func unshare(root: String) async throws
     var onChange: (() -> Void)? { get set }
 }
 

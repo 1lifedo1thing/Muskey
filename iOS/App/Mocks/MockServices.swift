@@ -40,7 +40,25 @@ enum MockServices {
             model.dockOpen = true
         default: break
         }
+        if ProcessInfo.processInfo.arguments.contains("--synced-folder") { syncedFolder(model) }
         return model
+    }
+
+    /// `--synced-folder` stands for a Mac whose Synced folder is one of its folders too, numbered Music 2 since another
+    /// one is named Music. It lists a copy of every iPhone song at the same path, as after a sync.
+    static func syncedFolder(_ model: AppModel) {
+        guard let mac = model.mac as? MockMac else { return }
+        mac.synced = "Music 2"
+        model.settings.syncedFolder = "Music"
+        let copies = model.library.localSongs.map { song -> Song in
+            var copy = song
+            let path = "Music 2/" + (song.source.path ?? "")
+            copy.id = "mac:mock:" + path
+            copy.source = .mac(macID: "mock", songID: path)
+            return copy
+        }
+        model.library.macSongs += copies
+        mac.songList = model.library.macSongs
     }
 
     /// `--live-engine` plays the mock songs' files with the real engine, muted, to check what follows the sound (the
@@ -459,6 +477,42 @@ final class MockMac: MacService {
         onChange?()
     }
     func isKept(_ song: Song) -> Bool { kept.contains(song.id) }
+
+    /// The Studio Mac's folder that is its Synced folder, set by `--synced-folder`.
+    var synced: String?
+    /// What Delete and Remove asked of the Studio Mac, for tests to read in the probe.
+    private(set) var trashed: [String] = []
+    private(set) var unshared: [String] = []
+
+    func syncedRoot(of macID: String) -> String? { macID == "mock" ? synced ?? "" : nil }
+
+    /// `--fail=trash` stands for a Mac that refuses to delete, and `--mac-offline` for one that doesn't answer.
+    func trash(_ songs: [Song]) async throws -> [String] {
+        try await request()
+        try await Task.sleep(for: .milliseconds(500))
+        if MockServices.failing.contains("trash") { throw MacLink.Failure.mac("The Mac refused to delete those songs") }
+        // The Mac's songs go, and with a Synced folder the Mac's copies of the iPhone songs.
+        var gone = Set(songs.compactMap { song -> String? in
+            guard case let .mac(_, path) = song.source else { return nil }
+            return path
+        })
+        if let synced { for song in songs where song.isLocal { gone.insert("\(synced)/\(song.source.path ?? "")") } }
+        trashed += songs.map(\.title)
+        songList = (songList ?? MockServices.songs.filter { !$0.isLocal }).filter { !gone.contains($0.source.path ?? "") }
+        onChange?()
+        return songs.compactMap(\.source.path)
+    }
+
+    /// `--fail=unshare` stands for a Mac that doesn't take the folder out of its list.
+    func unshare(root: String) async throws {
+        try await request()
+        try await Task.sleep(for: .milliseconds(500))
+        if MockServices.failing.contains("unshare") { throw MacLink.Failure.mac("No folder of that name") }
+        unshared.append(root)
+        songList = (songList ?? MockServices.songs.filter { !$0.isLocal }).filter { Library.macRoot(of: $0) != root }
+        onChange?()
+    }
+
     /// A kept song has its copy on the iPhone too.
     func cachedFile(for song: Song) -> URL? {
         cached.contains(song.id) || kept.contains(song.id) ? URL(fileURLWithPath: "/mock/cache/" + (song.source.path ?? song.id)) : nil

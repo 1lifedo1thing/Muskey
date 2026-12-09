@@ -439,16 +439,156 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertFalse(app.buttons["row-retry"].waitForExistence(timeout: 1))
     }
 
-    func testSwipeLeftRemovesWithUndo() {
+    // MARK: Hide and delete
+
+    func testSwipeLeftHidesWithUndo() {
         launch("songs")
         openAlbum("Low Tide")
-        swipeAndTap(reveal(app.buttons["album.Glass Orchard"]), right: false, action: "Remove")
-        XCTAssertTrue(app.staticTexts["Removed"].waitForExistence(timeout: 3))
-        waitForProbe("local=5")
-        shot("removed")
+        reveal(app.buttons["album.Glass Orchard"]).swipeLeft()
+        let hide = app.buttons["Hide"]
+        XCTAssertTrue(hide.waitForExistence(timeout: 2))
+        shot("swipe-actions")
+        hide.tap()
+        XCTAssertTrue(app.staticTexts["Hidden"].waitForExistence(timeout: 3))
+        waitForProbe("hidden=1")
+        XCTAssertFalse(app.buttons["album.Glass Orchard"].exists)
+        shot("hidden-pill")
         app.buttons["Undo"].tap()
-        waitForProbe("local=6")
+        waitForProbe("hidden=0")
         XCTAssertTrue(app.buttons["album.Glass Orchard"].waitForExistence(timeout: 3))
+        waitForProbe("local=6")
+    }
+
+    /// An album hidden from its heading's More menu is listed in Settings > Hidden, and Show brings it back.
+    func testHiddenListInSettings() {
+        launch("songs")
+        openAlbum("Quiet Engines")
+        reveal(app.buttons["album-more"]).tap()
+        XCTAssertTrue(app.buttons["Hide Album"].waitForExistence(timeout: 2))
+        shot("album-more-menu")
+        app.buttons["Hide Album"].tap()
+        waitForProbe("hidden=1")
+        XCTAssertFalse(app.buttons["album-tile.Quiet Engines"].waitForExistence(timeout: 1))
+        openSettings()
+        let show = app.buttons["hidden-show.Quiet Engines"]
+        var n = 0
+        while !(show.exists && show.isHittable), n < 8 {
+            app.collectionViews.firstMatch.swipeUp(velocity: .slow)
+            n += 1
+        }
+        XCTAssertTrue(show.exists)
+        XCTAssertTrue(app.staticTexts["Album · Mira Os"].exists)
+        shot("settings-hidden")
+        show.tap()
+        waitForProbe("hidden=0")
+        XCTAssertFalse(show.waitForExistence(timeout: 1))
+        app.buttons["Close"].tap()
+        XCTAssertTrue(reveal(app.buttons["album-tile.Quiet Engines"]).exists)
+    }
+
+    func testDeleteAsksFirst() {
+        launch("songs")
+        openAlbum("Low Tide")
+        swipeAndTap(reveal(app.buttons["album.Glass Orchard"]), right: false, action: "Delete")
+        let delete = app.buttons["Delete Song"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Delete “Glass Orchard”?"].exists)
+        XCTAssertTrue(app.staticTexts["1 song on iPhone."].exists)
+        shot("delete-song-dialog")
+        // The dialog is a popover here, with no Cancel button: a tap outside it cancels.
+        if app.buttons["Cancel"].exists { app.buttons["Cancel"].firstMatch.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.25)).tap() }
+        XCTAssertTrue(delete.waitForNonExistence(timeout: 3))
+        waitForProbe("local=6")
+        XCTAssertTrue(app.buttons["album.Glass Orchard"].exists)
+        swipeAndTap(reveal(app.buttons["album.Glass Orchard"]), right: false, action: "Delete")
+        XCTAssertTrue(delete.waitForExistence(timeout: 3))
+        delete.tap()
+        XCTAssertTrue(app.staticTexts["1 song deleted"].waitForExistence(timeout: 3))
+        waitForProbe("local=5")
+        XCTAssertFalse(app.buttons["album.Glass Orchard"].exists)
+    }
+
+    /// With a Synced folder, the Mac's copies of the iPhone songs are a single iPhone row in Folders, and deleting an
+    /// album deletes them on the Mac too.
+    func testSyncedFolderIsOneRowAndDeletesOnBoth() {
+        launch("songs", ["--synced-folder"])
+        waitForProbe("macsongs=9|")
+        XCTAssertTrue(reveal(app.buttons["folder.iPhone"]).exists)
+        XCTAssertTrue(app.buttons["folder.Music"].exists)
+        XCTAssertFalse(app.buttons["folder.Music 2"].exists)
+        shot("folders-synced")
+        reveal(app.buttons["folder.iPhone"], up: false)
+        openAlbum("Low Tide")
+        reveal(app.buttons["album-more"]).tap()
+        app.buttons["Delete Album"].tap()
+        let delete = app.buttons["Delete 4 Songs"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["4 songs on iPhone and Studio Mac. Studio Mac moves its copies to the Trash."].exists)
+        shot("delete-album-dialog")
+        delete.tap()
+        XCTAssertTrue(app.staticTexts["4 songs deleted"].waitForExistence(timeout: 4))
+        waitForProbe("local=2|macsongs=5|")
+        XCTAssertFalse(app.buttons["album-tile.Low Tide"].exists)
+    }
+
+    func testDeleteWhileTheMacIsAwaySaysNotReachable() {
+        launch("songs", ["--mac-offline"])
+        openAlbum("Field Notes")
+        let row = reveal(app.buttons["album.Copper Sky"])
+        swipeAndTap(row, right: false, action: "Delete")
+        let delete = app.buttons["Delete Song"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["1 song on Studio Mac. Studio Mac moves it to the Trash."].exists)
+        delete.tap()
+        XCTAssertTrue(waitForLabel(row, "Not reachable"), row.label)
+        XCTAssertTrue(app.buttons["row-retry"].exists)
+        waitForProbe("macsongs=3|")
+        shot("delete-not-reachable")
+    }
+
+    func testDeleteAlbumThatTheMacRefusesShowsOnTheHeading() {
+        launch("songs", ["--fail=trash"])
+        openAlbum("Field Notes")
+        reveal(app.buttons["album-more"]).tap()
+        app.buttons["Delete Album"].tap()
+        let delete = app.buttons["Delete 3 Songs"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 3))
+        delete.tap()
+        let pill = app.descendants(matching: .any)["control-failure"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 4))
+        XCTAssertTrue(pill.label.contains("Delete failed"), pill.label)
+        XCTAssertTrue(app.buttons["control-retry"].exists)
+        shot("delete-failed-heading")
+        app.buttons["control-dismiss"].tap()
+        XCTAssertTrue(app.buttons["album-more"].waitForExistence(timeout: 2))
+        waitForProbe("macsongs=3|")
+    }
+
+    func testRemoveMacFolderAsksFirst() {
+        launch("songs")
+        let row = reveal(app.buttons["folder.Music"])
+        swipeAndTap(row, right: false, action: "Remove")
+        let remove = app.buttons["Remove Folder"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Remove “Music”?"].exists)
+        XCTAssertTrue(app.staticTexts["Studio Mac stops sharing this folder. Its 3 songs stay on Studio Mac."].exists)
+        shot("remove-folder-dialog")
+        remove.tap()
+        XCTAssertTrue(app.staticTexts["Folder removed"].waitForExistence(timeout: 4))
+        waitForProbe("macsongs=0|")
+        XCTAssertFalse(app.buttons["folder.Music"].exists)
+        XCTAssertTrue(app.buttons["folder.iPhone"].exists)
+    }
+
+    func testHideMacFolder() {
+        launch("songs")
+        swipeAndTap(reveal(app.buttons["folder.Music"]), right: false, action: "Hide")
+        waitForProbe("hidden=1")
+        XCTAssertFalse(app.buttons["folder.Music"].waitForExistence(timeout: 1))
+        XCTAssertFalse(app.buttons["album-tile.Field Notes"].exists)
+        app.buttons["Undo"].tap()
+        waitForProbe("hidden=0")
+        XCTAssertTrue(reveal(app.buttons["folder.Music"]).exists)
     }
 
     func testQueueButtonQueuesTheOpenAlbum() {

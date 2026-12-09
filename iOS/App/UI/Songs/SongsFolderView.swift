@@ -67,7 +67,7 @@ struct SongsFolderView: View {
                             }
                         }
                     } header: {
-                        if let name = group.name { SongsHeader(name) }
+                        if let name = group.name { SongsFolderHeading(name: name, place: group.id + "/", folder: folder, state: state) }
                     }
                 }
             }
@@ -106,6 +106,49 @@ struct SongsFolderView: View {
             items.append(.song(song))
         }
         return items
+    }
+}
+
+/// The heading of a folder inside the opened one, with the More menu that hides or deletes the folder and everything in
+/// it. A Delete that failed shows its red pill here in place of the menu.
+private struct SongsFolderHeading: View {
+    /// The folder's path inside the opened one, like "Ada Vale › Low Tide".
+    let name: String
+    /// The folder's place, as `HiddenSet.place` writes it.
+    let place: String
+    let folder: FolderRef
+    let state: SongsState
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let control = SongsControl.folder(place)
+        SongsHeader(name) {
+            if let failure = state.controlFailures[control] {
+                SongsControlFailure(failure: failure) { state.clearFailure(control) }
+            } else if state.working.contains(control) {
+                ProgressView().controlSize(.small)
+            } else {
+                SongsMoreMenu {
+                    Button { state.hide(hidden) } label: { Label("Hide Folder", systemImage: "eye.slash") }
+                    Button(role: .destructive) {
+                        let songs = model.library.songs(in: folder).filter { HiddenSet.place(of: $0)?.hasPrefix(place) == true }
+                        state.askDelete(songs, name: shortName, from: control)
+                    } label: { Label("Delete Folder", systemImage: "trash") }
+                }
+                .accessibilityIdentifier("folder-more.\(name)")
+            }
+        }
+        .textCase(nil)
+    }
+
+    private var shortName: String { name.components(separatedBy: " › ").last ?? name }
+
+    /// The folder as Settings > Hidden lists it: by its path from the top of the Mac's folder, and where it is.
+    private var hidden: HiddenItem {
+        switch folder {
+        case .iPhone: .folder(place, name: name, mac: "iPhone")
+        case let .mac(macID, root): .folder(place, name: "\(root) › \(name)", mac: state.macName(macID))
+        }
     }
 }
 

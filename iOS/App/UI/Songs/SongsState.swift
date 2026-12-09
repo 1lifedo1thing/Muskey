@@ -9,15 +9,42 @@ enum FolderRef: Hashable {
     case mac(macID: String, root: String)
 }
 
-/// A pill at the bottom of the songs face after an action that can't be seen otherwise: a removal with Undo, a queued
+/// A pill at the bottom of the songs face after an action that can't be seen otherwise: Hidden with Undo, a queued
 /// album.
 struct SongsToast: Identifiable {
     let id = UUID()
     var text: String
     var actionLabel: String?
     var action: (@MainActor () -> Void)?
-    /// Runs once the pill goes away without its action, like deleting a removed file for good.
+    /// Runs once the pill goes away without its action.
     var expire: (@MainActor () -> Void)?
+}
+
+/// A control that Delete or Remove was used from, which shows the red pill when the Mac doesn't do it: a song row, the
+/// open album's heading for the album or its artist, a folder's heading, or a folder row of the Folders section. Folders
+/// go by their place, as `HiddenSet.place` writes it.
+enum SongsControl: Hashable {
+    case song(String)
+    case album(String)
+    case artist(String)
+    case folder(String)
+    case root(String)
+}
+
+/// A Delete that waits for its dialog: the songs, the name that the dialog asks about, and the control it came from.
+struct PendingDelete: Identifiable {
+    let id = UUID()
+    var name: String
+    var songs: [Song]
+    var control: SongsControl
+}
+
+/// A Remove of a Mac's folder that waits for its dialog.
+struct PendingUnshare: Identifiable {
+    let id = UUID()
+    var macID: String
+    var root: String
+    var count: Int
 }
 
 /// A pasted link that the Mac or the iPhone downloads.
@@ -99,6 +126,12 @@ final class SongsState {
     /// The Mac whose Not reachable or Pair again pill was dismissed, until it answers again.
     var dismissedUnreachable: String?
     var failedModels: Set<ModelKind> = []
+    var pendingDelete: PendingDelete?
+    var pendingUnshare: PendingUnshare?
+    /// Deletes and Removes that wait for the Mac, by the control they came from, which shows a spinner meanwhile.
+    var working: Set<SongsControl> = []
+    /// Headings and folder rows whose Delete or Remove failed. A song row's failure is in `rowFailures`.
+    var controlFailures: [SongsControl: SongsRowFailure] = [:]
     var version = 0
     var showSettings = false
     var showPairing = false
@@ -391,37 +424,165 @@ final class SongsState {
         if gone { Task { await loadMacSongs() } }
     }
 
-    /// Removes an iPhone song (swipe left). The file waits in a temporary folder while the Removed pill shows, so
-    /// Undo puts it back, and is deleted for good once the pill goes away.
-    func remove(_ song: Song) {
-        guard case let .local(path) = song.source else { return }
+    // MARK: Hide
+
+    /// Leaves a song, an album, an artist or a folder out of the songs face and CarPlay. Nothing is deleted and the
+    /// sync goes on. The hidden songs leave the Queue, and Undo on the Hidden pill puts both back.
+    func hide(_ item: HiddenItem) {
         Haptics.tap()
-        let fm = FileManager.default
-        let file = Library.folder.appendingPathComponent(path)
-        let holder = fm.temporaryDirectory.appendingPathComponent("Removed/\(UUID().uuidString)", isDirectory: true)
-        let held = holder.appendingPathComponent(file.lastPathComponent)
-        try? fm.createDirectory(at: holder, withIntermediateDirectories: true)
-        let moved = (try? fm.moveItem(at: file, to: held)) != nil
-        let index = library.localSongs.firstIndex { $0.id == song.id }
         let queueBefore = library.queueIDs
-        library.localSongs.removeAll { $0.id == song.id }
-        library.queueIDs.removeAll { $0 == song.id }
-        if expandedAlbumID == song.albumID, library.album(id: song.albumID) == nil { expandedAlbumID = nil }
-        show(SongsToast(text: "Removed", actionLabel: "Undo", action: { [weak self] in
+        model.hide(item)
+        let hidden = library.hidden
+        let queue = library.queueIDs.filter { id in !(library.song(id: id).map(hidden.hides) ?? false) }
+        if queue != library.queueIDs { library.queueIDs = queue }
+        closeWhatLeft()
+        show(SongsToast(text: "Hidden", actionLabel: "Undo", action: { [weak self] in
             guard let self else { return }
-            if moved {
-                try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? fm.moveItem(at: held, to: file)
-            }
-            try? fm.removeItem(at: holder)
-            if !library.localSongs.contains(where: { $0.id == song.id }) {
-                library.localSongs.insert(song, at: min(index ?? 0, library.localSongs.count))
-            }
+            model.unhide(item)
             library.queueIDs = queueBefore
             Haptics.tap()
-        }, expire: {
-            try? fm.removeItem(at: holder)
         }))
+    }
+
+    /// Show in Settings > Hidden.
+    func unhide(_ item: HiddenItem) {
+        Haptics.tap()
+        model.unhide(item)
+    }
+
+    /// The open album, and the folders open on top of the face, close once nothing of them shows anymore.
+    private func closeWhatLeft() {
+        if let id = expandedAlbumID, library.album(id: id) == nil { expandedAlbumID = nil }
+        let open = path.filter { !library.songs(in: $0).isEmpty || $0 == .iPhone && !library.hidesIPhone }
+        if open != path { path = open }
+    }
+
+    // MARK: Delete
+
+    /// The current Mac syncs its Synced folder with the iPhone's Muskey folder, so deleting an iPhone song moves the
+    /// Mac's copy to the Mac's Trash too.
+    private var syncsWithMac: Bool {
+        model.settings.syncedFolder?.isEmpty == false && model.mac?.current != nil
+    }
+
+    private static func onMac(_ song: Song) -> Bool {
+        if case .mac = song.source { return true }
+        return false
+    }
+
+    /// The Mac whose files a Delete moves to its Trash, if any, and whether it deletes files on the iPhone.
+    func places(of songs: [Song]) -> (iPhone: Bool, mac: String?) {
+        let iPhone = songs.contains(where: \.isLocal)
+        let mac = songs.contains(where: Self.onMac) || iPhone && syncsWithMac ? model.mac?.current?.name : nil
+        return (iPhone, mac)
+    }
+
+    /// The words under the Delete dialog's title: how many songs, where they are, and where the Mac's files go.
+    static func deleteMessage(count: Int, iPhone: Bool, mac: String?) -> String {
+        let songs = count == 1 ? "1 song" : "\(spacedCount(count)) songs"
+        guard let mac else { return "\(songs) on iPhone." }
+        guard iPhone else { return "\(songs) on \(mac). \(mac) moves \(count == 1 ? "it" : "them") to the Trash." }
+        return "\(songs) on iPhone and \(mac). \(mac) moves its copies to the Trash."
+    }
+
+    static func deleteButton(count: Int) -> String {
+        count == 1 ? "Delete Song" : "Delete \(spacedCount(count)) Songs"
+    }
+
+    /// Delete on a row, a heading or a folder: the dialog asks first.
+    func askDelete(_ songs: [Song], name: String, from control: SongsControl) {
+        let songs = songs.filter { $0.isLocal || Self.onMac($0) }
+        guard !songs.isEmpty else { return }
+        Haptics.tick()
+        pendingDelete = PendingDelete(name: name, songs: songs, control: control)
+    }
+
+    /// The Delete of the dialog. The Mac moves its files to its Trash first: its songs, and its copies of the iPhone
+    /// songs in its Synced folder. Only once it did are the iPhone's files deleted, so a Mac that doesn't answer leaves
+    /// everything as it was, with Not reachable and Retry on the control that was used.
+    func delete(_ pending: PendingDelete) {
+        if pendingDelete?.id == pending.id { pendingDelete = nil }
+        let control = pending.control
+        clearFailure(control)
+        Haptics.tap()
+        let songs = pending.songs
+        let local = songs.filter(\.isLocal)
+        let fromMac = songs.filter(Self.onMac)
+        let syncs = syncsWithMac
+        Task {
+            var copies: [Song] = []
+            if let mac = model.mac, !fromMac.isEmpty || syncs && !local.isEmpty {
+                working.insert(control)
+                if syncs, let macID = mac.current?.id, let root = model.syncedRoot(macID: macID) {
+                    copies = library.syncedCopies(of: local, macID: macID, synced: root)
+                }
+                do {
+                    _ = try await mac.trash(syncs ? songs : fromMac)
+                } catch {
+                    working.remove(control)
+                    failed(control, error, fallback: .deleteFailed) { [weak self] in self?.delete(pending) }
+                    return
+                }
+                working.remove(control)
+            }
+            let fm = FileManager.default
+            for song in local {
+                if case let .local(path) = song.source { try? fm.removeItem(at: Library.folder.appendingPathComponent(path)) }
+            }
+            let gone = Set(songs.map(\.id) + copies.map(\.id))
+            if !local.isEmpty { library.localSongs.removeAll { gone.contains($0.id) } }
+            if !fromMac.isEmpty || !copies.isEmpty { library.macSongs.removeAll { gone.contains($0.id) } }
+            let queue = library.queueIDs.filter { !gone.contains($0) }
+            if queue != library.queueIDs { library.queueIDs = queue }
+            closeWhatLeft()
+            show(SongsToast(text: songs.count == 1 ? "1 song deleted" : "\(spacedCount(songs.count)) songs deleted"))
+            if !fromMac.isEmpty || syncs && !local.isEmpty { await loadMacSongs() }
+        }
+    }
+
+    // MARK: Remove a Mac's folder
+
+    func askUnshare(macID: String, root: String, count: Int) {
+        Haptics.tick()
+        pendingUnshare = PendingUnshare(macID: macID, root: root, count: count)
+    }
+
+    /// The Remove of the dialog: the Mac takes the folder out of its Settings > Remote, and its songs leave the iPhone's
+    /// list. No file is deleted.
+    func unshare(_ pending: PendingUnshare) {
+        if pendingUnshare?.id == pending.id { pendingUnshare = nil }
+        guard let mac = model.mac else { return }
+        let folder = FolderRef.mac(macID: pending.macID, root: pending.root)
+        let control = SongsControl.root(HiddenSet.place(of: folder))
+        clearFailure(control)
+        working.insert(control)
+        Haptics.tap()
+        Task {
+            do {
+                try await mac.unshare(root: pending.root)
+            } catch {
+                working.remove(control)
+                failed(control, error, fallback: .removeFailed) { [weak self] in self?.unshare(pending) }
+                return
+            }
+            working.remove(control)
+            library.macSongs.removeAll { $0.macID == pending.macID && Library.macRoot(of: $0) == pending.root }
+            closeWhatLeft()
+            show(SongsToast(text: "Folder removed"))
+            await loadMacSongs()
+        }
+    }
+
+    /// The red pill on the control that a Delete or a Remove came from, with Retry, which does it again without asking.
+    private func failed(_ control: SongsControl, _ error: Error, fallback: SongsFailure, retry: @escaping @MainActor () -> Void) {
+        let pill = SongsFailure.of(error) ?? fallback
+        if pill == .pairAgain { macFailure = .pairAgain }
+        let failure = SongsRowFailure(pill: pill, retry: pill == .pairAgain ? nil : retry)
+        if case let .song(id) = control { rowFailures[id] = failure } else { controlFailures[control] = failure }
+    }
+
+    func clearFailure(_ control: SongsControl) {
+        if case let .song(id) = control { rowFailures[id] = nil } else { controlFailures[control] = nil }
     }
 
     // MARK: Pills

@@ -63,6 +63,17 @@ enum MacWire {
         /// Files whose tags the Mac hasn't read yet.
         var pending: Int
         var full: Bool
+        /// The folder that is also the Mac's Synced folder, empty when none is. Missing from Macs too old to say.
+        var synced: String?
+    }
+
+    /// `POST /api/library/trash`: what the Mac did with each path that the iPhone sent, songs of its folders and files
+    /// of its Synced folder.
+    struct Trashed: Codable, Equatable, Sendable {
+        var moved: [String]
+        var synced: [String]
+        var missing: [String]
+        var refused: [String]
     }
 
     struct LibrarySong: Codable, Equatable, Sendable {

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The gear's sheet: Macs, Synced folder, Mac songs, Song title, Models, My voice and Lyrics in the car.
+/// The gear's sheet: Macs, Synced folder, Mac songs, Hidden, Song title, Models, My voice and Lyrics in the car.
 struct SettingsSheet: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
@@ -30,6 +30,7 @@ struct SettingsSheet: View {
                 } header: {
                     SongsHeader("Mac songs")
                 }
+                hiddenSection
                 Section {
                     SongTitleTiles(selection: $settings.songTitle)
                         .listRowInsets(EdgeInsets())
@@ -228,6 +229,28 @@ struct SettingsSheet: View {
         return "\(name) on \(mac)"
     }
 
+    // MARK: Hidden
+
+    /// What the songs face and CarPlay leave out, newest first, while anything is hidden. Show, or a swipe left, puts
+    /// it back.
+    @ViewBuilder private var hiddenSection: some View {
+        let items = Array(model.settings.hidden.reversed())
+        if !items.isEmpty {
+            Section {
+                ForEach(items) { item in
+                    SettingsHiddenRow(item: item) { state.unhide(item) }
+                        .listRowBackground(Theme.card)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button { state.unhide(item) } label: { Label("Show", systemImage: "eye") }
+                                .tint(SongsTints.keep)
+                        }
+                }
+            } header: {
+                SongsHeader("Hidden") { Pill(text: spacedCount(items.count)).accessibilityIdentifier("hidden-count") }
+            }
+        }
+    }
+
     // MARK: Models
 
     private var modelsSection: some View {
@@ -238,6 +261,58 @@ struct SettingsSheet: View {
             }
         } header: {
             SongsHeader("Models")
+        }
+    }
+}
+
+/// A hidden song, album, artist or folder: its name, what it is and where, and Show.
+private struct SettingsHiddenRow: View {
+    let item: HiddenItem
+    let show: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.muted.opacity(0.7))
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name)
+                    .font(Theme.font(16, .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                Text(detail)
+                    .font(Theme.font(13))
+                    .foregroundStyle(Theme.muted.opacity(0.8))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            SongsCapsuleButton(title: "Show", height: 28, action: show)
+                .accessibilityLabel("Show \(item.name)")
+                .accessibilityIdentifier("hidden-show.\(item.name)")
+        }
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("hidden.\(item.name)")
+    }
+
+    private var detail: String {
+        let kind = switch item.kind {
+        case .song: "Song"
+        case .album: "Album"
+        case .artist: "Artist"
+        case .folder: "Folder"
+        }
+        return [kind, item.detail].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private var icon: String {
+        switch item.kind {
+        case .song: "music.note"
+        case .album: "square.stack"
+        case .artist: "music.mic"
+        case .folder: "folder"
         }
     }
 }

@@ -67,19 +67,52 @@ extension Library {
         return songID.split(separator: "/", omittingEmptySubsequences: true).first.map(String.init)
     }
 
-    /// The current Mac's folders, by name, with their song counts.
-    func macFolders(macID: String) -> [(root: String, count: Int)] {
-        let roots = macSongs.filter { $0.macID == macID }.compactMap(Self.macRoot)
+    /// The current Mac's folders, by name, with the counts of their songs that aren't hidden. The Mac's Synced folder
+    /// (`synced`) holds the iPhone's own songs, which the iPhone row counts, so it has no row of its own, and a folder
+    /// whose songs are all hidden has none either.
+    func macFolders(macID: String, synced: String? = nil) -> [(root: String, count: Int)] {
+        let roots = macSongs.filter { $0.macID == macID && !hidden.hides($0) }.compactMap(Self.macRoot).filter { $0 != synced }
         return Dictionary(grouping: roots, by: { $0 })
             .map { (root: $0.key, count: $0.value.count) }
             .sorted { $0.root.localizedStandardCompare($1.root) == .orderedAscending }
     }
 
+    /// The songs of a folder that aren't hidden.
     func songs(in folder: FolderRef) -> [Song] {
-        switch folder {
+        let songs = switch folder {
         case .iPhone: localSongs
         case let .mac(macID, root): macSongs.filter { $0.macID == macID && Self.macRoot(of: $0) == root }
         }
+        return hidden.isEmpty ? songs : songs.filter { !hidden.hides($0) }
+    }
+
+    /// The iPhone's Muskey folder is hidden as a whole, so the iPhone row leaves the Folders section.
+    var hidesIPhone: Bool { hidden.hides(folder: .iPhone) }
+
+    /// The folder of a Mac's listing that is its Synced folder, for a Mac that doesn't name it: of the folders named
+    /// like the Synced folder ("Music", "Music 2"), the one whose songs have copies on the iPhone, most of them at least.
+    /// Two folders with the same name are numbered in the listing, so the name alone can point at the wrong one.
+    static func syncedRoot(named name: String, macSongs: [Song], localSongs: [Song]) -> String? {
+        let byRoot = Dictionary(grouping: macSongs) { macRoot(of: $0) ?? "" }
+        let candidates = byRoot.filter { root, _ in
+            root == name || (root.hasPrefix(name + " ") && Int(root.dropFirst(name.count + 1)) != nil)
+        }
+        let shares = candidates.map { root, songs in
+            (root: root, share: Double(songs.count - withoutCopies(songs, of: localSongs).count) / Double(max(1, songs.count)))
+        }
+        guard let best = shares.max(by: { $0.share < $1.share }), best.share >= 0.8 else { return nil }
+        return best.root
+    }
+
+    /// The songs of the current Mac that are the copies of iPhone songs in its Synced folder `synced`, which the sync
+    /// keeps at the same path there.
+    func syncedCopies(of songs: [Song], macID: String, synced: String) -> [Song] {
+        let paths = Set(songs.compactMap { song -> String? in
+            guard case let .local(path) = song.source else { return nil }
+            return "\(synced)/\(path)"
+        })
+        guard !paths.isEmpty else { return [] }
+        return macSongs.filter { $0.macID == macID && paths.contains($0.source.path ?? "") }
     }
 
     /// The songs of an opened folder, a section for each folder inside it, each sorted by file name like the

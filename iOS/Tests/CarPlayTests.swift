@@ -553,6 +553,15 @@ final class CarPlayTests: XCTestCase {
         try await waitFor("the new album") { homeTitles(controller).joined().contains("Open Water") }
     }
 
+    func testHiddenAlbumLeavesTheCar() async throws {
+        try await waitFor("Quiet Engines") { homeTitles(controller).joined().contains("Quiet Engines") }
+        let album = try XCTUnwrap(model.library.album(id: songs[7].albumID))
+        model.hide(.album(album))
+        try await waitFor("Quiet Engines to go") { !homeTitles(controller).joined().contains("Quiet Engines") }
+        model.unhide(.album(album))
+        try await waitFor("Quiet Engines to come back") { homeTitles(controller).joined().contains("Quiet Engines") }
+    }
+
     // MARK: Live Activity
 
     func testLiveActivityState() async throws {

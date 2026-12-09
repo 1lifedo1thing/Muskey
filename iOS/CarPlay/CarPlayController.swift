@@ -74,7 +74,7 @@ final class CarPlayController: NSObject {
         let library = model.library, settings = model.settings, player = model.player
         watchers = [
             // A Mac that stops or starts answering dims or brings back its songs that have no copy on the iPhone.
-            ChangeWatcher({ [weak self] in _ = library.localSongs; _ = library.macSongs; _ = library.recentIDs; _ = library.queueIDs; _ = self?.model.macStatuses }) { [weak self] in self?.scheduleRefresh() },
+            ChangeWatcher({ [weak self] in _ = library.localSongs; _ = library.macSongs; _ = library.hidden; _ = library.recentIDs; _ = library.queueIDs; _ = self?.model.macStatuses }) { [weak self] in self?.scheduleRefresh() },
             ChangeWatcher({ _ = settings.lyricsScreen }) { [weak self] in self?.lyricsSettingChanged() },
             ChangeWatcher({ [weak self] in _ = self?.model.lyrics }) { [weak self] in self?.lyricsChanged() },
             ChangeWatcher({ _ = player.repeatSong; _ = player.volumes; _ = player.stemsState; _ = player.separationProgress }) { [weak self] in self?.playerChanged() },

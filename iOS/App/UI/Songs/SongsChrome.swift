@@ -174,7 +174,7 @@ private struct SongsEdgePan: UIGestureRecognizerRepresentable {
     }
 }
 
-/// The pill at the bottom of the songs face: Removed with Undo, Album queued, Saved in Recordings with Play.
+/// The pill at the bottom of the songs face: Hidden with Undo, Album queued, Saved in Recordings with Play.
 struct SongsToastView: View {
     let state: SongsState
 

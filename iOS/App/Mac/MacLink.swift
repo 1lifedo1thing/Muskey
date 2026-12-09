@@ -629,6 +629,52 @@ final class MacLink: MacService {
 
     func isKept(_ song: Song) -> Bool { cache.isKept(song) }
 
+    // MARK: Delete and Remove
+
+    func syncedRoot(of macID: String) -> String? { listings[macID]?.synced }
+
+    /// The Mac moves the files to its Trash. A user asked for it, so a Mac that didn't answer the last probe is asked
+    /// too. The songs leave the listing that shows while the Mac doesn't answer, with the Mac's copies of the iPhone
+    /// songs, and their copies in the cache are deleted.
+    func trash(_ songs: [Song]) async throws -> [String] {
+        guard let mac = current else { throw Failure.noMac }
+        var paths: [String] = [], synced: [String] = []
+        for song in songs {
+            switch song.source {
+            case let .mac(macID, path) where macID == mac.id: paths.append(path)
+            case let .local(path): synced.append(path)
+            default: break
+            }
+        }
+        guard !paths.isEmpty || !synced.isEmpty else { return [] }
+        let answer: MacWire.Trashed = try await post("/api/library/trash", ["paths": paths, "synced": synced], mac: mac, asks: true)
+        let done = answer.moved + answer.synced + answer.missing
+        if done.isEmpty, !answer.refused.isEmpty { throw Failure.mac("The Mac refused to delete those songs") }
+        if var listing = listings[mac.id] {
+            var gone = Set(answer.moved + answer.missing)
+            if let root = listing.synced, !root.isEmpty {
+                for path in answer.synced + answer.missing { gone.insert("\(root)/\(path)") }
+            }
+            listing.songs.removeAll { gone.contains($0.path) }
+            keep(listing, of: mac.id)
+        }
+        for song in songs where !song.isLocal { cache.remove(song) }
+        onChange?()
+        return done
+    }
+
+    /// The Mac takes the folder out of its Settings > Remote, and its songs leave the listing.
+    func unshare(root: String) async throws {
+        guard let mac = current else { throw Failure.noMac }
+        try await post("/api/library/unshare", ["folder": root], mac: mac, asks: true)
+        if var listing = listings[mac.id] {
+            listing.songs.removeAll { $0.path.hasPrefix(root + "/") }
+            listing.folders.removeAll { $0 == root }
+            keep(listing, of: mac.id)
+        }
+        onChange?()
+    }
+
     func copy(_ song: Song, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         if let file = cache.file(for: song, touch: false) {
             progress(1)

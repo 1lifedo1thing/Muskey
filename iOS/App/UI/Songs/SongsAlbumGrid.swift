@@ -223,6 +223,8 @@ private struct SongsSleeveTile: View {
         .accessibilityAddTraits(expanded ? .isSelected : [])
         .accessibilityAction(named: expanded ? "Close songs" : "Songs") { state.toggleAlbum(album.id, row: rowID) }
         .accessibilityAction(named: "Queue") { state.queueAlbum(album) }
+        .accessibilityAction(named: "Hide album") { state.hide(.album(album)) }
+        .accessibilityAction(named: "Delete album") { state.askDelete(album.songs, name: album.title, from: .album(album.id)) }
         .accessibilityIdentifier("album-tile.\(album.title)")
     }
 
@@ -261,52 +263,128 @@ private struct SongsSleeve: View {
     }
 }
 
-/// The heading over an open album's songs: the artist, which plays all of the artist's albums on a tap, and Queue,
-/// which adds the album to the Queue.
+/// The heading over an open album's songs: the artist, which plays all of the artist's albums on a tap, Queue, which
+/// adds the album to the Queue, and the More menu, which hides or deletes the album or its artist. The sleeves keep
+/// their long press for opening the album, so these actions live here. A Delete that failed shows its red pill here in
+/// place of Queue and More.
 private struct SongsOpenAlbumHeader: View {
     let album: Album
     let state: SongsState
     @Environment(AppModel.self) private var model
 
+    private var controls: [SongsControl] { [.album(album.id), .artist(album.artist)] }
+
     var body: some View {
         HStack(spacing: 8) {
-            Button {
-                state.playArtist(album.artist)
-            } label: {
-                HStack(spacing: 6) {
-                    Text(album.artist)
-                        .font(Theme.font(13, .semibold))
-                        .foregroundStyle(Theme.muted.opacity(0.8))
-                        .lineLimit(1)
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Theme.ink)
-                        .frame(width: 22, height: 22)
-                        .background(Theme.fill, in: .circle)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Play \(album.artist)")
-            .accessibilityIdentifier("artist-play.\(album.artist)")
+            artistButton
             Spacer(minLength: 0)
-            Button {
-                state.queueAlbum(album)
-            } label: {
-                Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
-                    .font(Theme.font(12, .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .padding(.horizontal, 10)
-                    .frame(height: 26)
-                    .background(Theme.fill, in: .capsule)
-                    .contentShape(.capsule)
+            if let control = controls.first(where: { state.controlFailures[$0] != nil }), let failure = state.controlFailures[control] {
+                SongsControlFailure(failure: failure) { state.clearFailure(control) }
+            } else if controls.contains(where: state.working.contains) {
+                ProgressView().controlSize(.small)
+            } else {
+                queueButton
+                SongsMoreMenu {
+                    Button { state.hide(.album(album)) } label: { Label("Hide Album", systemImage: "eye.slash") }
+                    if !album.untagged {
+                        Button { state.hide(.artist(album.artist)) } label: { Label("Hide Artist", systemImage: "eye.slash") }
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        state.askDelete(album.songs, name: album.title, from: .album(album.id))
+                    } label: { Label("Delete Album", systemImage: "trash") }
+                    if !album.untagged {
+                        Button(role: .destructive) {
+                            state.askDelete(model.library.songs(ofArtist: album.artist), name: album.artist, from: .artist(album.artist))
+                        } label: { Label("Delete Artist", systemImage: "trash") }
+                    }
+                }
+                .accessibilityIdentifier("album-more")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Queue album")
-            .accessibilityIdentifier("album-queue")
         }
         .textCase(nil)
         .frame(minHeight: 28)
+    }
+
+    private var queueButton: some View {
+        Button {
+            state.queueAlbum(album)
+        } label: {
+            Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
+                .font(Theme.font(12, .semibold))
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(Theme.fill, in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Queue album")
+        .accessibilityIdentifier("album-queue")
+    }
+
+    private var artistButton: some View {
+        Button {
+            state.playArtist(album.artist)
+        } label: {
+            HStack(spacing: 6) {
+                Text(album.artist)
+                    .font(Theme.font(13, .semibold))
+                    .foregroundStyle(Theme.muted.opacity(0.8))
+                    .lineLimit(1)
+                Image(systemName: "play.fill")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                    .frame(width: 22, height: 22)
+                    .background(Theme.fill, in: .circle)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Play \(album.artist)")
+        .accessibilityIdentifier("artist-play.\(album.artist)")
+    }
+}
+
+/// The ⋯ button of a heading, with its menu of Hide and Delete.
+struct SongsMoreMenu<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        Menu(content: content) {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Theme.ink)
+                .frame(width: 34, height: 26)
+                .background(Theme.fill, in: .capsule)
+                .contentShape(.capsule)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityLabel("More")
+    }
+}
+
+/// The red pill of a heading or a folder row whose Delete or Remove failed, with Retry and the ✕.
+struct SongsControlFailure: View {
+    let failure: SongsRowFailure
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let pill = failure.pill {
+                Pill(text: pill.text, tint: Theme.redTint, textColor: Theme.redText)
+                    .fixedSize()
+                    .accessibilityIdentifier("control-failure")
+            }
+            if let retry = failure.retry {
+                SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText, height: 26) { retry() }
+                    .accessibilityIdentifier("control-retry")
+            }
+            SongsDismissButton(action: dismiss)
+                .accessibilityIdentifier("control-dismiss")
+        }
     }
 }
 

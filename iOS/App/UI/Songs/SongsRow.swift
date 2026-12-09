@@ -6,6 +6,7 @@ enum SongsTints {
     static let queue = Color(Theme.oklch(0.6, 0.1, 70))
     static let keep = Color(Theme.oklch(0.55, 0.06, 150))
     static let remove = Color(Theme.oklch(0.55, 0.15, 25))
+    static let hide = Color(Theme.oklch(0.5, 0.02, 70))
 }
 
 /// A press that dims the row, like the web remote's `:active` rows. A List row with more than one button needs a
@@ -128,7 +129,7 @@ struct SongsRow: View {
                 }
             }
             Spacer(minLength: 6)
-            if state.keeping.contains(song.id) || state.checking.contains(song.id) {
+            if state.keeping.contains(song.id) || state.checking.contains(song.id) || state.working.contains(.song(song.id)) {
                 ProgressView().controlSize(.small)
             }
             if state.rowFailures[song.id] != nil {
@@ -164,7 +165,8 @@ struct SongsRow: View {
 }
 
 extension View {
-    /// Swipe right to queue; swipe left to keep a Mac song on the iPhone, or to remove an iPhone song.
+    /// Swipe right to queue; swipe left to delete the song (after the dialog), to hide it, or to keep a Mac song on the
+    /// iPhone. Delete isn't a destructive role: the list would take the row away before the dialog asks.
     func songsSwipes(_ song: Song, state: SongsState) -> some View {
         swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button { state.enqueue([song]) } label: {
@@ -173,12 +175,15 @@ extension View {
             .tint(SongsTints.queue)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            if song.isLocal {
-                Button(role: .destructive) { state.remove(song) } label: {
-                    Label("Remove", systemImage: "trash")
-                }
-                .tint(SongsTints.remove)
-            } else if case .mac = song.source, !state.isKept(song) {
+            Button { state.askDelete([song], name: song.title, from: .song(song.id)) } label: {
+                Label("Delete", systemImage: "trash")
+            }
+            .tint(SongsTints.remove)
+            Button { state.hide(.song(song)) } label: {
+                Label("Hide", systemImage: "eye.slash")
+            }
+            .tint(SongsTints.hide)
+            if case .mac = song.source, !state.isKept(song) {
                 Button { state.keep(song) } label: {
                     Label("Keep on iPhone", systemImage: "arrow.down.circle")
                 }

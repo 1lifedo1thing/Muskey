@@ -17,9 +17,14 @@ enum SongsFailure: Equatable {
     case siteNotReachable
     /// yt-dlp on the iPhone failed to read a pasted link, for a reason that has no pill of its own.
     case readFailed
+    /// The Mac answered Delete or Remove, and didn't do it.
+    case deleteFailed
+    case removeFailed
 
     var text: String {
         switch self {
+        case .deleteFailed: "Delete failed"
+        case .removeFailed: "Remove failed"
         case .notAPairingCode: "Not a pairing code"
         case .notReachable: "Not reachable"
         case .pairAgain: "Pair again"

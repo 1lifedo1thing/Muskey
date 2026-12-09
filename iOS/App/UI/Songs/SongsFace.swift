@@ -69,6 +69,7 @@ private struct SongsFaceContent: View {
         .sheet(isPresented: $state.showPairing) {
             PairingSheet(state: state).environment(model)
         }
+        .songsDeleteDialogs(state: state)
         .task(id: macID) { await state.loadMacSongs() }
         .task(id: state.linkInQuery) { await state.readLink() }
         .task(id: model.face) {
@@ -209,23 +210,48 @@ private struct SongsList: View {
         }
     }
 
+    /// One row for each set of songs: the iPhone's, which are also the Mac's Synced folder, and each other folder of
+    /// the Mac. Swipe left on a row to hide it, and on a Mac's folder to remove it from the Mac's list.
     @ViewBuilder private var foldersSection: some View {
         Section {
-            NavigationLink(value: FolderRef.iPhone) {
-                SongsFolderLabel(icon: "iphone", name: "iPhone", count: library.localSongs.count)
+            if !library.hidesIPhone {
+                NavigationLink(value: FolderRef.iPhone) {
+                    SongsFolderLabel(icon: "iphone", name: "iPhone", count: library.visibleLocalSongs.count)
+                }
+                .accessibilityIdentifier("folder.iPhone")
+                .listRowBackground(Theme.card)
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button { state.hide(.folder(HiddenSet.place(of: .iPhone), name: "iPhone", mac: nil)) } label: {
+                        Label("Hide", systemImage: "eye.slash")
+                    }
+                    .tint(SongsTints.hide)
+                }
             }
-            .accessibilityIdentifier("folder.iPhone")
-            .listRowBackground(Theme.card)
             if let mac = model.mac, let current = mac.current {
                 let _ = state.version
                 // The folders of a Mac that doesn't answer stay, with a muted icon: their kept and cached songs play.
                 let away = !model.macAnswers(current.id)
-                ForEach(library.macFolders(macID: current.id), id: \.root) { folder in
-                    NavigationLink(value: FolderRef.mac(macID: current.id, root: folder.root)) {
-                        SongsFolderLabel(icon: "folder", name: "\(folder.root) (\(current.name))", count: folder.count, muted: away)
+                ForEach(library.macFolders(macID: current.id, synced: model.syncedRoot(macID: current.id)), id: \.root) { folder in
+                    let ref = FolderRef.mac(macID: current.id, root: folder.root)
+                    let control = SongsControl.root(HiddenSet.place(of: ref))
+                    NavigationLink(value: ref) {
+                        SongsFolderLabel(icon: "folder", name: "\(folder.root) (\(current.name))", count: folder.count, muted: away,
+                                         busy: state.working.contains(control), failure: state.controlFailures[control]) {
+                            state.clearFailure(control)
+                        }
                     }
                     .accessibilityIdentifier("folder.\(folder.root)")
                     .listRowBackground(Theme.card)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button { state.askUnshare(macID: current.id, root: folder.root, count: folder.count) } label: {
+                            Label("Remove", systemImage: "minus.circle")
+                        }
+                        .tint(SongsTints.remove)
+                        Button { state.hide(.folder(HiddenSet.place(of: ref), name: folder.root, mac: current.name)) } label: {
+                            Label("Hide", systemImage: "eye.slash")
+                        }
+                        .tint(SongsTints.hide)
+                    }
                 }
             }
         } header: {
@@ -234,13 +260,17 @@ private struct SongsList: View {
     }
 }
 
-/// A folder row: its symbol, its name and how many songs it holds, as the web remote's `.folder-row`.
+/// A folder row: its symbol, its name and how many songs it holds, as the web remote's `.folder-row`. While its Remove
+/// waits for the Mac, a spinner takes the count's place, and after a failed one the red pill, Retry and the ✕ do.
 struct SongsFolderLabel: View {
     let icon: String
     let name: String
     let count: Int
     /// A folder of a Mac that doesn't answer.
     var muted = false
+    var busy = false
+    var failure: SongsRowFailure?
+    var dismiss: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 12) {
@@ -253,7 +283,13 @@ struct SongsFolderLabel: View {
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
             Spacer(minLength: 6)
-            Pill(text: spacedCount(count))
+            if let failure {
+                SongsControlFailure(failure: failure, dismiss: dismiss)
+            } else if busy {
+                ProgressView().controlSize(.small)
+            } else {
+                Pill(text: spacedCount(count))
+            }
         }
         .frame(minHeight: 44)
         .accessibilityElement(children: .combine)
@@ -305,10 +341,12 @@ struct SongsRecentRecord: View {
         .buttonStyle(SongsPressStyle())
         .contextMenu {
             Button { state.enqueue([song]) } label: { Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward") }
-            if song.isLocal {
-                Button(role: .destructive) { state.remove(song) } label: { Label("Remove", systemImage: "trash") }
-            } else if case .mac = song.source, !state.isKept(song) {
+            if case .mac = song.source, !state.isKept(song) {
                 Button { state.keep(song) } label: { Label("Keep on iPhone", systemImage: "arrow.down.circle") }
+            }
+            Button { state.hide(.song(song)) } label: { Label("Hide", systemImage: "eye.slash") }
+            Button(role: .destructive) { state.askDelete([song], name: song.title, from: .song(song.id)) } label: {
+                Label("Delete", systemImage: "trash")
             }
         }
         .accessibilityLabel(song.title)
@@ -374,7 +412,7 @@ struct SongsTestProbe: View {
             case .search: "search"
             case .single: "single"
             }
-            let text = "song=\(model.player.song?.title ?? "")|context=\(context)|queue=\(model.library.queue.map(\.title).joined(separator: ","))|output=\(model.mac?.output.rawValue ?? "")|mac=\(model.mac?.current?.name ?? "")|title=\(model.settings.songTitle.rawValue)|limit=\(model.settings.sizeLimitMB)|skip=\(model.settings.skipButtons.rawValue)|lyrics=\(model.settings.lyricsScreen)|live=\(model.settings.dashboardLiveActivity)|local=\(model.library.localSongs.count)"
+            let text = "song=\(model.player.song?.title ?? "")|context=\(context)|queue=\(model.library.queue.map(\.title).joined(separator: ","))|output=\(model.mac?.output.rawValue ?? "")|mac=\(model.mac?.current?.name ?? "")|title=\(model.settings.songTitle.rawValue)|limit=\(model.settings.sizeLimitMB)|skip=\(model.settings.skipButtons.rawValue)|lyrics=\(model.settings.lyricsScreen)|live=\(model.settings.dashboardLiveActivity)|local=\(model.library.localSongs.count)|macsongs=\(model.library.macSongs.count)|hidden=\(model.settings.hidden.count)"
             Text(verbatim: text)
                 .font(.system(size: 1))
                 .frame(width: 2, height: 2)

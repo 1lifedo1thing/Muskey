@@ -62,6 +62,9 @@ final class AppSettings {
     var carPlayAlbums: AlbumOrder { didSet { save("carPlayAlbums", carPlayAlbums.rawValue) } }
     /// The order of the albums on the songs face, set from the albums' heading.
     var songsAlbums: AlbumOrder { didSet { save("songsAlbums", songsAlbums.rawValue) } }
+    /// Songs, albums, artists and folders left out of the songs face and CarPlay, newest last. AppModel's `hide` and
+    /// `unhide` change it, since the library filters with a copy.
+    var hidden: [HiddenItem] { didSet { save("hidden", try? JSONEncoder().encode(hidden)) } }
 
     private let defaults: UserDefaults
 
@@ -76,6 +79,7 @@ final class AppSettings {
         syncedFolder = defaults.string(forKey: "syncedFolder")
         carPlayAlbums = AlbumOrder(rawValue: defaults.string(forKey: "carPlayAlbums") ?? "") ?? .smart
         songsAlbums = AlbumOrder(rawValue: defaults.string(forKey: "songsAlbums") ?? "") ?? .alphabetical
+        hidden = defaults.data(forKey: "hidden").flatMap { try? JSONDecoder().decode([HiddenItem].self, from: $0) } ?? []
     }
 
     private func save(_ key: String, _ value: Any?) { defaults.set(value, forKey: key) }
@@ -120,6 +124,9 @@ final class SongMemoryStore {
 final class Library {
     var localSongs: [Song] = [] { didSet { songsChanged() } }
     var macSongs: [Song] = [] { didSet { songsChanged() } }
+    /// What Settings > Hidden lists, which the albums, the artists, Recents, the folders and search leave out. The
+    /// Queue and the song ids still find a hidden song.
+    var hidden = HiddenSet() { didSet { if hidden != oldValue { songsChanged() } } }
     /// Albums grouped under artist names, artists sorted by name, albums by title. Folders of files without tags, often
     /// named by a date, come after the artists from tags. Built once when the songs change, not on every read: the
     /// songs face, CarPlay and the player read it many times a second while they draw.
@@ -144,15 +151,22 @@ final class Library {
 
     var allSongs: [Song] { localSongs + macSongs }
 
+    /// The songs that aren't hidden, and the iPhone's among them.
+    var visibleSongs: [Song] { hidden.isEmpty ? allSongs : allSongs.filter { !hidden.hides($0) } }
+    var visibleLocalSongs: [Song] { hidden.isEmpty ? localSongs : localSongs.filter { !hidden.hides($0) } }
+
     func song(id: String) -> Song? { byID[id] }
 
-    var recents: [Song] { recentIDs.compactMap { song(id: $0) } }
+    var recents: [Song] { recentIDs.compactMap { song(id: $0) }.filter { !hidden.hides($0) } }
     var queue: [Song] { queueIDs.compactMap { song(id: $0) } }
 
     private func songsChanged() {
         let all = allSongs
         byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        artists = Self.artists(of: localSongs + Self.withoutCopies(macSongs, of: localSongs))
+        // The copies are matched against every iPhone song, hidden ones too, so hiding the iPhone's copy of a synced
+        // song hides the Mac's copy with it.
+        let shown = localSongs + Self.withoutCopies(macSongs, of: localSongs)
+        artists = Self.artists(of: hidden.isEmpty ? shown : shown.filter { !hidden.hides($0) })
     }
 
     /// The Mac songs that have no copy in the iPhone's Muskey folder. A sync copies the Mac's Synced folder to the
@@ -751,7 +765,7 @@ final class Player {
         case let .artist(name): library.songs(ofArtist: name)
         case .recents: library.recents
         // Sorted by file name, as the songs face lists a folder, so the next song is the next row.
-        case let .folder(id): library.allSongs.filter { folderID(of: $0) == id }.sorted { Library.pathOrder($0, $1) }
+        case let .folder(id): library.visibleSongs.filter { folderID(of: $0) == id }.sorted { Library.pathOrder($0, $1) }
         case .queue: library.queue
         case .search, .single: song.map { [$0] } ?? []
         }
@@ -965,6 +979,7 @@ final class AppModel {
         self.settings = settings ?? AppSettings()
         self.voice = voice ?? MyVoice()
         library = Library()
+        library.hidden = HiddenSet(self.settings.hidden)
         player = Player(engine: engine, library: library, memory: memory ?? SongMemoryStore())
         self.mac = mac
         self.links = links
@@ -993,6 +1008,32 @@ final class AppModel {
         guard let mac else { return }
         let now = Dictionary(mac.macs.map { ($0.id, mac.status(of: $0)) }, uniquingKeysWith: { first, _ in first })
         if now != macStatuses { macStatuses = now }
+    }
+
+    // MARK: Hidden
+
+    /// Leaves a song, an album, an artist or a folder out of the songs face and CarPlay. Nothing is deleted.
+    func hide(_ item: HiddenItem) {
+        guard !settings.hidden.contains(where: { $0.id == item.id }) else { return }
+        settings.hidden.append(item)
+        library.hidden = HiddenSet(settings.hidden)
+    }
+
+    /// Shows a hidden item again, from Settings > Hidden or the Undo of the Hidden pill.
+    func unhide(_ item: HiddenItem) {
+        settings.hidden.removeAll { $0.id == item.id }
+        library.hidden = HiddenSet(settings.hidden)
+    }
+
+    // MARK: Synced folder
+
+    /// The folder of a Mac's listing that is also its Synced folder, whose songs are the iPhone's own: the one the Mac
+    /// names, or for a Mac too old to name it, the folder named like the Synced folder whose songs all have copies on
+    /// the iPhone.
+    func syncedRoot(macID: String) -> String? {
+        if let named = mac?.syncedRoot(of: macID) { return named.isEmpty ? nil : named }
+        guard let name = settings.syncedFolder, !name.isEmpty else { return nil }
+        return Library.syncedRoot(named: name, macSongs: library.macSongs.filter { $0.macID == macID }, localSongs: library.localSongs)
     }
 
     /// The Mac answers, or nobody knows yet: its first probe runs. A Mac that isn't paired anymore doesn't.
