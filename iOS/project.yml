@@ -110,7 +110,6 @@ targets:
     dependencies:
       - target: MuskeyLive
         embed: true
-        optional: true
       - target: MuskeyShare
         embed: true
       - framework: ../vendor/Essentia.xcframework
