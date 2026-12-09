@@ -24,25 +24,28 @@ final class SleeveStylesTests: XCTestCase {
             for style in a.styles { XCTAssertEqual(a.dice(style).next(), b.dice(style).next()) }
             XCTAssertEqual(a.sheen, b.sheen)
         }
-        XCTAssertEqual(SleeveWear.pick(album: "ada vale\u{1F}low tide"), [.crease, .offset])
+        XCTAssertEqual(SleeveWear.pick(album: "ada vale\u{1F}low tide"), [.matte, .sunfade])
     }
 
     func testNoSleeveStaysClean() {
         for id in albums { XCTAssertFalse(SleeveWear.pick(album: id).isEmpty, id) }
     }
 
-    func testAboutSevenInTenGetTwoStyles() {
+    func testAboutSevenInTenGetASubtleStyle() {
         let counts = albums.map { SleeveWear.pick(album: $0).count }
-        XCTAssertTrue(counts.allSatisfy { $0 == 1 || $0 == 2 })
-        let share = Double(counts.filter { $0 == 2 }.count) / Double(counts.count)
+        XCTAssertTrue(counts.allSatisfy { $0 == 2 || $0 == 3 })
+        let share = Double(counts.filter { $0 == 3 }.count) / Double(counts.count)
         XCTAssertEqual(share, 0.7, accuracy: 0.03)
     }
 
-    func testTwoStylesAreOneLargeAndOneSubtle() {
+    /// Every sleeve is printed on one stock (matte, linen or humidity ripple), with one large change on it.
+    func testEverySleeveHasOneStockAndOneLargeChange() {
         for id in albums {
             let styles = SleeveWear.pick(album: id)
+            XCTAssertEqual(styles.filter(\.stock).count, 1, "\(id): \(styles)")
             XCTAssertEqual(styles.filter(\.large).count, 1, "\(id): \(styles)")
         }
+        XCTAssertEqual(Set(SleeveStyle.stocks), [.matte, .linen, .cockle])
     }
 
     func testEveryStyleIsPicked() {

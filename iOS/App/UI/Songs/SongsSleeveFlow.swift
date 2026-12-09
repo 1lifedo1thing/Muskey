@@ -1179,8 +1179,10 @@ private struct SleeveFlowTitle: View, Equatable {
                 .font(.system(size: below ? 26 : 34, weight: .black).width(Self.semiCondensed))
                 .foregroundStyle(below ? Theme.ink : .white)
                 .lineLimit(below ? 1 : 2)
-            Text(subtitle)
-                .font(Theme.font(below ? 17 : 20, .semibold))
+            let artist = SleeveArtistStyle.current
+            Text(artist.caps ? subtitle.uppercased() : subtitle)
+                .font(artist.font(below ? 17 : 20))
+                .tracking(artist.tracking)
                 .foregroundStyle(below ? Theme.muted : .white.opacity(0.85))
                 .lineLimit(1)
         }
@@ -1195,6 +1197,50 @@ private struct SleeveFlowTitle: View, Equatable {
         .frame(width: width, height: height,
                alignment: textSide == .left ? .bottomLeading : textSide == .right ? .bottomTrailing : .top)
         .opacity(waiting ? SongsRow.waitingOpacity : 1)
+    }
+}
+
+/// Faces for the artist under the album's name. With mocks, `--artist-style=<id>` picks one for screenshots that
+/// compare them; the app uses `roundedSemibold`.
+enum SleeveArtistStyle: String, CaseIterable {
+    case roundedSemibold = "rounded-semibold"
+    case sansThin = "sans-thin", sansLight = "sans-light", sansRegular = "sans-regular", sansMedium = "sans-medium"
+    case sansSemiCondensed = "sans-semibold-semicondensed", sansCaps = "sans-caps"
+    case monoLight = "mono-light", monoRegular = "mono-regular", monoMedium = "mono-medium", monoCaps = "mono-caps"
+    case serifLight = "serif-light", serifRegular = "serif-regular", serifItalic = "serif-italic"
+    case serifMedium = "serif-medium", serifSemiboldItalic = "serif-semibold-italic"
+
+    static let current: SleeveArtistStyle = {
+        guard SongsTestProbe.enabled,
+              let id = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--artist-style=") })?.dropFirst(15)
+        else { return .roundedSemibold }
+        return SleeveArtistStyle(rawValue: String(id)) ?? .roundedSemibold
+    }()
+
+    var caps: Bool { self == .sansCaps || self == .monoCaps }
+    var tracking: CGFloat { self == .sansCaps ? 1.6 : self == .monoCaps ? 1.2 : 0 }
+
+    /// The face at `size`, the size of the rounded face; the capitals and the monospaced faces are set a little smaller,
+    /// since they run wider.
+    func font(_ size: CGFloat) -> Font {
+        switch self {
+        case .roundedSemibold: Theme.font(size, .semibold)
+        case .sansThin: .system(size: size, weight: .thin)
+        case .sansLight: .system(size: size, weight: .light)
+        case .sansRegular: .system(size: size, weight: .regular)
+        case .sansMedium: .system(size: size, weight: .medium)
+        case .sansSemiCondensed: .system(size: size, weight: .semibold).width(Font.Width(-0.1))
+        case .sansCaps: .system(size: size * 0.72, weight: .semibold)
+        case .monoLight: .system(size: size * 0.88, weight: .light, design: .monospaced)
+        case .monoRegular: .system(size: size * 0.88, weight: .regular, design: .monospaced)
+        case .monoMedium: .system(size: size * 0.88, weight: .medium, design: .monospaced)
+        case .monoCaps: .system(size: size * 0.7, weight: .medium, design: .monospaced)
+        case .serifLight: .system(size: size * 1.05, weight: .light, design: .serif)
+        case .serifRegular: .system(size: size * 1.05, weight: .regular, design: .serif)
+        case .serifItalic: .system(size: size * 1.05, weight: .regular, design: .serif).italic()
+        case .serifMedium: .system(size: size * 1.05, weight: .medium, design: .serif)
+        case .serifSemiboldItalic: .system(size: size * 1.05, weight: .semibold, design: .serif).italic()
+        }
     }
 }
 

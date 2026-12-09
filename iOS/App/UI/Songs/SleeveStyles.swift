@@ -32,18 +32,22 @@ enum SleeveStyle: String, CaseIterable, Sendable {
         }
     }
 
-    /// A change that reads at a glance on a sleeve. The others are subtle, like the card stock or the print, and are
-    /// only ever drawn next to a large change. The dogear and the wrinkles count as subtle: at their strengths they
-    /// barely show at the size of a phone, and a sleeve with only one of them would look clean.
+    /// The card stock that a sleeve is printed on. Every sleeve gets one of these, under its other styles.
+    var stock: Bool { self == .matte || self == .linen || self == .cockle }
+
+    /// A change that reads at a glance on a sleeve. The others are subtle, like the print or a coating, and are only
+    /// ever drawn next to a large change. The dogear and the wrinkles count as subtle: at their strengths they barely
+    /// show at the size of a phone, and a sleeve with only one of them would look clean.
     var large: Bool {
         switch self {
-        case .matte, .linen, .gloss, .bevel, .offset, .dogear, .wrinkles: false
+        case .matte, .linen, .cockle, .gloss, .bevel, .offset, .dogear, .wrinkles: false
         default: true
         }
     }
 
+    static let stocks = allCases.filter(\.stock)
     static let largeOnes = allCases.filter(\.large)
-    static let subtleOnes = allCases.filter { !$0.large }
+    static let subtleOnes = allCases.filter { !$0.large && !$0.stock }
 
     /// The order the styles are drawn in: the print and the card first, then marks on the card, then the coatings over it.
     static let drawingOrder: [SleeveStyle] = [.sunfade, .offset, .matte, .linen, .cockle, .bow, .ringwear, .crease, .wrinkles,
@@ -77,14 +81,14 @@ struct SleeveWear: Hashable, Sendable {
         SleeveWear(album: id, styles: SleeveStyle.forced ?? pick(album: id))
     }
 
-    /// Every sleeve gets one large change, and seven in ten get a subtle style with it. Two large changes, or two subtle
-    /// styles, never go together.
+    /// Every sleeve is printed on one card stock and gets one large change on it, and seven in ten also get a subtle
+    /// style. Two stocks, two large changes or two subtle styles never go together.
     static func pick(album id: String) -> [SleeveStyle] {
         let r = SleeveDice(SleeveDice.hash("wear", id))
-        let large = SleeveStyle.largeOnes[min(Int(r.next() * Double(SleeveStyle.largeOnes.count)), SleeveStyle.largeOnes.count - 1)]
-        guard r.next() < pairShare else { return [large] }
-        let subtle = SleeveStyle.subtleOnes[min(Int(r.next() * Double(SleeveStyle.subtleOnes.count)), SleeveStyle.subtleOnes.count - 1)]
-        return [large, subtle]
+        func one(_ styles: [SleeveStyle]) -> SleeveStyle { styles[min(Int(r.next() * Double(styles.count)), styles.count - 1)] }
+        let stock = one(SleeveStyle.stocks), large = one(SleeveStyle.largeOnes)
+        guard r.next() < pairShare else { return [stock, large] }
+        return [stock, large, one(SleeveStyle.subtleOnes)]
     }
 
     /// Names the drawn cover in the cache, so a cover drawn with other styles is never shown for this one.
