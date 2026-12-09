@@ -105,8 +105,8 @@ $(SPARKLE):
 # only the macOS one is kept, with the dSYM that names the frames inside it, and its code for Intel Macs is removed
 # because Muskey runs only on Apple silicon. It is unpacked into a temporary folder first, so a download that stops
 # halfway never leaves a folder that make takes as finished. The folder is dated when it is unpacked, so a new version rebuilds the app.
-SENTRY_VERSION := 9.36.0
-SENTRY_SHA256 := 24a8b351af25292a6c4cedb47eb13969409124d610d346b0f17b26102b2e0279
+SENTRY_VERSION := 9.36.1
+SENTRY_SHA256 := b0e91b571f4e9cd8a7f125c76aea77eafb8573207e1ffc6680c00ac2780c7242
 SENTRY := $(VENDOR)/Sentry-$(SENTRY_VERSION)
 SENTRY_FRAMEWORK := $(BUNDLE)/Contents/Frameworks/Sentry.framework
 SENTRY_SLICE := Sentry-Dynamic.xcframework/macos-arm64_x86_64
