@@ -21,9 +21,38 @@ enum AlbumOrder: String, CaseIterable, Sendable {
 
     /// A new order for Smart or Random, as album ids.
     static func draw(_ albums: [Album], _ order: AlbumOrder, plays: (Album) -> Int) -> [String] {
+        if let seed = testSeed {
+            var random = SeededGenerator(state: seed)
+            return draw(albums, order, plays: plays, using: &random)
+        }
         var random = SystemRandomNumberGenerator()
+        return draw(albums, order, plays: plays, using: &random)
+    }
+
+    private static func draw(_ albums: [Album], _ order: AlbumOrder, plays: (Album) -> Int, using random: inout some RandomNumberGenerator)
+        -> [String] {
         let drawn = order == .smart ? smart(albums, plays: plays, using: &random) : albums.shuffled(using: &random)
         return drawn.map(\.id)
+    }
+
+    /// With mocks, `--album-seed=7` draws the same order on every launch, so screenshots of the sleeves can be compared.
+    private static let testSeed: UInt64? = {
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("--mock") else { return nil }
+        return args.first { $0.hasPrefix("--album-seed=") }.flatMap { UInt64($0.dropFirst(13)) }
+    }()
+
+    /// SplitMix64, which gives the same numbers for the same seed.
+    private struct SeededGenerator: RandomNumberGenerator {
+        var state: UInt64
+
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
     }
 
     /// The albums in the order of a draw, followed by the albums that came after it.

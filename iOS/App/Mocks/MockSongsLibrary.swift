@@ -79,28 +79,11 @@ extension MockServices {
         return songs
     }
 
-    /// A cover for the Mac's albums, so the songs face shows covers next to the empty ones of iPhone songs. The hue
-    /// comes from the album's letters, so each album keeps its cover between launches.
+    /// A cover for the Mac's albums, so the songs face shows covers next to the empty ones of iPhone songs. Each album
+    /// keeps its cover between launches. Larger than the small covers, so they are scaled down as real covers are.
     static func cover(for album: String) -> Data? {
         if let tone = toneCover(side: 300) { return tone.pngData() }
-        let seed = album.unicodeScalars.reduce(7) { ($0 * 31 + Int($1.value)) % 360 }
-        let hue = CGFloat(seed) / 360
-        let size = CGSize(width: 300, height: 300)
-        let image = UIGraphicsImageRenderer(size: size).image { context in
-            let cg = context.cgContext
-            let top = UIColor(hue: hue, saturation: 0.3, brightness: 0.62, alpha: 1)
-            let bottom = UIColor(hue: (hue + 0.08).truncatingRemainder(dividingBy: 1), saturation: 0.36, brightness: 0.3, alpha: 1)
-            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [top.cgColor, bottom.cgColor] as CFArray, locations: [0, 1]) {
-                cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
-            }
-            UIColor(white: 1, alpha: 0.16).setStroke()
-            cg.setLineWidth(6)
-            for i in 0 ..< 6 {
-                let r = CGFloat(40 + i * 22)
-                cg.strokeEllipse(in: CGRect(x: 210 - r, y: 90 - r, width: r * 2, height: r * 2))
-            }
-        }
-        return image.pngData()
+        return MockCovers.cover(for: album, side: 600).pngData()
     }
 
     /// With `--cover-tone=grey` every cover is a mid grey, and with `--cover-tone=bright` an almost white one, the two
