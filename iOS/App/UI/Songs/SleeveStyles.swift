@@ -12,32 +12,32 @@ enum SleeveStyle: String, CaseIterable, Sendable {
     /// How worn the style is drawn, from 0 (clean) to 1 (clearly worn, never wrecked).
     var strength: Double {
         switch self {
-        case .bevel: 0.7
-        case .bow: 0.5
+        case .bevel: 0.95
+        case .bow: 0.7
         case .cockle: 0.75
-        case .crease: 0.5
-        case .dogear: 0.35
-        case .fingerprint: 0.75
-        case .gloss: 0.5
+        case .crease: 0.7
+        case .dogear: 0.5
+        case .fingerprint: 1
+        case .gloss: 0.7
         case .linen: 0.75
         case .matte: 0.35
-        case .offset: 0.6
+        case .offset: 0.85
         case .pencil: 1
-        case .ringwear: 0.6
+        case .ringwear: 0.85
         case .shelfwear: 1
-        case .shrink: 0.5
-        case .sticker: 0.7
-        case .sunfade: 0.55
-        case .wrinkles: 0.25
+        case .shrink: 0.7
+        case .sticker: 0.95
+        case .sunfade: 0.8
+        case .wrinkles: 0.4
         }
     }
 
     /// The card stock that a sleeve is printed on. Every sleeve gets one of these, under its other styles.
     var stock: Bool { self == .matte || self == .linen || self == .cockle }
 
-    /// A change that reads at a glance on a sleeve. The others are subtle, like the print or a coating, and are only
-    /// ever drawn next to a large change. The dogear and the wrinkles count as subtle: at their strengths they barely
-    /// show at the size of a phone, and a sleeve with only one of them would look clean.
+    /// A change that reads at a glance on a sleeve. The others are subtle, like the print or a coating, and are always
+    /// drawn next to a large change. The dogear and the wrinkles count as subtle: they cover only a corner or an edge,
+    /// and a sleeve with only one of them would look clean.
     var large: Bool {
         switch self {
         case .matte, .linen, .cockle, .gloss, .bevel, .offset, .dogear, .wrinkles: false
@@ -68,9 +68,6 @@ struct SleeveWear: Hashable, Sendable {
     /// In drawing order.
     let styles: [SleeveStyle]
 
-    /// The share of sleeves that get a subtle style next to their large change.
-    static let pairShare = 0.7
-
     init(album: String, styles: [SleeveStyle]) {
         self.album = album
         self.styles = SleeveStyle.drawingOrder.filter(styles.contains)
@@ -81,14 +78,12 @@ struct SleeveWear: Hashable, Sendable {
         SleeveWear(album: id, styles: SleeveStyle.forced ?? pick(album: id))
     }
 
-    /// Every sleeve is printed on one card stock and gets one large change on it, and seven in ten also get a subtle
-    /// style. Two stocks, two large changes or two subtle styles never go together.
+    /// Every sleeve is printed on one card stock and gets two styles on it: one large change and one subtle style. Two
+    /// stocks, two large changes or two subtle styles never go together.
     static func pick(album id: String) -> [SleeveStyle] {
         let r = SleeveDice(SleeveDice.hash("wear", id))
         func one(_ styles: [SleeveStyle]) -> SleeveStyle { styles[min(Int(r.next() * Double(styles.count)), styles.count - 1)] }
-        let stock = one(SleeveStyle.stocks), large = one(SleeveStyle.largeOnes)
-        guard r.next() < pairShare else { return [stock, large] }
-        return [stock, large, one(SleeveStyle.subtleOnes)]
+        return [one(SleeveStyle.stocks), one(SleeveStyle.largeOnes), one(SleeveStyle.subtleOnes)]
     }
 
     /// Names the drawn cover in the cache, so a cover drawn with other styles is never shown for this one.

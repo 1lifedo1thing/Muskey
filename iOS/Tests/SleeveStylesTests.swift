@@ -24,26 +24,22 @@ final class SleeveStylesTests: XCTestCase {
             for style in a.styles { XCTAssertEqual(a.dice(style).next(), b.dice(style).next()) }
             XCTAssertEqual(a.sheen, b.sheen)
         }
-        XCTAssertEqual(SleeveWear.pick(album: "ada vale\u{1F}low tide"), [.matte, .sunfade])
+        XCTAssertEqual(SleeveWear.pick(album: "ada vale\u{1F}low tide"), [.matte, .sunfade, .offset])
     }
 
     func testNoSleeveStaysClean() {
         for id in albums { XCTAssertFalse(SleeveWear.pick(album: id).isEmpty, id) }
     }
 
-    func testAboutSevenInTenGetASubtleStyle() {
-        let counts = albums.map { SleeveWear.pick(album: $0).count }
-        XCTAssertTrue(counts.allSatisfy { $0 == 2 || $0 == 3 })
-        let share = Double(counts.filter { $0 == 3 }.count) / Double(counts.count)
-        XCTAssertEqual(share, 0.7, accuracy: 0.03)
-    }
-
-    /// Every sleeve is printed on one stock (matte, linen or humidity ripple), with one large change on it.
-    func testEverySleeveHasOneStockAndOneLargeChange() {
+    /// Every sleeve is printed on one stock (matte, linen or humidity ripple), with one large change and one subtle
+    /// style on it.
+    func testEverySleeveHasOneStockAndTwoStylesOnIt() {
         for id in albums {
             let styles = SleeveWear.pick(album: id)
+            XCTAssertEqual(styles.count, 3, "\(id): \(styles)")
             XCTAssertEqual(styles.filter(\.stock).count, 1, "\(id): \(styles)")
             XCTAssertEqual(styles.filter(\.large).count, 1, "\(id): \(styles)")
+            XCTAssertEqual(styles.filter { !$0.stock && !$0.large }.count, 1, "\(id): \(styles)")
         }
         XCTAssertEqual(Set(SleeveStyle.stocks), [.matte, .linen, .cockle])
     }
@@ -54,9 +50,9 @@ final class SleeveStylesTests: XCTestCase {
     }
 
     func testStrengthsAreThePickedOnes() {
-        let picked: [SleeveStyle: Double] = [.bevel: 0.7, .bow: 0.5, .cockle: 0.75, .crease: 0.5, .dogear: 0.35, .fingerprint: 0.75,
-                                             .gloss: 0.5, .linen: 0.75, .matte: 0.35, .offset: 0.6, .pencil: 1, .ringwear: 0.6,
-                                             .shelfwear: 1, .shrink: 0.5, .sticker: 0.7, .sunfade: 0.55, .wrinkles: 0.25]
+        let picked: [SleeveStyle: Double] = [.bevel: 0.95, .bow: 0.7, .cockle: 0.75, .crease: 0.7, .dogear: 0.5, .fingerprint: 1,
+                                             .gloss: 0.7, .linen: 0.75, .matte: 0.35, .offset: 0.85, .pencil: 1, .ringwear: 0.85,
+                                             .shelfwear: 1, .shrink: 0.7, .sticker: 0.95, .sunfade: 0.8, .wrinkles: 0.4]
         XCTAssertEqual(SleeveStyle.allCases.count, 17)
         for style in SleeveStyle.allCases { XCTAssertEqual(style.strength, picked[style], style.rawValue) }
     }

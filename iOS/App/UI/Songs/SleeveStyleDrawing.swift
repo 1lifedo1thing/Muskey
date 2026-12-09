@@ -538,8 +538,8 @@ private struct SleevePen {
         stroke(polyline(lifted), white(0.25 + 0.4 * k), max(0.6 * px, C * 0.0014))
     }
 
-    /// One corner bent and flattened again, with the crease where it was bent. A corner stays folded over only from a
-    /// strength of 0.4, so at this style's strength the corner always lies flat and the sleeve keeps its outline.
+    /// One corner bent and flattened again, with the crease where it was bent. The corner always lies flat, so the
+    /// sleeve keeps its outline.
     func dogear(_ r: SleeveDice, _ k: CGFloat) {
         let w = r()
         let corner = w < 0.35 ? 2 : w < 0.6 ? 1 : w < 0.8 ? 3 : 0
