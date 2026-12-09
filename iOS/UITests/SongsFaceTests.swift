@@ -202,6 +202,59 @@ final class SongsFaceTests: XCTestCase {
         waitForProbe("song=Night Ferry|context=folder:local:Mira Os/Quiet Engines")
     }
 
+    /// The album tiles that show, in reading order.
+    private func shownAlbums() -> [String] {
+        let tiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'album-tile.'")).allElementsBoundByIndex
+        return tiles.filter { $0.isHittable }
+            .sorted { ($0.frame.minY.rounded(), $0.frame.minX) < ($1.frame.minY.rounded(), $1.frame.minX) }
+            .map(\.identifier)
+    }
+
+    /// The albums' order as CarPlay has it: A–Z by default, Smart and Random from the menu on the first heading, and
+    /// a shuffle button in those two that draws another order.
+    func testAlbumOrders() {
+        launch("library")
+        let order = reveal(app.buttons["albums-order"])
+        XCTAssertEqual(order.value as? String, "A–Z")
+        XCTAssertFalse(app.buttons["albums-shuffle"].exists)
+        shot("albums-order-az")
+
+        order.tap()
+        let random = app.buttons["Random"]
+        XCTAssertTrue(random.waitForExistence(timeout: 3))
+        shot("albums-order-menu")
+        random.tap()
+        let shuffle = app.buttons["albums-shuffle"]
+        XCTAssertTrue(shuffle.waitForExistence(timeout: 3))
+        XCTAssertEqual(app.buttons["albums-order"].value as? String, "Random")
+        settle(shuffle)
+        let before = shownAlbums()
+        XCTAssertGreaterThanOrEqual(before.count, 3)
+        // A new draw: three in a row that keep the same albums in the same places would mean the button does nothing.
+        var changed = false
+        for _ in 0 ..< 3 where !changed {
+            shuffle.tap()
+            settle(shuffle)
+            changed = shownAlbums() != before
+        }
+        XCTAssertTrue(changed, "the shuffle button kept \(before)")
+        shot("albums-order-random")
+
+        app.buttons["albums-order"].tap()
+        XCTAssertTrue(app.buttons["Smart"].waitForExistence(timeout: 3))
+        app.buttons["Smart"].tap()
+        XCTAssertTrue(app.buttons["albums-shuffle"].waitForExistence(timeout: 3))
+        XCTAssertEqual(app.buttons["albums-order"].value as? String, "Smart")
+        shot("albums-order-smart")
+
+        app.buttons["albums-order"].tap()
+        XCTAssertTrue(app.buttons["A–Z"].waitForExistence(timeout: 3))
+        app.buttons["A–Z"].tap()
+        let gone = NSPredicate(format: "exists == false")
+        expectation(for: gone, evaluatedWith: app.buttons["albums-shuffle"])
+        waitForExpectations(timeout: 3)
+    }
+
     func testFolderLetterHeadings() {
         launch("library")
         reveal(app.buttons["folder.iPhone"]).tap()

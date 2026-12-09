@@ -1,9 +1,11 @@
 import SwiftUI
 
-/// The albums as vinyl sleeves in a grid that fills the width, sorted by artist. A library of more than 24 albums is
-/// split under the first letters of its artists, which the index on the right edge jumps to, and folders of songs
-/// without tags come last. A tap on a sleeve plays the album, and a long press opens its songs under its row, which
-/// the list then scrolls to the top so they start on screen.
+/// The albums as vinyl sleeves in a grid that fills the width, in the order that the first heading sets: A–Z, Smart or
+/// Random, as in CarPlay. In A–Z they are sorted by artist, and a library of more than 24 albums is split under the
+/// first letters of its artists, which the index on the right edge jumps to, with folders of songs without tags last.
+/// Smart and Random show every album under one heading, in the order of the last draw. A tap on a sleeve plays the
+/// album, and a long press opens its songs under its row, which the list then scrolls to the top so they start on
+/// screen.
 struct SongsAlbumGrid: View {
     let state: SongsState
     /// The width of a row of the list, which the first row measures.
@@ -12,13 +14,19 @@ struct SongsAlbumGrid: View {
 
     var body: some View {
         let layout = SongsSleeveLayout(width: width)
-        ForEach(SongsAlbumGroup.groups(model.library.artists)) { group in
+        let groups = model.settings.songsAlbums == .alphabetical
+            ? SongsAlbumGroup.groups(model.library.artists)
+            : [SongsAlbumGroup(title: "Albums", albums: state.orderedAlbums())]
+        let first = groups.first?.id
+        ForEach(groups) { group in
             let rows = group.rows(of: layout.columns)
             let open = rows.firstIndex { row in row.albums.contains { $0.id == state.expandedAlbumID } }
             Section {
                 sleeveRows(rows.prefix(open.map { $0 + 1 } ?? rows.count), layout: layout)
             } header: {
-                SongsHeader(group.title)
+                SongsHeader(group.title) {
+                    if group.id == first { SongsAlbumOrderControls(state: state) }
+                }
             }
             .sectionIndexLabel(group.indexLabel)
             .listSectionSpacing(.compact)
@@ -299,5 +307,59 @@ private struct SongsOpenAlbumHeader: View {
         }
         .textCase(nil)
         .frame(minHeight: 28)
+    }
+}
+
+/// The order of the albums, on the right of their first heading: a pill that names the order and opens a menu of the
+/// three, and in Smart and Random the shuffle button that draws another order, as CarPlay's bar has them.
+private struct SongsAlbumOrderControls: View {
+    let state: SongsState
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let order = model.settings.songsAlbums
+        HStack(spacing: 6) {
+            Menu {
+                Picker("Album order", selection: Binding(get: { order }, set: { new in
+                    withAnimation(.snappy(duration: 0.3)) { state.setAlbumOrder(new) }
+                })) {
+                    ForEach(AlbumOrder.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(order.title).font(Theme.font(14, .bold))
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .bold))
+                }
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 12)
+                .frame(height: 26)
+                .background(Theme.fill, in: .capsule)
+                .contentShape(.capsule)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityLabel("Album order")
+            .accessibilityValue(order.title)
+            .accessibilityIdentifier("albums-order")
+            if order != .alphabetical {
+                Button {
+                    Haptics.tick()
+                    withAnimation(.snappy(duration: 0.3)) { state.drawAlbumsAgain() }
+                } label: {
+                    Image(systemName: "shuffle")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 34, height: 26)
+                        .background(Theme.fill, in: .capsule)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Shuffle albums")
+                .accessibilityIdentifier("albums-shuffle")
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .textCase(nil)
     }
 }

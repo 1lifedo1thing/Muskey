@@ -1,8 +1,9 @@
 import Foundation
 
-/// The order of the albums in CarPlay's grids. A car shows only so many covers, so the grid holds a part of the
-/// library: a page of it in A–Z, or a new draw in Smart and Random.
-enum CarPlayAlbumOrder: String, CaseIterable, Sendable {
+/// The order of the albums in CarPlay's grids and on the songs face. A car shows only so many covers, so its grid
+/// holds a part of the library: a page of it in A–Z, or a new draw in Smart and Random. The songs face shows every
+/// album, under letters in A–Z, or in the order of the last draw.
+enum AlbumOrder: String, CaseIterable, Sendable {
     case alphabetical, smart, random
 
     var title: String {
@@ -13,9 +14,23 @@ enum CarPlayAlbumOrder: String, CaseIterable, Sendable {
         }
     }
 
-    var next: CarPlayAlbumOrder {
+    var next: AlbumOrder {
         let all = Self.allCases
         return all[(all.firstIndex(of: self)! + 1) % all.count]
+    }
+
+    /// A new order for Smart or Random, as album ids.
+    static func draw(_ albums: [Album], _ order: AlbumOrder, plays: (Album) -> Int) -> [String] {
+        var random = SystemRandomNumberGenerator()
+        let drawn = order == .smart ? smart(albums, plays: plays, using: &random) : albums.shuffled(using: &random)
+        return drawn.map(\.id)
+    }
+
+    /// The albums in the order of a draw, followed by the albums that came after it.
+    static func arrange(_ albums: [Album], drawn: [String]) -> [Album] {
+        let byID = Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let seen = Set(drawn)
+        return drawn.compactMap { byID[$0] } + albums.filter { !seen.contains($0.id) }
     }
 
     /// Albums played often and albums never played, in turns, so a grid has both familiar and new music. Played

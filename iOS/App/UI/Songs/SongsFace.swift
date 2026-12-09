@@ -97,7 +97,8 @@ private struct SongsList: View {
 
     /// The index of letters on the right edge, while the albums are split under letters.
     private var indexed: Bool {
-        state.query.isEmpty && library.artists.reduce(0) { $0 + $1.albums.count } > SongsAlbumGroup.unlettered
+        state.query.isEmpty && model.settings.songsAlbums == .alphabetical
+            && library.artists.reduce(0) { $0 + $1.albums.count } > SongsAlbumGroup.unlettered
     }
 
     var body: some View {

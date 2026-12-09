@@ -199,13 +199,13 @@ final class CarPlayTests: XCTestCase {
         let albums = (0 ..< 40).map { Album(id: "a\($0)", title: "A\($0)", artist: "X", songs: []) }
         let plays = Dictionary(uniqueKeysWithValues: (0 ..< 10).map { ("a\($0)", $0 == 0 ? 50 : 1) })
         var random = SplitMix(seed: 7)
-        let order = CarPlayAlbumOrder.smart(albums, plays: { plays[$0.id] ?? 0 }, using: &random)
+        let order = AlbumOrder.smart(albums, plays: { plays[$0.id] ?? 0 }, using: &random)
         XCTAssertEqual(Set(order.map(\.id)), Set(albums.map(\.id)))
         for i in 0 ..< 20 { XCTAssertEqual(plays[order[i].id] != nil, i % 2 == 0, "turns at \(i)") }
         XCTAssertTrue(order.dropFirst(20).allSatisfy { plays[$0.id] == nil }, "the never played fill the rest")
         let firsts = (0 ..< 200).filter { seed in
             var random = SplitMix(seed: UInt64(seed))
-            return CarPlayAlbumOrder.smart(albums, plays: { plays[$0.id] ?? 0 }, using: &random).first?.id == "a0"
+            return AlbumOrder.smart(albums, plays: { plays[$0.id] ?? 0 }, using: &random).first?.id == "a0"
         }.count
         XCTAssertGreaterThan(firsts, 140)
     }

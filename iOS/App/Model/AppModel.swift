@@ -59,7 +59,9 @@ final class AppSettings {
     /// Path of the Mac folder that syncs with the Muskey folder, as the Mac names it.
     var syncedFolder: String? { didSet { save("syncedFolder", syncedFolder) } }
     /// The order of the albums in CarPlay's grids, which hold fewer albums than most libraries have.
-    var carPlayAlbums: CarPlayAlbumOrder { didSet { save("carPlayAlbums", carPlayAlbums.rawValue) } }
+    var carPlayAlbums: AlbumOrder { didSet { save("carPlayAlbums", carPlayAlbums.rawValue) } }
+    /// The order of the albums on the songs face, set from the albums' heading.
+    var songsAlbums: AlbumOrder { didSet { save("songsAlbums", songsAlbums.rawValue) } }
 
     private let defaults: UserDefaults
 
@@ -72,7 +74,8 @@ final class AppSettings {
         lyricsScreen = defaults.object(forKey: "lyricsScreen") as? Bool ?? true
         dashboardLiveActivity = defaults.object(forKey: "dashboardLiveActivity") as? Bool ?? true
         syncedFolder = defaults.string(forKey: "syncedFolder")
-        carPlayAlbums = CarPlayAlbumOrder(rawValue: defaults.string(forKey: "carPlayAlbums") ?? "") ?? .smart
+        carPlayAlbums = AlbumOrder(rawValue: defaults.string(forKey: "carPlayAlbums") ?? "") ?? .smart
+        songsAlbums = AlbumOrder(rawValue: defaults.string(forKey: "songsAlbums") ?? "") ?? .alphabetical
     }
 
     private func save(_ key: String, _ value: Any?) { defaults.set(value, forKey: key) }

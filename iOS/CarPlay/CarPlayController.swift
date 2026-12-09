@@ -212,21 +212,10 @@ final class CarPlayController: NSObject {
             if albumPage >= albumPages { albumPage = 0 }
             return Array(all.dropFirst(albumPage * size).prefix(size))
         case .smart, .random:
-            if drawnAlbums.isEmpty { drawnAlbums = draw(all) }
-            let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let drawn = Set(drawnAlbums)
-            let shown = drawnAlbums.compactMap { byID[$0] } + all.filter { !drawn.contains($0.id) }
-            return Array(shown.prefix(size))
+            let library = model.library
+            if drawnAlbums.isEmpty { drawnAlbums = AlbumOrder.draw(all, model.settings.carPlayAlbums, plays: { library.plays(of: $0) }) }
+            return Array(AlbumOrder.arrange(all, drawn: drawnAlbums).prefix(size))
         }
-    }
-
-    private func draw(_ albums: [Album]) -> [String] {
-        var random = SystemRandomNumberGenerator()
-        let library = model.library
-        let order = model.settings.carPlayAlbums == .smart
-            ? CarPlayAlbumOrder.smart(albums, plays: { library.plays(of: $0) }, using: &random)
-            : albums.shuffled(using: &random)
-        return order.map(\.id)
     }
 
     /// The bar of Home and Albums: the order of the albums on the left; on the right, the arrows that page through

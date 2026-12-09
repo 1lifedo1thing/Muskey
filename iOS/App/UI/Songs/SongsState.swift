@@ -49,6 +49,11 @@ final class SongsState {
 
     var query = ""
     var expandedAlbumID: String?
+    /// The album ids of the last Smart or Random draw, which the grid keeps until the shuffle button or another order
+    /// asks for a new one. Albums added after the draw come after it.
+    @ObservationIgnored private var drawnAlbums: [String] = []
+    /// Bumped after each new draw, so the grid reads the albums again.
+    private(set) var draws = 0
     /// The row that the list scrolls to the top next, set when an album opens.
     var scrollTarget: String?
     /// Select is on for the Queue, and the rows picked by their place in it.
@@ -78,6 +83,31 @@ final class SongsState {
     private var toastTask: Task<Void, Never>?
     /// Downloads the songs of a list after its first one, as the Queue needs them.
     private var listTask: Task<Void, Never>?
+
+    /// The albums in the order of the songs face: by artist in A–Z, or in the order of the last draw, which is made
+    /// the first time the albums show in Smart or Random.
+    func orderedAlbums() -> [Album] {
+        _ = draws
+        let all = model.library.artists.flatMap(\.albums)
+        let order = model.settings.songsAlbums
+        guard order != .alphabetical else { return all }
+        let library = model.library
+        if drawnAlbums.isEmpty { drawnAlbums = AlbumOrder.draw(all, order, plays: { library.plays(of: $0) }) }
+        return AlbumOrder.arrange(all, drawn: drawnAlbums)
+    }
+
+    func setAlbumOrder(_ order: AlbumOrder) {
+        guard order != model.settings.songsAlbums else { return }
+        model.settings.songsAlbums = order
+        drawnAlbums = []
+        draws += 1
+    }
+
+    /// The shuffle button: another Smart or Random order.
+    func drawAlbumsAgain() {
+        drawnAlbums = []
+        draws += 1
+    }
 
     init(model: AppModel) {
         self.model = model
