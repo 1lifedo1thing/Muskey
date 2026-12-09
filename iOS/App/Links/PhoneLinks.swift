@@ -13,6 +13,10 @@ protocol PhoneLinkService: AnyObject {
     func details(of link: URL) async throws -> MacWire.LinkDetails
     /// Downloads a link's song into the iPhone's Muskey folder, tagged with `names` when given.
     func download(link: URL, names: MacWire.LinkNames?, progress: @Sendable @escaping (Double) -> Void) async throws -> URL
+    /// Add Album without a Mac: downloads the songs of an album that `known` doesn't have into the Muskey folder, in
+    /// the same layout and with the same tags as the Mac writes, which the folder sync then carries to the Mac.
+    func addAlbum(_ details: MacWire.LinkDetails, link: URL, known: [(title: String, artist: String?)],
+                  progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus
 }
 
 /// The times and sizes of a download on the iPhone, for the self-test.
@@ -101,6 +105,78 @@ final class PhoneLinks: PhoneLinkService {
                                    format: "\(audio.formatID ?? "?") \(audio.ext ?? "?") \(audio.protocol ?? "?")", byYTDLP: byYTDLP)
         log.notice("downloaded \(file.lastPathComponent, privacy: .public): \(bytes, privacy: .public) bytes in \(String(format: "%.2f", fetchSeconds), privacy: .public) s, \(String(format: "%.1f", duration), privacy: .public) s long")
         return result
+    }
+
+    /// Downloads the songs one after the other, since the iPhone shares its network and battery with everything else,
+    /// and writes each one into `Artist/Album/01 Title.m4a` in the Muskey folder with the album's tags and cover. The
+    /// album asks iOS for time to finish when the app leaves the screen, as a song does.
+    func addAlbum(_ details: MacWire.LinkDetails, link: URL, known: [(title: String, artist: String?)],
+                  progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
+        let background = UIApplication.shared.beginBackgroundTask(withName: "Add an album") {}
+        defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
+        let entries = details.entries ?? []
+        let plain = AlbumNames.kind(of: link.absoluteString) != .youtubePlaylist
+        let songs = entries.map { entry -> (title: String, artist: String?) in
+            if entry.artist?.isEmpty == false { return (AlbumNames.cleanTitle(entry.title), entry.artist) }
+            return AlbumNames.song(title: entry.title, channel: nil, plain: plain)
+        }
+        let album = AlbumNames.albumTitle(details.title).isEmpty ? "Unknown Album" : AlbumNames.albumTitle(details.title)
+        let albumArtist = AlbumNames.albumArtist(songs.map(\.artist), owner: details.artist)
+        let folder = AlbumNames.folder(albumArtist: albumArtist, album: album)
+        var status = AlbumStatus(id: UUID().uuidString, link: link.absoluteString, title: album, artist: albumArtist, total: entries.count,
+                                 progress: 0, synced: true, folder: folder)
+        let pending = songs.indices.filter { index in !known.contains { AlbumNames.sameSong($0, songs[index]) } }
+        status.skipped = entries.count - pending.count
+        status.completed = status.skipped
+        progress(status)
+        let cover = await Self.albumCover(details)
+        let work = FileManager.default.temporaryDirectory.appending(path: "album-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: work) }
+        for index in pending {
+            try Task.checkCancellation()
+            let done = Double(status.completed), total = Double(max(1, entries.count))
+            let snapshot = status
+            do {
+                guard let url = URL(string: entries[index].link) else { throw YTDLP.Failure.unsupported("no link") }
+                let song = try await timedDownload(link: url, names: nil, into: work, addToLibrary: false) { part in
+                    var moving = snapshot
+                    moving.progress = (done + part) / total
+                    progress(moving)
+                }
+                let tags = AlbumTags(title: songs[index].title, artist: songs[index].artist ?? albumArtist, album: album, albumArtist: albumArtist,
+                                     track: index + 1, tracks: entries.count)
+                let name = AlbumNames.fileName(title: tags.title, track: tags.track)
+                let target = Library.folder.appending(path: folder).appending(path: name)
+                if await AlbumNames.write(song.file, tags: tags, cover: cover, to: target) != nil { status.added += 1 } else { status.failed += 1 }
+                try? FileManager.default.removeItem(at: song.file)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                log.error("a song of an album couldn't be downloaded: \(error.localizedDescription, privacy: .public)")
+                status.failed += 1
+            }
+            status.completed += 1
+            status.progress = Double(status.completed) / total
+            if status.completed < entries.count { progress(status) }
+        }
+        await AppModel.shared?.library.scanLocal()
+        status.done = true
+        status.progress = 1
+        if status.failed > 0 { status.error = status.failed == 1 ? "1 song couldn't be downloaded" : "\(status.failed) songs couldn't be downloaded" }
+        return status
+    }
+
+    /// The album's cover, square and at most as large as the Mac writes it, from Spotify's largest when it is one.
+    private static func albumCover(_ details: MacWire.LinkDetails) async -> Data? {
+        let addresses = [details.cover.map(AlbumNames.largeSpotifyCover), details.cover, details.entries?.first?.cover].compactMap { $0 }
+        for address in addresses {
+            guard let url = URL(string: address), url.scheme == "https",
+                  let (data, response) = try? await URLSession.shared.data(from: url), (response as? HTTPURLResponse)?.statusCode == 200,
+                  data.count < 15_000_000, let jpeg = AlbumNames.coverJPEG(data)
+            else { continue }
+            return jpeg
+        }
+        return nil
     }
 
     /// A Spotify song keeps the names that Spotify gives it; a video is named from its page, as on the Mac.

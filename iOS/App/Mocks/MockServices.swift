@@ -416,6 +416,32 @@ final class MockMac: MacService {
         return URL(fileURLWithPath: "/mock/\(names?.title ?? MockLinks.title(for: link) ?? "link").m4a")
     }
     func sync() async throws {}
+
+    private(set) var albumsAdded = 0
+
+    /// Adds the songs of the mock playlist one by one, slow enough for a UI test to see `3 of 6`. `--fail=album` fails
+    /// two of them, `--fail=album-once` only on the first try, and `--album-unsynced` stands for a Mac without a synced
+    /// folder, which adds the album to its Downloads folder.
+    func addAlbum(link: URL, progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
+        albumsAdded += 1
+        let failing = MockServices.failing.contains("album") || (MockServices.failing.contains("album-once") && albumsAdded == 1)
+        let songs = MockLinks.playlist.count
+        var status = AlbumStatus(id: "mock\(albumsAdded)", link: link.absoluteString, title: "Night Drive", artist: "Coastal Radio", total: songs,
+                                 progress: 0, synced: !ProcessInfo.processInfo.arguments.contains("--album-unsynced"), folder: "Coastal Radio/Night Drive")
+        progress(status)
+        for done in 1 ... songs {
+            // `--album-holds` stops at 3 of 6, for a screenshot of the progress.
+            try await Task.sleep(for: .milliseconds(MockLinks.holdsAlbum && done == 4 ? 600_000 : 700))
+            status.completed = done
+            if failing, done > songs - 2 { status.failed += 1 } else { status.added += 1 }
+            status.progress = Double(done) / Double(songs)
+            if done < songs { progress(status) }
+        }
+        status.done = true
+        if status.failed > 0 { status.error = "\(status.failed) songs couldn't be downloaded" }
+        return status
+    }
+
     var output: MacOutput = .iPhone
     private(set) var sent: [RemoteCommand] = []
     var kept: Set<String> = []

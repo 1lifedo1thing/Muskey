@@ -305,8 +305,8 @@ private struct SongsLinkEntryRow: View {
     }
 }
 
-/// The head of a pasted playlist or album: its cover, name, owner and count, and Play all, which plays its first song
-/// once it downloads and queues the rest.
+/// The head of a pasted playlist or album: its cover, name, owner and count, Play all, which plays its first song
+/// once it downloads and queues the rest, and Add Album under it for an album or a playlist that the library can keep.
 private struct SongsLinkListHeader: View {
     let url: URL
     let details: MacWire.LinkDetails
@@ -315,42 +315,92 @@ private struct SongsLinkListHeader: View {
     var body: some View {
         let job = state.playingAll?.url == url ? state.playingAll : nil
         let failed = job?.failed == true
-        HStack(spacing: 12) {
-            SongsLinkCover(address: details.cover, size: 64, radius: 12)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(details.title)
-                    .font(Theme.font(17, .bold))
-                    .foregroundStyle(failed ? Theme.failedText : Theme.ink)
-                    .lineLimit(2)
-                if failed {
-                    Pill(text: SongsFailure.downloadFailed.text, tint: Theme.redTint, textColor: Theme.redText)
-                        .accessibilityIdentifier("link-failure")
-                } else if let artist = details.artist, !artist.isEmpty {
-                    Text(artist)
-                        .font(Theme.font(14))
-                        .foregroundStyle(Theme.muted.opacity(0.8))
-                        .lineLimit(1)
+        let album = state.addingAlbum?.url == url ? state.addingAlbum : nil
+        let albumFailed = album?.failed == true
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                SongsLinkCover(address: details.cover, size: 64, radius: 12)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(details.title)
+                        .font(Theme.font(17, .bold))
+                        .foregroundStyle(failed || albumFailed ? Theme.failedText : Theme.ink)
+                        .lineLimit(2)
+                    if failed {
+                        Pill(text: SongsFailure.downloadFailed.text, tint: Theme.redTint, textColor: Theme.redText)
+                            .accessibilityIdentifier("link-failure")
+                    } else if let album, albumFailed {
+                        Pill(text: album.failure, tint: Theme.redTint, textColor: Theme.redText)
+                            .accessibilityIdentifier("link-album-failure")
+                    } else if let artist = details.artist, !artist.isEmpty {
+                        Text(artist)
+                            .font(Theme.font(14))
+                            .foregroundStyle(Theme.muted.opacity(0.8))
+                            .lineLimit(1)
+                    }
+                    Pill(text: count).accessibilityIdentifier("link-count")
                 }
-                Pill(text: count).accessibilityIdentifier("link-count")
+                Spacer(minLength: 6)
+                VStack(alignment: .trailing, spacing: 8) {
+                    HStack(spacing: 8) {
+                        if failed {
+                            SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { state.playAll(details, from: url) }
+                            SongsDismissButton { state.playingAll = nil }
+                        } else if let progress = job?.progress {
+                            SongsLinkProgress(progress: progress)
+                        } else {
+                            SongsCapsuleButton(title: "Play all", systemImage: "play.fill", tint: Theme.honeyTint, textColor: Theme.honeyText) {
+                                state.playAll(details, from: url)
+                            }
+                            .disabled(!(details.entries ?? []).contains(where: state.canPlay))
+                            .accessibilityIdentifier("link-play-all")
+                        }
+                    }
+                    albumControl(album)
+                }
             }
-            Spacer(minLength: 6)
-            if failed {
-                SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { state.playAll(details, from: url) }
-                SongsDismissButton { state.playingAll = nil }
-            } else if let progress = job?.progress {
-                SongsLinkProgress(progress: progress)
-            } else {
-                SongsCapsuleButton(title: "Play all", systemImage: "play.fill", tint: Theme.honeyTint, textColor: Theme.honeyText) {
-                    state.playAll(details, from: url)
-                }
-                .disabled(!(details.entries ?? []).contains(where: state.canPlay))
-                .accessibilityIdentifier("link-play-all")
+            // A Mac without a synced folder keeps the album in its Downloads folder, which the iPhone doesn't get. The
+            // pill goes under the whole row, lined up with the title, so the Mac's name fits on one line.
+            if let album, album.added, album.status?.synced == false {
+                Pill(text: "In Downloads on \(album.mac ?? "the Mac")", tint: Theme.honeyTint, textColor: Theme.honeyText)
+                    .padding(.leading, 76)
+                    .accessibilityIdentifier("link-album-downloads")
             }
         }
         .padding(.vertical, 6)
-        .listRowBackground(SongsLinkFill(progress: job?.progress, failed: failed))
+        .listRowBackground(SongsLinkFill(progress: job?.progress, failed: failed || albumFailed))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("link-list")
+    }
+
+    /// Add Album, then `3 of 12` while the songs download, then Added. A failure gives Retry, which adds the songs
+    /// that are still missing, and an ✕.
+    @ViewBuilder private func albumControl(_ album: AlbumAdding?) -> some View {
+        if let album {
+            if album.failed {
+                HStack(spacing: 8) {
+                    SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { state.addAlbum(details, from: url) }
+                        .accessibilityIdentifier("link-album-retry")
+                    SongsDismissButton { state.addingAlbum = nil }
+                }
+            } else if album.added {
+                Pill(text: "Added", tint: Theme.sageTint, textColor: Theme.sageText)
+                    .accessibilityIdentifier("link-album-added")
+            } else if let count = album.count {
+                Pill(text: count, tint: Theme.honeyTint, textColor: Theme.honeyText)
+                    .monospacedDigit()
+                    .accessibilityLabel("Adding album, \(count)")
+                    .accessibilityIdentifier("link-album-progress")
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(height: 30)
+                    .accessibilityLabel("Adding album")
+                    .accessibilityIdentifier("link-album-progress")
+            }
+        } else if state.canAddAlbum(url) {
+            SongsCapsuleButton(title: "Add Album", systemImage: "plus") { state.addAlbum(details, from: url) }
+                .accessibilityIdentifier("link-add-album")
+        }
     }
 
     /// `13 songs`, or `100 of 150 songs` when the site lists only part of the list.

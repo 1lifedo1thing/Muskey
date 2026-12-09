@@ -27,6 +27,29 @@ struct LinkJob: Equatable {
     var failed = false
 }
 
+/// Add Album of a pasted list, while it adds and after it was added or failed.
+struct AlbumAdding: Equatable {
+    var url: URL
+    var status: AlbumStatus?
+    var failed = false
+    /// The Mac that adds the album, or nil when the iPhone adds it.
+    var mac: String?
+
+    /// `3 of 12`, once the songs are known.
+    var count: String? {
+        guard let status, status.total > 0 else { return nil }
+        return "\(status.completed) of \(status.total)"
+    }
+
+    var added: Bool { status?.done == true && !failed }
+
+    /// `2 songs failed`, or `Adding failed` when no song was the cause.
+    var failure: String {
+        guard let failedSongs = status?.failed, failedSongs > 0 else { return "Adding failed" }
+        return failedSongs == 1 ? "1 song failed" : "\(failedSongs) songs failed"
+    }
+}
+
 /// What the Mac or the iPhone read from the link in the search bar.
 enum LinkLookup: Equatable {
     case reading
@@ -64,6 +87,7 @@ final class SongsState {
     var linkRead: LinkRead?
     /// Play all of a pasted list, while its first song downloads or after it failed. The url is the pasted link.
     var playingAll: LinkJob?
+    var addingAlbum: AlbumAdding?
     var nowPlaying: Song?
     var keeping: Set<String> = []
     /// Songs whose Mac Retry asks whether it answers again, by song id.
@@ -635,6 +659,57 @@ final class SongsState {
             } catch {
                 if SongsFailure.of(error) == .pairAgain { macFailure = .pairAgain }
                 playingAll = LinkJob(url: list, progress: nil, failed: true)
+            }
+        }
+    }
+
+    /// Add Album shows for a link to an album or a playlist of YouTube, YouTube Music or Spotify, while a Mac answers
+    /// or the iPhone has yt-dlp. The iPhone adds the album to its Muskey folder, which the folder sync carries to the
+    /// Mac.
+    func canAddAlbum(_ url: URL) -> Bool {
+        guard AlbumNames.kind(of: url.absoluteString) != nil else { return false }
+        let macAnswers = model.mac?.current.map { model.macAnswers($0.id) } ?? false
+        return macAnswers || model.links != nil
+    }
+
+    /// Add Album: the Mac downloads every song of the list into its synced folder, and the folder sync brings them
+    /// over. Without a Mac that answers, the iPhone downloads them into its Muskey folder. Retry adds the songs that
+    /// are still missing.
+    func addAlbum(_ details: MacWire.LinkDetails, from url: URL) {
+        guard canAddAlbum(url), addingAlbum?.url != url || addingAlbum?.failed == true else { return }
+        Haptics.tap()
+        let mac = linkMac
+        addingAlbum = AlbumAdding(url: url, mac: mac?.current?.name)
+        let progress: @Sendable (AlbumStatus) -> Void = { status in
+            Task { @MainActor [weak self] in
+                guard let self, self.addingAlbum?.url == url, self.addingAlbum?.failed == false, self.addingAlbum?.status?.done != true else { return }
+                self.addingAlbum?.status = status
+            }
+        }
+        Task {
+            do {
+                var status: AlbumStatus?
+                if let mac {
+                    do {
+                        status = try await mac.addAlbum(link: url, progress: progress)
+                    } catch where model.links != nil && Self.macAway(error) && !Task.isCancelled {}
+                }
+                if status == nil {
+                    guard let links = model.links else { throw MacLink.Failure.noMac }
+                    addingAlbum = AlbumAdding(url: url)
+                    let known = library.allSongs.map { (title: $0.title, artist: Optional($0.artist)) }
+                    status = try await links.addAlbum(details, link: url, known: known, progress: progress)
+                    // The folder sync carries the album to the Mac.
+                    if model.mac?.current != nil { try? await model.mac?.sync() }
+                }
+                guard let status, addingAlbum?.url == url else { return }
+                addingAlbum?.status = status
+                addingAlbum?.failed = status.error != nil
+                if status.added > 0 { await library.scanLocal() }
+            } catch {
+                if SongsFailure.of(error) == .pairAgain { macFailure = .pairAgain }
+                guard addingAlbum?.url == url else { return }
+                addingAlbum?.failed = true
             }
         }
     }

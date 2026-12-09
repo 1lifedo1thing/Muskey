@@ -1206,6 +1206,23 @@ final class MacLink: MacService {
         }
     }
 
+    /// Asks the Mac about the album every second while it adds it, which takes minutes for a long one. Once it is
+    /// added, the folder sync brings its songs over.
+    func addAlbum(link: URL, progress: @escaping @Sendable (AlbumStatus) -> Void) async throws -> AlbumStatus {
+        guard let mac = current else { throw Failure.noMac }
+        var status: AlbumStatus = try await post("/api/album", ["link": link.absoluteString], mac: mac)
+        progress(status)
+        let deadline = Date().addingTimeInterval(2 * 60 * 60)
+        while !status.done {
+            guard Date() < deadline else { throw Failure.mac("Adding the album took too long") }
+            try await Task.sleep(for: .seconds(1))
+            status = try await get("/api/album/\(status.id)", mac: mac)
+            progress(status)
+        }
+        if status.synced, status.added > 0 { try? await sync() }
+        return status
+    }
+
     // MARK: Folder sync
 
     func sync() async throws {

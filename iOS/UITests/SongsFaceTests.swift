@@ -807,6 +807,91 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertFalse(probe.contains("Motorway Hymn"), probe)
     }
 
+    func testPastedAlbumIsAddedThroughTheMac() {
+        launch("songs")
+        paste("https://music.youtube.com/playlist?list=OLAK5uy_mock")
+        let add = app.buttons["link-add-album"]
+        XCTAssertTrue(add.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["link-play-all"].exists)
+        shot("link-album")
+        add.tap()
+        let progress = app.descendants(matching: .any)["link-album-progress"]
+        XCTAssertTrue(progress.waitForExistence(timeout: 3))
+        XCTAssertTrue(waitForLabel(progress, "2 of 6"), progress.label)
+        shot("link-album-progress")
+        let added = app.descendants(matching: .any)["link-album-added"]
+        XCTAssertTrue(added.waitForExistence(timeout: 8))
+        XCTAssertEqual(added.label, "Added")
+        XCTAssertFalse(app.descendants(matching: .any)["link-album-downloads"].exists)
+        XCTAssertFalse(add.exists)
+        shot("link-album-added")
+    }
+
+    func testAddAlbumFailureOffersRetry() {
+        launch("songs", ["--fail=album-once"])
+        paste("https://www.youtube.com/playlist?list=PLmock")
+        let add = app.buttons["link-add-album"]
+        XCTAssertTrue(add.waitForExistence(timeout: 6))
+        add.tap()
+        let failure = app.descendants(matching: .any)["link-album-failure"]
+        XCTAssertTrue(failure.waitForExistence(timeout: 8))
+        XCTAssertEqual(failure.label, "2 songs failed")
+        XCTAssertTrue(app.buttons["link-album-retry"].exists)
+        shot("link-album-failed")
+        // Retry adds the songs that are still missing, and this time they download.
+        app.buttons["link-album-retry"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["link-album-added"].waitForExistence(timeout: 8))
+        XCTAssertFalse(failure.exists)
+    }
+
+    func testAddAlbumFailureDismisses() {
+        launch("songs", ["--fail=album"])
+        paste("https://www.youtube.com/playlist?list=PLmock")
+        XCTAssertTrue(app.buttons["link-add-album"].waitForExistence(timeout: 6))
+        app.buttons["link-add-album"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["link-album-failure"].waitForExistence(timeout: 8))
+        app.buttons["Dismiss"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["link-add-album"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.descendants(matching: .any)["link-album-failure"].exists)
+    }
+
+    func testAlbumOnMacWithoutSyncedFolderSaysDownloads() {
+        launch("songs", ["--album-unsynced"])
+        paste("https://open.spotify.com/album/mock")
+        let add = app.buttons["link-add-album"]
+        XCTAssertTrue(add.waitForExistence(timeout: 6))
+        add.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["link-album-added"].waitForExistence(timeout: 10))
+        let downloads = app.descendants(matching: .any)["link-album-downloads"]
+        XCTAssertTrue(downloads.exists)
+        XCTAssertEqual(downloads.label, "In Downloads on Studio Mac")
+        shot("link-album-downloads")
+    }
+
+    func testAddAlbumOnTheIPhoneWhileTheMacIsAway() {
+        launch("songs", ["--mac-offline"])
+        paste("https://music.youtube.com/playlist?list=OLAK5uy_mock")
+        let add = app.buttons["link-add-album"]
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        add.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["link-album-progress"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["link-album-added"].waitForExistence(timeout: 10))
+    }
+
+    func testAddAlbumIsLeftOutForASpotifyPlaylist() {
+        launch("songs")
+        paste("https://open.spotify.com/playlist/mock")
+        XCTAssertTrue(app.buttons["link-play-all"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["link-add-album"].exists)
+    }
+
+    func testAddAlbumIsLeftOutWithoutAMacOrYTDLP() {
+        launch("songs", ["--mac-offline", "--no-phone-links"])
+        paste("https://music.youtube.com/playlist?list=OLAK5uy_mock")
+        XCTAssertTrue(app.descendants(matching: .any)["link-list"].waitForExistence(timeout: 8) || app.buttons["link-row"].waitForExistence(timeout: 2))
+        XCTAssertFalse(app.buttons["link-add-album"].exists)
+    }
+
     func testPlaylistRowPlaysThatSong() {
         launch("songs")
         paste("https://www.youtube.com/playlist?list=PLmock")

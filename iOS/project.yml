@@ -55,6 +55,9 @@ targets:
         group: Mac
       - path: ../Sources/SpotifyLinks.swift
         group: Mac
+      # Add Album's names, tags and covers, the same as the Mac writes them.
+      - path: ../Sources/AlbumNames.swift
+        group: Mac
       - path: ../Sources/HeardLyrics.swift
         group: Mac
       - path: ../Sources/HostedModels.swift

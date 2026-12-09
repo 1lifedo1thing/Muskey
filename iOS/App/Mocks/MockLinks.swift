@@ -6,6 +6,8 @@ import Foundation
 enum MockLinks {
     /// `--link-reading` keeps the Mac reading a link, for a screenshot of the loading row.
     static let holdsReading = ProcessInfo.processInfo.arguments.contains("--link-reading")
+    /// `--album-holds` keeps Add Album at 3 of 6, for a screenshot of its progress.
+    static let holdsAlbum = ProcessInfo.processInfo.arguments.contains("--album-holds")
 
     static func details(for link: URL) -> MacWire.LinkDetails {
         let text = link.absoluteString
@@ -60,6 +62,29 @@ final class MockPhoneLinks: PhoneLinkService {
     }
 
     private(set) var downloads = 0
+
+    private(set) var albumsAdded = 0
+
+    /// Adds the mock playlist's songs on the iPhone, as without a Mac. `--fail=phone-album` fails two of them.
+    func addAlbum(_ details: MacWire.LinkDetails, link: URL, known: [(title: String, artist: String?)],
+                  progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
+        albumsAdded += 1
+        let failing = MockServices.failing.contains("phone-album")
+        let songs = max(1, details.entries?.count ?? 0)
+        var status = AlbumStatus(id: "phone\(albumsAdded)", link: link.absoluteString, title: details.title, artist: details.artist, total: songs,
+                                 progress: 0, synced: true, folder: AlbumNames.folder(albumArtist: details.artist ?? "Unknown Artist", album: details.title))
+        progress(status)
+        for done in 1 ... songs {
+            try await Task.sleep(for: .milliseconds(MockLinks.holdsAlbum && done == 4 ? 600_000 : 700))
+            status.completed = done
+            if failing, done > songs - 2 { status.failed += 1 } else { status.added += 1 }
+            status.progress = Double(done) / Double(songs)
+            if done < songs { progress(status) }
+        }
+        status.done = true
+        if status.failed > 0 { status.error = "\(status.failed) songs couldn't be downloaded" }
+        return status
+    }
 
     func details(of link: URL) async throws -> MacWire.LinkDetails {
         try await Task.sleep(for: .milliseconds(MockLinks.holdsReading ? 600_000 : 900))
