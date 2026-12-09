@@ -789,22 +789,47 @@ struct WebNotes: Encodable {
                 return .text(error.localizedDescription, status: 409)
             }
         case "api/sync" where reads && id == "file":
-            guard let path = request.query["path"], let url = WebSync.resolve(path), FileManager.default.fileExists(atPath: url.path) else { return .notFound }
+            var isFolder: ObjCBool = false
+            guard let path = request.query["path"], let url = WebSync.resolve(path), FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder),
+                  !isFolder.boolValue
+            else { return .notFound }
             return WebLinks.file(url.path, request: request)
         case "api/sync" where request.method == "PUT" && id == "file":
             guard let path = request.headers["x-sync-path"]?.removingPercentEncoding else { return .text("No path", status: 400) }
             let modified = request.headers["x-modified"].flatMap(Double.init)
-            let upload = request.bodyFile
+            // The hash of the file sent, and of the Mac's file that the iPhone's listing saw at the path (`none` for no
+            // file), so a file that arrived in part or one that changed on the Mac since is never written over.
+            let hash = request.headers["x-content-hash"].flatMap(Self.separationHash)
+            let replaces = request.headers["x-replaces"].flatMap { $0 == "none" ? $0 : Self.separationHash($0) }
+            // A small file arrives in the request instead of a file of its own; its length must be the one announced.
+            var upload = request.bodyFile
+            if upload == nil {
+                guard request.body.count == Int(request.headers["content-length"] ?? "0") ?? -1 else { return .text("The file didn't arrive whole", status: 400) }
+                let folder = Self.uploads.appending(path: Self.randomHex())
+                let file = folder.appending(path: "sync-upload")
+                do {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try request.body.write(to: file)
+                } catch {
+                    try? FileManager.default.removeItem(at: folder)
+                    return .text(error.localizedDescription, status: 507)
+                }
+                upload = file
+            }
+            guard let upload else { return .text("No file", status: 400) }
             do {
-                return json(try await Task.detached(priority: .userInitiated) { try WebSync.receive(upload, at: path, modified: modified) }.value)
+                return json(try await Task.detached(priority: .userInitiated) {
+                    try WebSync.receive(upload, at: path, modified: modified, hash: hash, replaces: replaces)
+                }.value)
             } catch {
-                if let upload { try? FileManager.default.removeItem(at: upload.deletingLastPathComponent()) }
+                try? FileManager.default.removeItem(at: upload.deletingLastPathComponent())
                 return .text(error.localizedDescription, status: 409)
             }
         case "api/sync" where request.method == "POST" && id == "delete":
             guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let path = body["path"] else { return .text("No path", status: 400) }
+            let hash = body["hash"]
             do {
-                try await Task.detached(priority: .userInitiated) { try WebSync.delete(path) }.value
+                try await Task.detached(priority: .userInitiated) { try WebSync.delete(path, hash: hash) }.value
                 // The Synced folder can be one of the folders too, whose listing would still hold the file for a minute.
                 await shared.forgetFolderIndex()
                 return WebResponse(status: 204)
@@ -815,8 +840,9 @@ struct WebNotes: Encodable {
             guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let from = body["from"], let to = body["to"] else {
                 return .text("No path", status: 400)
             }
+            let hash = body["hash"]
             do {
-                return json(try await Task.detached(priority: .userInitiated) { try WebSync.move(from, to: to) }.value)
+                return json(try await Task.detached(priority: .userInitiated) { try WebSync.move(from, to: to, hash: hash) }.value)
             } catch {
                 return .text(error.localizedDescription, status: 409)
             }

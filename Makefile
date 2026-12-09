@@ -344,7 +344,7 @@ download-dsym:
 	done; \
 	echo "Downloaded dSYMs for $(VERSION) to $$out"
 
-.PHONY: all install clean setversion build appcast upload release sentry record-dsyms download-dsym stems-model winds-model dettato-model aligner-model trash-test
+.PHONY: all install clean setversion build appcast upload release sentry record-dsyms download-dsym stems-model winds-model dettato-model aligner-model trash-test sync-test
 
 # The Core ML models behind the stems. Each prints the size and the SHA-256 of its zip, which go into ModelDownload.
 # stems-model: BS-Roformer-SW, from its checkpoint and YAML config.
@@ -389,3 +389,9 @@ trash-test:
 	mkdir -p $(BUILD)
 	swiftc -O -target $(TARGET) Sources/WebTrash.swift Scripts/webtrash-tests/main.swift -o $(BUILD)/webtrash-tests
 	$(BUILD)/webtrash-tests
+
+# Checks the Mac's side of the folder sync with the iPhone app on temporary folders.
+sync-test:
+	mkdir -p $(BUILD)
+	swiftc -O -target $(TARGET) Shared/Logging.swift Sources/ContentHash.swift Sources/WebSync.swift Scripts/websync-tests/main.swift -o $(BUILD)/websync-tests
+	$(BUILD)/websync-tests
