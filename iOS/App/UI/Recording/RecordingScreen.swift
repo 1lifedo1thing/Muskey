@@ -7,6 +7,8 @@ struct RecordingToast: Identifiable {
     let id = UUID()
     var text: String
     var actionLabel: String?
+    /// Lane deleted: the studio can undo it only until the next change to the recording, so the pill goes then.
+    var endsWithChange = false
     var action: (@MainActor () -> Void)?
 }
 
@@ -25,7 +27,8 @@ extension AppModel {
     /// opens the screen paused, with the field turned over to the recordings.
     func openRecordingScreen(onList: Bool) {
         guard let studio, !recordingScreen else { return }
-        if player.isPlaying { player.togglePlay() }
+        // The studio leaves the player alone, and the microphone would hear the song.
+        player.pause()
         RecordingEntry.onList = onList
         if onList {
             if studio.recordingID == nil { studio.newRecording() }
@@ -69,8 +72,6 @@ final class RecordingScreenState {
         if studio.state != .paused { stateChanged(from: .paused, to: studio.state) }
     }
 
-    private var library: Library { model.library }
-
     /// The recording has something that Discard would throw away.
     var hasChanges: Bool { studio.unsaved && !studio.lanes.isEmpty }
 
@@ -104,7 +105,9 @@ final class RecordingScreenState {
         switch new {
         case .preRoll:
             over = studio.mode
+            recordingChanged()
         case .recording:
+            recordingChanged()
             if old != .preRoll {
                 over = studio.loop != nil || studio.position < studio.duration - 0.05 ? studio.mode : nil
             }
@@ -163,9 +166,27 @@ final class RecordingScreenState {
     func deleteLane(_ lane: UUID) {
         Haptics.tap()
         withAnimation(.snappy(duration: 0.25)) { studio.deleteLane(lane) }
-        show(RecordingToast(text: "Lane deleted", actionLabel: "Undo") { [weak self] in
+        show(RecordingToast(text: "Lane deleted", actionLabel: "Undo", endsWithChange: true) { [weak self] in
             withAnimation(.snappy(duration: 0.25)) { self?.studio.undoDeleteLane() }
         })
+    }
+
+    func chooseTake(_ group: UUID, _ index: Int) {
+        recordingChanged()
+        studio.chooseTake(group, index)
+    }
+
+    func setVolume(_ volume: Float, of lane: UUID) {
+        recordingChanged()
+        studio.setVolume(volume, of: lane)
+    }
+
+    /// Takes away the Lane deleted pill once its Undo can't work any more: the studio forgets the deleted lane at the
+    /// next recording, take, volume change, Save, or when another recording opens.
+    private func recordingChanged() {
+        guard toast?.endsWithChange == true else { return }
+        toastTask?.cancel()
+        withAnimation(.easeOut(duration: 0.2)) { toast = nil }
     }
 
     // MARK: The field
@@ -217,13 +238,12 @@ final class RecordingScreenState {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         saving = true
         defer { saving = false }
-        let before = studio.recordings.first { $0.id == studio.recordingID }?.file
+        recordingChanged()
         studio.dismissFailure()
         do {
-            let file = try await studio.save(name: trimmed.isEmpty ? studio.name : trimmed)
-            // The songs face lists the recording at once, without reading the whole folder again.
-            if let before, before.standardizedFileURL != file.standardizedFileURL { library.forgetFile(before) }
-            _ = await library.importFile(file)
+            // The studio puts the file in the songs itself, with its key and tempo, and takes out an earlier save
+            // under another name. A name that another recording has gets a number, which `studio.name` then shows.
+            _ = try await studio.save(name: trimmed.isEmpty ? studio.name : trimmed)
             Haptics.flip()
             withAnimation(.snappy(duration: 0.3)) { showDone = false }
             flip(true)
@@ -238,7 +258,10 @@ final class RecordingScreenState {
     func open(_ recording: StudioRecording) {
         Haptics.tap()
         if recording.id == studio.recordingID { return flip(false) }
+        recordingChanged()
         Task { @MainActor in
+            // A recording from before the screen opens as a new project, so `studio.recordingID` and the list's row
+            // for it change to that project's id once it is read.
             try? await studio.open(recording.id)
             wave.seek(studio, to: studio.position)
             flip(false)
@@ -247,12 +270,11 @@ final class RecordingScreenState {
 
     func delete(_ recording: StudioRecording) {
         Haptics.tap()
+        // The studio takes the file out of the songs and puts it back on Undo. Its Undo works until the screen closes
+        // or another recording is deleted, which is when this pill goes too.
         withAnimation(.snappy(duration: 0.25)) { studio.delete(recording.id) }
-        if let file = recording.file { library.forgetFile(file) }
         show(RecordingToast(text: "Recording deleted", actionLabel: "Undo") { [weak self] in
-            guard let self else { return }
-            withAnimation(.snappy(duration: 0.25)) { self.studio.undoDelete() }
-            if let file = recording.file { Task { @MainActor in _ = await self.library.importFile(file) } }
+            withAnimation(.snappy(duration: 0.25)) { self?.studio.undoDelete() }
         })
     }
 
@@ -587,7 +609,7 @@ enum RecordingHooks {
         RecordingEntry.opensDone = arguments.contains("--recording-done")
         RecordingEntry.opensInput = arguments.contains("--recording-input")
         RecordingEntry.armsDiscard = arguments.contains("--recording-discard")
-        if model.player.isPlaying { model.player.togglePlay() }
+        model.player.pause()
         // Presses Record as the screen opens, which shows a failure pill together with --fail=record or mic-denied.
         if arguments.contains("--recording-record") { model.studio?.record() }
         // The cover is presented once the root view is on screen.

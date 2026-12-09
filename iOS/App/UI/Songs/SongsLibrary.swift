@@ -40,12 +40,6 @@ extension Library {
         return localSongs.first { $0.id == id }
     }
 
-    /// Takes a file's song out of the list of iPhone songs, after the file was deleted or replaced.
-    func forgetFile(_ file: URL) {
-        let id = "local:" + Self.relativePath(of: file)
-        localSongs.removeAll { $0.id == id }
-    }
-
     /// A file's path inside the Muskey folder, as the songs of the iPhone name it.
     private static func relativePath(of file: URL) -> String {
         let root = folder.standardizedFileURL.path

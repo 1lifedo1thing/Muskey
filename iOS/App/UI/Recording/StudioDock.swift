@@ -48,7 +48,7 @@ private struct DockWave: View {
         let multi = lanes.count >= 2
         VStack(spacing: 6) {
             if let takes = state.takes {
-                TakeChips(studio: studio, takes: takes)
+                TakeChips(state: state, takes: takes)
                     .frame(height: 26)
                     .transition(.opacity)
             }
@@ -86,7 +86,7 @@ private struct DockWave: View {
 
 /// Take 1, Take 2… for the takes over the loop. The take that plays is tinted red, and a tap picks another.
 private struct TakeChips: View {
-    let studio: RecordingStudio
+    let state: RecordingScreenState
     let takes: StudioTakes
 
     var body: some View {
@@ -96,7 +96,7 @@ private struct TakeChips: View {
                     let chosen = index == takes.chosen
                     Button {
                         Haptics.tick()
-                        studio.chooseTake(takes.id, index)
+                        state.chooseTake(takes.id, index)
                     } label: {
                         Text("Take \(index + 1)")
                             .font(Theme.font(12, .heavy))
@@ -226,7 +226,7 @@ private struct LaneVolumeRing: View {
         .accessibilityValue(RecordingText.percent(volume))
         .accessibilityIdentifier("rec-volume-\(index + 1)")
         .accessibilityAdjustableAction { direction in
-            state.studio.setVolume(volume + (direction == .increment ? 0.1 : -0.1), of: lane.id)
+            state.setVolume(volume + (direction == .increment ? 0.1 : -0.1), of: lane.id)
         }
     }
 
@@ -245,7 +245,7 @@ private struct LaneVolumeRing: View {
         if abs(next - 1) < 0.03 { next = 1 }
         guard abs(next - lane.volume) > 0.001 else { return }
         let crossed = Int((lane.volume * 20).rounded(.down)) != Int((next * 20).rounded(.down)) || next == 1
-        state.studio.setVolume(next, of: lane.id)
+        state.setVolume(next, of: lane.id)
         if crossed { Haptics.tick() }
     }
 
@@ -256,7 +256,7 @@ private struct LaneVolumeRing: View {
         guard tapped else { return }
         if let tappedAt, Date().timeIntervalSince(tappedAt) < 0.35 {
             self.tappedAt = nil
-            state.studio.setVolume(1, of: lane.id)
+            state.setVolume(1, of: lane.id)
             Haptics.tick()
         } else {
             tappedAt = Date()

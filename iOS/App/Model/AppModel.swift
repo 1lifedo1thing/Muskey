@@ -500,6 +500,19 @@ final class Player {
         refresh()
     }
 
+    /// Pauses the song, also while From the start fades it out, where `togglePlay` keeps it playing. The recording
+    /// screen opens over a silent player, so the microphone doesn't hear the song.
+    func pause() {
+        guard song != nil else { return }
+        endStartingOver()
+        if streaming {
+            if isPlaying { model?.sendToMac(.pause) }
+            return
+        }
+        if engine.isPlaying { engine.pause() }
+        refresh()
+    }
+
     func seek(to time: TimeInterval) {
         if streaming {
             model?.sendToMac(.seek(max(0, duration > 0 ? min(time, duration) : time)))

@@ -122,7 +122,9 @@ struct StudioField: View {
                     .float(springs.idle),
                     .float(springs.phase),
                     .float(springs.level),
-                    .float(state == .recording && studio.clipping ? 1 : 0),
+                    // The microphone clips while paused too, which is when the gain gets set; while playing, the
+                    // field shows the recording instead of the microphone.
+                    .float(state != .playing && studio.clipping ? 1 : 0),
                     .float(column),
                     .color(lit),
                     .color(Self.light),

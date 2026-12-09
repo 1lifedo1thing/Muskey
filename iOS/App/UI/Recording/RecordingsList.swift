@@ -197,7 +197,12 @@ private struct MiniWave: View {
 
     var body: some View {
         Canvas { context, size in
-            guard !peaks.isEmpty else { return }
+            // The peaks of an older file are read a moment after the list shows, so the row keeps a line until then.
+            guard !peaks.isEmpty else {
+                context.fill(Path(roundedRect: CGRect(x: 0, y: size.height / 2 - 0.5, width: size.width, height: 1), cornerRadius: 0.5),
+                             with: .color(color.opacity(0.5)))
+                return
+            }
             let step = size.width / CGFloat(peaks.count)
             for (i, peak) in peaks.enumerated() {
                 let height = max(1, CGFloat(min(1, max(0, peak))) * size.height)
