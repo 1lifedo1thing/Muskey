@@ -455,3 +455,15 @@ A scroll over a stem changes its volume, from 0 to 150 %, by 1 % for every 3 poi
 | `--test-hang S` | Block the main thread for S seconds, 3 seconds after launch, and report hangs to Sentry from 2 seconds on |
 
 Muskey writes each result to its log, which [Logs](#logs) explains how to read.
+
+## Testing the iPhone app
+
+`iOS/Scripts/test.sh` builds the iPhone app for the iOS Simulator and runs its tests on clones of one simulator, which Xcode makes for the run and deletes after it. It prints the failures at the end, with the path of the result bundle.
+
+- `iOS/Scripts/test.sh smoke` runs the unit tests and the smoke set, one or two UI tests for the main paths of each screen. It leaves out the three unit tests that take a minute or more each, so that it is quick enough to run after every change.
+- `iOS/Scripts/test.sh full` runs every unit test and every UI test, before a release.
+- `iOS/Scripts/test.sh testPlayFromAlbum SongsQueueTests` runs the unit tests and the named tests. A name is a test method, a class, `Class/testMethod`, or a whole face: `SongsFaceTests`, `PlayerFaceTests` or `RecordingTests`.
+
+The option `--sim <UDID>` picks the simulator to clone (the first booted iPhone otherwise), `--workers N` sets how many clones run at once, and `--help` lists the others.
+
+The UI tests launch the app with `--mock --no-animations`. The second flag turns off the app's animations, so a page turn or a sheet lands at once and XCTest doesn't wait for it to end. A test that checks an animation passes `--animations` to keep them. The tests wait with `appears(within:)` and `disappears(within:)`, which check at once and then four times a second, instead of `waitForExistence(timeout:)`, which checks once a second. Parallel testing gives each clone a whole class at a time, so the tests of each face are split into classes by the part of the face that they cover.
