@@ -909,6 +909,8 @@ final class AppModel {
     let library: Library
     let player: Player
     let mac: MacService?
+    /// yt-dlp inside the app, which reads and downloads links while no Mac answers.
+    let links: PhoneLinkService?
     let lyricsService: LyricsService?
     let analyzer: SongAnalyzer?
     let models: ModelStore?
@@ -939,12 +941,13 @@ final class AppModel {
 
     init(engine: AudioEngine, mac: MacService?, lyrics: LyricsService?, analyzer: SongAnalyzer?,
          models: ModelStore? = nil, recorder: MicRecorder? = nil, notes: NotesTranscriber? = nil,
-         settings: AppSettings? = nil, memory: SongMemoryStore? = nil, voice: MyVoice? = nil) {
+         settings: AppSettings? = nil, memory: SongMemoryStore? = nil, voice: MyVoice? = nil, links: PhoneLinkService? = nil) {
         self.settings = settings ?? AppSettings()
         self.voice = voice ?? MyVoice()
         library = Library()
         player = Player(engine: engine, library: library, memory: memory ?? SongMemoryStore())
         self.mac = mac
+        self.links = links
         lyricsService = lyrics
         self.analyzer = analyzer
         self.models = models

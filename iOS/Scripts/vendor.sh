@@ -28,3 +28,6 @@ if [ ! -e "$VENDOR/eigen3/Eigen" ]; then
 fi
 
 VENDOR="$VENDOR" "$(dirname "$0")/build-essentia.sh"
+
+# CPython for iOS and yt-dlp, which read links on the iPhone while no Mac answers.
+VENDOR="$VENDOR" "$(dirname "$0")/python-vendor.sh"

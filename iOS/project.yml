@@ -88,6 +88,10 @@ targets:
         script: "\"$SRCROOT/Scripts/vendor.sh\""
         basedOnDependencyAnalysis: false
     postBuildScripts:
+      # Python's standard library, its binary modules as frameworks, and yt-dlp, which read links without a Mac.
+      - name: Python
+        script: "\"$SRCROOT/Scripts/python-install.sh\""
+        basedOnDependencyAnalysis: false
       - name: Push relay
         script: "\"$SRCROOT/Scripts/push-relay.sh\""
         basedOnDependencyAnalysis: false
@@ -97,6 +101,8 @@ targets:
         optional: true
       - framework: ../vendor/Essentia.xcframework
         embed: false
+      - framework: ../vendor/Python.xcframework
+        embed: true
       - sdk: Accelerate.framework
       - sdk: CoreML.framework
       - sdk: SoundAnalysis.framework
