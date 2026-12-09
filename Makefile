@@ -67,12 +67,12 @@ MPG123_LIB := $(shell brew --prefix mpg123 2>/dev/null)/lib/libmpg123.a
 $(LAME_LIB):
 	@echo "Save Song needs LAME for MP3: brew install lame" && exit 1
 
-# whisper.cpp 1.9.5 turns speech into text with a time for each word, on the GPU through Metal. It is linked statically
+# whisper.cpp 1.9.6 turns speech into text with a time for each word, on the GPU through Metal. It is linked statically
 # with the Metal shaders embedded, so the app needs no extra files next to it. GGML_NATIVE is off because it would tune
 # the CPU code for the Mac that builds it, and a newer chip's instructions crash older Apple Silicon. OpenMP is off so
 # the app never depends on a Homebrew libomp.
 WHISPER := $(VENDOR)/whisper.cpp
-WHISPER_COMMIT := d1be6fde11ac6e0407606b4e42fe72d34add8037
+WHISPER_COMMIT := 96ec4d9823e9d0211944172da35f9f29134af990
 WHISPER_BUILD := $(WHISPER)/build
 WHISPER_LIB := $(WHISPER_BUILD)/src/libwhisper.a
 WHISPER_LIBS := $(WHISPER_LIB) $(addprefix $(WHISPER_BUILD)/ggml/src/,libggml.a libggml-base.a libggml-cpu.a \
