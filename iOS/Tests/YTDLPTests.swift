@@ -186,6 +186,21 @@ final class YTDLPUpdateTests: XCTestCase {
         XCTAssertEqual(YTDLPUpdate.installed(in: folder)?.version, "2026.12.10")
     }
 
+    /// An app's container sits under /var, which is a link to /private/var, so listing the folder names its files under
+    /// another path than the one the copy was written to.
+    func testInstallKeepsTheNewCopyBelowALink() throws {
+        let real = folder.appending(path: "real"), link = folder.appending(path: "link")
+        try FileManager.default.createDirectory(at: real.appending(path: "yt-dlp"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: real.path)
+        let updates = link.appending(path: "yt-dlp")
+        let old = Data("old".utf8), new = Data("new".utf8)
+        _ = try YTDLPUpdate.install(old, version: "2026.12.06", sums: "\(YTDLPUpdate.sha256(of: old))  yt-dlp\n", in: updates)
+        let installed = try YTDLPUpdate.install(new, version: "2026.12.10", sums: "\(YTDLPUpdate.sha256(of: new))  yt-dlp\n", in: updates)
+        XCTAssertEqual(try Data(contentsOf: installed.file), new)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: updates.path), ["yt-dlp-2026.12.10.zip"])
+        XCTAssertEqual(YTDLPUpdate.installed(in: updates)?.version, "2026.12.10")
+    }
+
     func testInstalledPicksTheNewest() throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for version in ["2026.11.30", "2026.12.10", "2026.12.06"] {

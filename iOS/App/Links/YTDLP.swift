@@ -355,13 +355,14 @@ actor YTDLP {
 
     /// Downloads the newest yt-dlp when it is newer than the one in use, and starts it. Returns whether it changed.
     /// Without `force`, the release is checked at most every few hours. The self-test passes an old `current`, so that
-    /// the newest release is downloaded even when it is the one in use.
+    /// the newest release is downloaded and started even when it is the one in use.
     @discardableResult
     func update(force: Bool, current version: String? = nil) async throws -> Bool {
         let current = try await start()
         guard let installed = try await YTDLPUpdate.check(current: version ?? current.version, force: force) else { return false }
-        let answer = try await Self.call("start", ["cache": Self.cacheFolder.path, "jsc": Self.solver,
-                                                   "update": ["path": installed.file.path, "version": installed.version]])
+        var update: [String: Any] = ["path": installed.file.path, "version": installed.version]
+        if version != nil { update["force"] = true }
+        let answer = try await Self.call("start", ["cache": Self.cacheFolder.path, "jsc": Self.solver, "update": update])
         if let failure = Failure.of(answer) { throw failure }
         started?.version = answer.version ?? installed.version
         started?.source = answer.source ?? "update"

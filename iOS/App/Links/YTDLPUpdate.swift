@@ -90,7 +90,10 @@ enum YTDLPUpdate {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appending(path: "yt-dlp-\(version).zip")
         try data.write(to: file, options: .atomic)
-        for other in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] where other != file {
+        // Compared by name: a listing resolves links in the path (an app's container under /var is listed under
+        // /private/var), so the listed URL of the new copy differs from `file`.
+        for other in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            where other.lastPathComponent != file.lastPathComponent {
             try? FileManager.default.removeItem(at: other)
         }
         return Installed(version: version, file: file)

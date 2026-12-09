@@ -80,8 +80,9 @@ def _version_tuple(text):
 
 
 def _load(update):
-    """Imports yt-dlp from a downloaded update when it is newer than the bundled copy, and from the bundle otherwise.
-    A copy that was imported before is forgotten first, so an update takes effect without restarting the app."""
+    """Imports yt-dlp from a downloaded update when it is newer than the bundled copy (or when `force` is set, which the
+    self-test does to start a download of the same version), and from the bundle otherwise. A copy that was imported
+    before is forgotten first, so an update takes effect without restarting the app."""
     for path in list(sys.path):
         if os.path.basename(path).startswith('yt-dlp-') and path.endswith('.zip'):
             sys.path.remove(path)
@@ -92,7 +93,8 @@ def _load(update):
 
     bundled = _bundled_version()
     source = 'bundled'
-    if update and os.path.exists(update['path']) and _version_tuple(update['version']) > _version_tuple(bundled):
+    newer = update and (update.get('force') or _version_tuple(update['version']) > _version_tuple(bundled))
+    if newer and os.path.exists(update['path']):
         sys.path.insert(0, update['path'])
         source = 'update'
     import yt_dlp

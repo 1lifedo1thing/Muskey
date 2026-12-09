@@ -13,7 +13,7 @@ extension LiveServices {
 /// the song of each song link into a temporary folder (never into the library), and writes its times and sizes to
 /// Library/Caches/ytdlp-selftest.log, ending with `DONE ytdlp`. `--ytdlp-jsc=none` reads YouTube without solving its
 /// challenges, `--ytdlp-update` checks for a newer yt-dlp and starts it, and `--ytdlp-update=old` downloads the newest
-/// release even when the app has it.
+/// release and starts it even when the app has the same version.
 @MainActor
 enum YTDLPSelfTest {
     static func startIfAsked() {
@@ -71,7 +71,9 @@ enum YTDLPSelfTest {
                 let changed = try await YTDLP.shared.update(force: true, current: update.isEmpty ? nil : update)
                 let now = await YTDLP.shared.version()
                 let file = YTDLPUpdate.installed().map { " from \($0.file.lastPathComponent)" } ?? ""
-                log("OK update in \(seconds(Date().timeIntervalSince(checked))): \(changed ? "now" : "still") yt-dlp \(now?.version ?? "?") (\(now?.source ?? "?"))\(file)")
+                // A forced update downloads and starts the newest release, so keeping the bundled copy is a failure.
+                let ok = changed || update.isEmpty
+                log("\(ok ? "OK" : "FAIL") update in \(seconds(Date().timeIntervalSince(checked))): \(changed ? "now" : "still") yt-dlp \(now?.version ?? "?") (\(now?.source ?? "?"))\(file)")
             } catch {
                 log("FAIL update: \(error.localizedDescription)")
             }
