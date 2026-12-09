@@ -389,8 +389,8 @@ final class MacLink: MacService {
     }
 
     func probeAll() {
-        // Registered before this returns, so a request made right after waits for the probe instead of failing on the
-        // status that the app remembered from its last launch.
+        // Registered before this returns, so a request made right after waits for this probe instead of starting
+        // another. A Mac that didn't answer at the last launch still fails a request at once until this probe finds it.
         for mac in macs { _ = startProbe(mac) }
     }
 
