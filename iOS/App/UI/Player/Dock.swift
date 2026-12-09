@@ -173,12 +173,20 @@ private struct Transport: View {
         }
         .task(id: player.song?.id) { await wave.load(player: player) }
         .task(id: laneKey) { await wave.loadLanes(player: player) }
-        .onChange(of: model.settings.skipButtons) { _, pair in
-            // A choice made in Settings turns the buttons too, unless a swipe already did.
+        .onChange(of: "\(singing) \(model.settings.skipButtons.rawValue)") {
+            // A choice made in Settings turns the buttons too, unless a swipe already did, and so does the lyrics face
+            // with its 30 second buttons coming or going.
+            let pair = skipPair
             guard let turn = skipTurn, SkipButton.pair(at: turn) != pair else { return }
             withAnimation(SkipButton.flip) { skipTurn = turn + 180 }
         }
     }
+
+    /// The lyrics face has Back 30 seconds and Forward 30 seconds under the disc, so the skip buttons change to the
+    /// songs while it shows, whatever Skip buttons says.
+    private var singing: Bool { model.discFace == .lyrics && !ui.lyricsFull && ui.notes == nil }
+
+    private var skipPair: SkipButtons { singing ? .songs : model.settings.skipButtons }
 
     /// The clocks and the five buttons. The room between them drags the dock open or closed.
     private var controls: some View {
@@ -189,7 +197,7 @@ private struct Transport: View {
             HStack {
                 LoopButton(wave: wave)
                 Spacer()
-                SkipButton(forward: false, turn: $skipTurn)
+                SkipButton(forward: false, pair: skipPair, keeps: !singing, turn: $skipTurn)
                 Spacer()
                 Button {
                     player.togglePlay()
@@ -207,7 +215,7 @@ private struct Transport: View {
                 .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
                 .accessibilityIdentifier("playButton")
                 Spacer()
-                SkipButton(forward: true, turn: $skipTurn)
+                SkipButton(forward: true, pair: skipPair, keeps: !singing, turn: $skipTurn)
                 Spacer()
                 VocalsButton(dismissedFailure: $dismissedFailure, ui: ui)
             }
@@ -231,11 +239,16 @@ private struct Transport: View {
     }
 }
 
-/// Back 5 seconds or Forward 5 seconds, or Previous song or Next song, as Skip buttons says. A swipe up or down on either
-/// one flips both to the other pair, a half turn around their horizontal middle, and Skip buttons keeps the choice.
+/// Back 5 seconds or Forward 5 seconds, or Previous song or Next song, as Skip buttons says, and the songs while the
+/// lyrics face shows its 30 second buttons. A swipe up or down on either one flips both to the other pair, a half turn
+/// around their horizontal middle, and Skip buttons keeps the choice, except over the lyrics.
 private struct SkipButton: View {
     @Environment(AppModel.self) private var model
     let forward: Bool
+    /// The pair that shows before any swipe.
+    let pair: SkipButtons
+    /// A swipe saves its pair in Skip buttons.
+    let keeps: Bool
     @Binding var turn: Double?
 
     static let flip = Animation.spring(duration: 0.32, bounce: 0)
@@ -248,7 +261,7 @@ private struct SkipButton: View {
 
     var body: some View {
         let player = model.player
-        let angle = turn ?? (model.settings.skipButtons == .songs ? 180 : 0)
+        let angle = turn ?? (pair == .songs ? 180 : 0)
         RoundButton(systemImage: forward ? "goforward.5" : "gobackward.5", label: forward ? "Forward 5 seconds" : "Back 5 seconds",
                     identifier: forward ? "forward5" : "back5") {
             player.skip(forward ? 5 : -5)
@@ -279,11 +292,11 @@ private struct SkipButton: View {
 
     /// A swipe up turns the top of the buttons away, a swipe down turns it towards the eye.
     private func flip(up: Bool) {
-        let from = turn ?? (model.settings.skipButtons == .songs ? 180 : 0)
+        let from = turn ?? (pair == .songs ? 180 : 0)
         let to = from + (up ? 180 : -180)
         Haptics.tap()
         withAnimation(Self.flip) { turn = to }
-        model.settings.skipButtons = Self.pair(at: to)
+        if keeps { model.settings.skipButtons = Self.pair(at: to) }
     }
 }
 

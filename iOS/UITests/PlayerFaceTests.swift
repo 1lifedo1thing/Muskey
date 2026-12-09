@@ -482,6 +482,27 @@ final class PlayerFaceTests: XCTestCase {
 
     // The way back (a second swipe, up or down) was checked by hand on a simulator: a second synthesized drag on these
     // buttons doesn't reach the app in a UI test.
+    /// The lyrics face has its own 30 second buttons, so the skip buttons change to the songs while it shows and back to
+    /// 5 seconds after it, without a change to Skip buttons.
+    func testLyricsTurnSkipButtonsToSongs() {
+        launch()
+        XCTAssertTrue(app.staticTexts["Paper Lanterns"].waitForExistence(timeout: 4))
+        element("record").swipeLeft()
+        XCTAssertTrue(element("lyrics").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("forward30").waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.6)
+        // The place of Forward 5 seconds plays the next song while the lyrics show.
+        element("forward5").tap()
+        XCTAssertTrue(app.staticTexts["Salt and Cedar"].waitForExistence(timeout: 4))
+        element("lyrics").swipeRight()
+        XCTAssertTrue(element("record").waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.6)
+        let before = elapsed()
+        element("forward5").tap()
+        waitFor { self.elapsed() >= before + 4 }
+        XCTAssertTrue(app.staticTexts["Salt and Cedar"].exists)
+    }
+
     func testSwipeOnSkipButtonsFlipsThemToSongs() {
         launch()
         flick(element("back5"), dy: -80)
