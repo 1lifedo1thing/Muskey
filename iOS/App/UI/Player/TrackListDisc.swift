@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Turns the whole disc, the record with the ring around it, over around its horizontal middle to show the songs that
-/// the song plays among on its back. A slide down on the record turns it over; a pull down past the top of the list,
+/// the song plays among on its back. A slide up on the record turns it over; a pull down past the top of the list,
 /// a swipe left or right on it, or a tap on a song turns it back.
 struct DiscTracks: ViewModifier {
     @Environment(AppModel.self) private var model
@@ -21,7 +21,8 @@ struct DiscTracks: ViewModifier {
     }()
 }
 
-/// The turn itself, drawn frame by frame: the top edge comes down towards the eye, as the finger pulled it.
+/// The turn itself, drawn frame by frame: the bottom edge comes up towards the eye, as the finger pushed it, and a
+/// turn back brings the top edge down again, as the pull down past the top of the list does.
 private struct DiscFlip<Back: View>: ViewModifier, Animatable {
     var progress: Double
     let back: Back
@@ -36,14 +37,14 @@ private struct DiscFlip<Back: View>: ViewModifier, Animatable {
         let front = angle <= 90
         ZStack {
             content
-                .rotation3DEffect(.degrees(-angle), axis: (x: 1, y: 0, z: 0), perspective: 0.35)
+                .rotation3DEffect(.degrees(angle), axis: (x: 1, y: 0, z: 0), perspective: 0.35)
                 .opacity(front ? 1 : 0)
                 .allowsHitTesting(front)
                 .accessibilityHidden(!front)
             // The list is only built while the disc turns or shows it.
             if progress > 0.001 {
                 back
-                    .rotation3DEffect(.degrees(180 - angle), axis: (x: 1, y: 0, z: 0), perspective: 0.35)
+                    .rotation3DEffect(.degrees(angle - 180), axis: (x: 1, y: 0, z: 0), perspective: 0.35)
                     .opacity(front ? 0 : 1)
                     .allowsHitTesting(!front)
                     .accessibilityHidden(front)
@@ -102,7 +103,8 @@ struct TrackListDisc: View {
                 // while it turns edge-on gives UIKit a NaN offset, and the app crashed.
                 .scrollDisabled(model.discFace != .tracks)
                 .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, top in
-                    // A pull down past the top of the list turns the disc back, as the slide down turned it over.
+                    // A pull down past the top of the list turns the disc back, the opposite way of the slide up that
+                    // turned it over.
                     if top < -56 { ui.showTracks(false, of: model) }
                 }
                 .onAppear {

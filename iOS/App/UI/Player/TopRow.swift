@@ -21,7 +21,8 @@ struct TopRow: View {
                 GlassRoundButton(systemImage: "xmark", label: "Close full screen") { ui.setLyricsFull(false) }
                     .accessibilityIdentifier("closeLyrics")
             } else {
-                GlassRoundButton(systemImage: "music.note.list", label: "Songs") { turnPage(.up) }
+                // The page turns down, as the slide down on the record turns it.
+                GlassRoundButton(systemImage: "music.note.list", label: "Songs") { turnPage(.down) }
                     .accessibilityIdentifier("songsButton")
             }
             // What the app is doing before the song plays takes the middle of the row, over the title when the

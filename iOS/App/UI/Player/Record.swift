@@ -7,8 +7,8 @@ import UIKit
 ///
 /// A tap plays or pauses as soon as the finger lifts. A second tap soon after it acts as soon as it presses, by where
 /// it lands: on the left half it plays the previous song, on the right half the next one, each with its glyph, and on
-/// the label in the middle it starts the song over calmly. A long press turns Repeat song on or off, a slide up turns
-/// the page to the songs, a slide down turns the disc over to the songs of the album, and a swipe left or right shows
+/// the label in the middle it starts the song over calmly. A long press turns Repeat song on or off, a slide down turns
+/// the page to the songs, a slide up turns the disc over to the songs of the album, and a swipe left or right shows
 /// the lyrics.
 struct RecordView: View {
     @Environment(AppModel.self) private var model
@@ -113,8 +113,8 @@ struct RecordView: View {
                 },
                 slide: { edge in
                     switch edge {
-                    case .top: turnPage(.up)
-                    case .bottom: ui.showTracks(true, of: model)
+                    case .top: ui.showTracks(true, of: model)
+                    case .bottom: turnPage(.down)
                     case .leading: ui.showDiscFace(.lyrics, of: model, finger: -1)
                     case .trailing: ui.showDiscFace(.lyrics, of: model, finger: 1)
                     }

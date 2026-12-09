@@ -22,7 +22,7 @@ struct LyricsDisc: View {
                     .onEnded { value in
                         guard !ui.pinching else { return }
                         let dx = value.translation.width, dy = value.translation.height
-                        // Without lines to scroll, a swipe up or down turns the page, as it does on the record.
+                        // Without lines to scroll, a swipe up or down turns the page to the songs.
                         if abs(dy) > abs(dx) * 1.3, !hasLines, abs(dy) > 50 || abs(value.predictedEndTranslation.height) > 120 {
                             turnPage(dy < 0 ? .up : .down)
                             return
