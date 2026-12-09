@@ -529,6 +529,16 @@ struct WebNotes: Encodable {
             // A cover that `/api/link` named, since the page may only load pictures from the Mac.
             guard let url = request.query["url"], let cover = await LinkReader.shared.cover(url) else { return .notFound }
             return WebResponse(status: 200, headers: [("Content-Type", cover.type), ("Cache-Control", "private, max-age=3600")], body: .data(cover.data))
+        case "api/album" where request.method == "POST" && parts.count == 2:
+            // Add Album: the Mac downloads every song of an album into the synced folder, and the iPhone's folder sync
+            // brings them over. The answer is the job, which `/api/album/ID` tells about until it is done.
+            guard let body = try? JSONDecoder().decode(WebOpen.self, from: request.body), let link = body.link?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  AlbumNames.kind(of: link) != nil
+            else { return .text("That isn't a link to an album", status: 400) }
+            return json(await MainActor.run { AlbumAdder.shared.add(link, quiet: WebRemote.headless == true).status })
+        case "api/album" where reads && parts.count == 3:
+            guard let id, let status = await MainActor.run(body: { AlbumAdder.shared.job(id)?.status }) else { return .notFound }
+            return json(status)
         case "api/upload" where request.method == "POST" && parts.count == 2:
             guard let file = request.bodyFile else { return .text("Send the song as the body", status: 400) }
             let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0

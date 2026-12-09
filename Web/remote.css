@@ -461,6 +461,10 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 .link-head .song-title { font-size: 17px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .link-head .pills { margin-top: 5px; }
 .link-head.failed .song-artist { color: var(--failed); font-weight: 600; }
+.link-actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; flex: none; }
+.link-actions .button { justify-content: center; }
+#link-add-album { font-variant-numeric: tabular-nums; min-width: 112px; }
+#link-add-album.added { background: var(--sage-tint); color: var(--sage-text); opacity: 1; }
 .link-entry { --inset: 50px; min-height: 48px; }
 .link-entry .number { flex: none; min-width: 24px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--muted) 60%, transparent); }
 .link-reading .song-title { color: color-mix(in srgb, var(--muted) 80%, transparent); font-weight: 500; }

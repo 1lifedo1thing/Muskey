@@ -112,6 +112,12 @@ struct ActivityPillView: View {
             done("\(name) recovered") { button("Play", action: model.reveal) }
         case let .recordingFailed(name):
             failure("Saving \(name) failed") { button("Retry", action: model.retry) }
+        case let .addingAlbum(name, detail, progress):
+            working("Adding \(name)", progress: progress, detail: detail)
+        case let .albumAdded(name, inDownloads):
+            done(inDownloads ? "\(name) added to Downloads" : "\(name) added") { button("Show in Finder", action: model.reveal) }
+        case let .albumFailed(name):
+            failure("Adding \(name) failed") { button("Retry", action: model.retry) }
         }
     }
 

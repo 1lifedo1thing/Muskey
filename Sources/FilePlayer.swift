@@ -66,6 +66,12 @@ enum OpenActivity: Equatable {
     case recovered(name: String)
     /// A recording from the microphone couldn't be written as a song file, and Retry tries again.
     case recordingFailed(name: String)
+    /// Add Album downloads the songs of an album, with the songs done out of all of them (`3 of 12`).
+    case addingAlbum(name: String, detail: String?, progress: Double?)
+    /// The album was added, and Show in Finder shows its folder. Without a synced folder it went into Downloads.
+    case albumAdded(name: String, inDownloads: Bool)
+    /// Some songs of the album couldn't be downloaded, and Retry adds the ones that are missing.
+    case albumFailed(name: String)
 }
 
 /// Plays the songs that Muskey opens: files, links to audio and video files, and pages that yt-dlp downloads from.

@@ -39,6 +39,8 @@ struct LinkDetails: Codable, Equatable {
     /// For a list: how many songs the site says it holds, which can be more than `entries` lists.
     var count: Int?
     var entries: [Entry]?
+    /// For a list: an album or a playlist that Add Album takes, which `/api/album` downloads into the synced folder.
+    var album: Bool?
 }
 
 /// The names that a song downloaded from a link is tagged with, instead of the ones that the downloaded page gives:
@@ -320,12 +322,13 @@ enum LinkParse {
 
     private func read(_ link: String) async -> LinkAnswer {
         let started = Date()
-        let answer: LinkAnswer
+        var answer: LinkAnswer
         if let uri = Spotify.uri(from: link) {
             answer = await readSpotify(uri)
         } else {
             answer = await readPage(link)
         }
+        if answer.details?.kind == .list, AlbumNames.kind(of: link) != nil { answer.details?.album = true }
         if let details = answer.details {
             for cover in [details.cover] + (details.entries ?? []).map(\.cover) {
                 if let cover { covers.insert(cover) }

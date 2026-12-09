@@ -1715,6 +1715,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if TestFlags.has("--selftest") { exit(PitchSelfTest.run()) }
         if TestFlags.has("--links-selftest") { exit(LinkDetailsSelfTest.run()) }
         if let link = TestFlags.value("--link-details") { LinkDetailsSelfTest.read(link) }
+        if let link = TestFlags.value("--add-album"), let folder = TestFlags.value("--add-album-to") { AlbumAddSelfTest.add(link, into: folder) }
         if let path = TestFlags.value("--stems-cache") { exit(CachedStemsTest.runFile(path, speed: TestFlags.value("--speed").flatMap(Double.init) ?? 1)) }
         let app = NSApplication.shared
         app.delegate = delegate
@@ -1839,6 +1840,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             addingLocation ? add([url], next: false) : open([url])
         }
+        panel.onAddAlbum = { link in MainActor.assumeIsolated { _ = AlbumAdder.shared.add(link) } }
         if Self.logKeys { panel.onLog = { [weak self] in self?.log($0, .debug) } }
         // The HUD takes the keyboard back while a key is picked, and the app that was in front otherwise.
         panel.onClose = { [weak self] in
@@ -2955,6 +2957,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onMicEdit = { [weak self] in self?.editMic($0) }
         model.onRecordingEdit = { [weak self] in self?.editRecording($0) }
         filePlayer.onActivity = { [weak self] in self?.openActivity = $0 }
+        MainActor.assumeIsolated { AlbumAdder.shared.onChange = { [weak self] in self?.albumChanged($0) } }
         filePlayer.onPlaying = { [weak self] in self?.filePlays() }
         filePlayer.pauseOthers = { [weak self] done in
             guard let self else { return done() }
@@ -2967,18 +2970,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 saveActivity = nil
                 return recoverRecordings()
             }
+            if openActivity == nil, saveActivity == nil, case .albumFailed = albumActivity, let job = albumShown {
+                albumActivity = nil
+                // The songs that were added are in the library now, so only the missing ones download again.
+                return albumChanged(MainActor.assumeIsolated { AlbumAdder.shared.add(job.link) })
+            }
             filePlayer.retry()
         }
         activityPill.onInstall = { [weak self] in self?.filePlayer.installDownloader() }
         activityPill.onDismiss = { [weak self] in
             guard let self else { return }
-            if openActivity != nil { filePlayer.dismiss() } else { saveActivity = nil }
+            if openActivity != nil { filePlayer.dismiss() } else if saveActivity != nil { saveActivity = nil } else { albumActivity = nil }
         }
         model.onOpenRetry = { [weak self] in self?.filePlayer.retry() }
         model.onOpenInstall = { [weak self] in self?.filePlayer.installDownloader() }
         model.onOpenCancel = { [weak self] in self?.cancelOpening() }
         model.onOpenBackground = { [weak self] in self?.continueOpeningInBackground() }
         activityPill.onReveal = { [weak self] in
+            if self?.saveActivity == nil, case .albumAdded = self?.albumActivity, let folder = self?.albumShown?.folder {
+                NSWorkspace.shared.activateFileViewerSelecting([folder])
+                self?.albumActivity = nil
+                return
+            }
             if case .recovered = self?.saveActivity, let url = self?.recoveredURL {
                 self?.saveActivity = nil
                 return self?.open([url]) ?? ()
@@ -4208,7 +4221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The pill at the top right shows a song that opens only while the HUD doesn't, and a save once that is done.
     private func syncActivityPill() {
         let onHUD = state != .idle && model.saving == nil && !openingInBackground
-        activityPill.show(onHUD ? saveActivity : openActivity ?? saveActivity)
+        activityPill.show(onHUD ? saveActivity ?? albumActivity : openActivity ?? saveActivity ?? albumActivity)
     }
 
     /// Cancel, and the ✕ of a failure: the HUD shows what it showed before, or closes if the song opened it.
@@ -6910,6 +6923,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
     }
+    /// Add Album, in the pill after a song that opens and a save: the album that is being added, or the last one.
+    private var albumActivity: OpenActivity? {
+        didSet { if albumActivity != oldValue { syncActivityPill() } }
+    }
+    private var albumShown: AlbumJob?
+
+    private func albumChanged(_ job: AlbumJob) {
+        // An album that the iPhone adds with Hide HUD for phone actions on shows nothing on the Mac.
+        guard !job.quiet else { return }
+        albumShown = job
+        let s = job.status
+        let name = s.title ?? "album"
+        if !s.done {
+            albumActivity = .addingAlbum(name: name, detail: s.total > 0 ? "\(s.completed) of \(s.total)" : nil, progress: s.progress)
+        } else if s.error != nil {
+            albumActivity = .albumFailed(name: name)
+        } else {
+            albumActivity = .albumAdded(name: name, inDownloads: !s.synced)
+            // The pill of an album that was added goes away after a while, as the pill of a save does.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                if case .albumAdded = self?.albumActivity, self?.albumShown === job { self?.albumActivity = nil }
+            }
+        }
+    }
+
     /// Set by Cancel, and read by the thread that renders the save, which stops at its next step.
     private var saveCancelled = OSAllocatedUnfairLock(initialState: false)
 
@@ -10619,6 +10657,11 @@ extension EnvironmentValues {
         ("pill-starting", .opening(step: .reading, name: "youtube.com", progress: nil)),
         ("pill-installing", .installing(progress: 0.3)), ("pill-failed", .failed(name: "Never Gonna Give You Up")),
         ("pill-needs-downloader", .needsDownloader(name: "youtube.com")), ("pill-install-failed", .installFailed), ("pill-unplayable", .unplayable(name: "Concert.mkv")),
+        // Add Album, while it adds, once it was added into the synced folder or into Downloads, and after it failed.
+        ("pill-album-adding", .addingAlbum(name: "Harbour Lights", detail: "3 of 12", progress: 0.27)),
+        ("pill-album-added", .albumAdded(name: "Harbour Lights", inDownloads: false)),
+        ("pill-album-downloads", .albumAdded(name: "Harbour Lights", inDownloads: true)),
+        ("pill-album-failed", .albumFailed(name: "Harbour Lights")),
     ]
     // Open URL, empty, with a link that was downloaded before and the songs under it, and after Return on text
     // that can't be opened.
@@ -10631,6 +10674,7 @@ extension EnvironmentValues {
         ("open-location-empty", "", [], false),
         ("open-location-recent", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", recent, false),
         ("open-location-error", "not a link", recent, true),
+        ("open-location-album", "https://music.youtube.com/playlist?list=OLAK5uy_example", recent, false),
     ]
     for (name, text, songs, submit) in locations {
         for (scheme, backdrop) in [("light", Color(white: 0.85)), ("dark", Color(white: 0.12))] {

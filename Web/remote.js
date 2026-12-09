@@ -3594,7 +3594,11 @@
         label.textContent = "Play all";
         all.append(icon("play.fill"), label);
         all.onclick = () => playAll(details, all);
-        head.append(linkCover(details.cover, true), names, all);
+        const actions = document.createElement("div");
+        actions.className = "link-actions";
+        actions.append(all);
+        if (details.album) actions.append(albumButton(read.link, pills));
+        head.append(linkCover(details.cover, true), names, actions);
         const rows = details.entries.map((entry, index) => {
             const row = document.createElement("button");
             row.className = "row song-row link-entry";
@@ -3606,6 +3610,54 @@
             return row;
         });
         box.replaceChildren(head, ...rows);
+    }
+
+    /** Add Album, for each link: the job on the Mac, kept while the link is shown again. */
+    const albums = new Map();
+
+    /** Add Album: the Mac downloads every song of the album into its synced folder, which the iPhone's folder sync
+     * brings over. The button shows the songs done (`3 of 12`), then Added. A failure turns it red with Retry, which
+     * downloads the songs that are still missing. */
+    function albumButton(link, pills) {
+        const button = document.createElement("button");
+        button.className = "button compact";
+        button.id = "link-add-album";
+        const label = document.createElement("span");
+        label.className = "label-text";
+        button.append(icon("plus"), label);
+        const draw = (status) => {
+            const done = status?.done && !status.error;
+            label.textContent = done ? "Added" : status && !status.done && status.total > 0 ? `${status.completed} of ${status.total}` : "Add Album";
+            button.classList.toggle("added", !!done);
+            button.disabled = !!done;
+            progress(button, status && !status.done ? (status.total > 0 ? status.progress : undefined) : null);
+            pills.querySelector(".pill.downloads")?.remove();
+            if (status?.total > 0 && !status.synced) pills.append(pill("In Downloads on the Mac", "honey downloads"));
+        };
+        draw(albums.get(link));
+        button.onclick = async () => {
+            if (button.classList.contains("working")) return;
+            clearFailures();
+            draw({ done: false, total: 0 });
+            try {
+                let status = await api("/api/album", { link });
+                const token = (button.token = {});
+                while (!status.done) {
+                    albums.set(link, status);
+                    if (button.token === token && button.isConnected) draw(status);
+                    await new Promise((resolve) => setTimeout(resolve, 1000));
+                    status = await api(`/api/album/${status.id}`);
+                }
+                albums.set(link, status);
+                if (!button.isConnected) return;
+                draw(status);
+                if (status.error) fail(button, $("open-error"), new Error(status.error));
+            } catch (error) {
+                albums.delete(link);
+                if (button.isConnected) fail(button, $("open-error"), error);
+            }
+        };
+        return button;
     }
 
     /** A Spotify song plays in Spotify on the Mac, and a song of another site in Muskey Player. */

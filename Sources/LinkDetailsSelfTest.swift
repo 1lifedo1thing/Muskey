@@ -9,6 +9,10 @@ enum LinkDetailsSelfTest {
             print("\(ok ? "ok  " : "FAIL") \(line)")
             if !ok { failed += 1 }
         }
+        AlbumAddSelfTest.run { ok, line in
+            print("\(ok ? "ok  " : "FAIL") \(line)")
+            if !ok { failed += 1 }
+        }
         return failed == 0 ? 0 : 1
     }
 

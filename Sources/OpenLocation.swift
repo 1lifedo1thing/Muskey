@@ -6,6 +6,8 @@ import SwiftUI
 /// app that was in front gets the keyboard back.
 final class OpenLocationPanel: NSObject, NSWindowDelegate {
     var onOpen: (URL) -> Void = { _ in }
+    /// ⌘↩ on a link to an album or a playlist: Add Album.
+    var onAddAlbum: (String) -> Void = { _ in }
     var onClose: () -> Void = {}
     /// Where the panel's keyboard went, for `--log-keys`.
     var onLog: (String) -> Void = { _ in }
@@ -25,6 +27,7 @@ final class OpenLocationPanel: NSObject, NSWindowDelegate {
         panel.becomesKeyOnlyIfNeeded = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.delegate = self
+        panel.onAddAlbum = { [weak self] in self?.model.addAlbumFromField() ?? false }
         // The transparent part of the panel lets clicks through to what is under it, which closes the panel.
         panel.contentView = FirstClickHostingView(rootView: OpenLocationView(model: model))
         return panel
@@ -34,6 +37,10 @@ final class OpenLocationPanel: NSObject, NSWindowDelegate {
         super.init()
         model.open = { [weak self] url in self?.open(url) }
         model.close = { [weak self] in self?.close() }
+        model.addAlbum = { [weak self] link in
+            self?.close()
+            self?.onAddAlbum(link)
+        }
     }
 
     var isShown: Bool { panel.isVisible }
@@ -97,9 +104,13 @@ final class OpenLocationPanel: NSObject, NSWindowDelegate {
 /// answer them.
 final class LocationPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    /// ⌘↩, which adds the album of the link in the field. False when the field has no link to an album.
+    var onAddAlbum: () -> Bool = { false }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // Return and the Enter key of the keypad.
+        if flags == .command || flags == [.command, .numericPad], event.keyCode == 36 || event.keyCode == 76, onAddAlbum() { return true }
         let action: Selector? = switch (flags, event.charactersIgnoringModifiers?.lowercased()) {
         case (.command, "v"): #selector(NSText.paste(_:))
         case (.command, "c"): #selector(NSText.copy(_:))
@@ -170,6 +181,8 @@ final class OpenLocationModel: ObservableObject {
 
     @Published private(set) var note: Note?
     @Published private(set) var recent: [Recent] = []
+    /// The field holds a link to an album or a playlist, which ⌘↩ adds to the library.
+    @Published private(set) var albumLink = false
     /// The highlighted row of Recent, which Return plays. Nil while the field has the keyboard.
     @Published var selection: Int?
     /// Bumped to give the field the keyboard with its text selected.
@@ -178,6 +191,7 @@ final class OpenLocationModel: ObservableObject {
     @Published private(set) var shakes = 0
 
     var open: (URL) -> Void = { _ in }
+    var addAlbum: (String) -> Void = { _ in }
     var close: () -> Void = {}
     private let cache = LinkCache()
 
@@ -189,6 +203,7 @@ final class OpenLocationModel: ObservableObject {
     }
 
     private func update() {
+        albumLink = AlbumNames.kind(of: text.trimmingCharacters(in: .whitespacesAndNewlines)) != nil
         guard let url = FilePlayer.url(from: text), !url.isFileURL else { return note = nil }
         if cache.has(url) { note = .downloaded }
         else if !LinkDownload.directExtensions.contains(url.pathExtension.lowercased()), Downloader.find() == nil { note = .needsDownloader }
@@ -209,6 +224,13 @@ final class OpenLocationModel: ObservableObject {
         case .close:
             close()
         }
+        return true
+    }
+
+    /// ⌘↩: adds the album of the link in the field, while no row of Recent is highlighted.
+    func addAlbumFromField() -> Bool {
+        guard selection == nil, albumLink else { return false }
+        addAlbum(text.trimmingCharacters(in: .whitespacesAndNewlines))
         return true
     }
 
@@ -346,6 +368,7 @@ struct OpenLocationView: View {
     private var hints: some View {
         HStack(spacing: 13) {
             hint(["↩"], "open")
+            if model.albumLink { hint(["⌘", "↩"], "add album") }
             if !model.recent.isEmpty { hint(["↑", "↓"], "recent") }
             hint(["esc"], "close")
             Spacer(minLength: 0)
