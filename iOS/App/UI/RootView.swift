@@ -47,7 +47,13 @@ struct RootView: View {
             model.face = model.face == .player ? .songs : .player
         })
         .animation(style.animation, value: model.face)
-        .onChange(of: model.face) { Haptics.flip() }
+        .onChange(of: model.face) {
+            Haptics.flip()
+            // The songs face turns to landscape and the player doesn't, so a turn to the player stands the screen up.
+            OrientationLock.update()
+        }
+        .onChange(of: model.recordingScreen) { OrientationLock.update() }
+        .onAppear { OrientationLock.update() }
         // Record on the songs face opens the recording screen over both faces.
         .fullScreenCover(isPresented: Binding(get: { model.recordingScreen && model.studio != nil },
                                               set: { if !$0 { model.recordingScreen = false } })) {

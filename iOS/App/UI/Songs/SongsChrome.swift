@@ -1,45 +1,5 @@
 import SwiftUI
 
-/// The search bar, like the web remote's `.field`: a soft fill, 44 points tall.
-struct SongsSearchBar: View {
-    @Binding var text: String
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.muted.opacity(0.55))
-            TextField("Search", text: $text)
-                .font(Theme.font(16))
-                .foregroundStyle(Theme.ink)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .focused($focused)
-                .accessibilityIdentifier("search")
-            if !text.isEmpty {
-                Button {
-                    text = ""
-                    focused = false
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(Theme.muted.opacity(0.5))
-                        .frame(width: 32, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, text.isEmpty ? 14 : 4)
-        .frame(height: 44)
-        .background(Theme.fill, in: .rect(cornerRadius: 14, style: .continuous))
-    }
-}
-
 /// A pull down past the top of a list turns the page back to the record. The song's record shows in the space
 /// that the pull opens, with a ring that fills; past the end of the ring it ticks, and letting go turns the page.
 /// Without a loaded song, a pull only bounces the list.

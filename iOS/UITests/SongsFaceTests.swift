@@ -9,18 +9,62 @@ final class SongsFaceTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    override func tearDown() {
+        // A test that turned the simulator sideways leaves it upright for the next one.
+        if XCUIDevice.shared.orientation != .portrait { XCUIDevice.shared.orientation = .portrait }
+    }
+
     // MARK: Helpers
 
     private func launch(_ scenario: String, _ extra: [String] = []) {
         app = XCUIApplication()
         app.launchArguments = ["--mock", "--scenario=\(scenario)"] + extra
         app.launch()
-        XCTAssertTrue(app.textFields["search"].waitForExistence(timeout: 8))
+        XCTAssertTrue(controls.waitForExistence(timeout: 8))
         // Scenarios with nothing playing open on the player face.
-        if !app.textFields["search"].isHittable, app.buttons["Songs"].exists {
+        if !controls.isHittable, app.buttons["Songs"].exists {
             app.buttons["Songs"].tap()
             RunLoop.current.run(until: Date().addingTimeInterval(0.7))
         }
+    }
+
+    /// The glass button at the bottom right of the songs face, which opens its controls.
+    private var controls: XCUIElement { app.buttons["songs-controls"] }
+
+    /// Closes the open glass controls with the glass button, which sits at the bottom right of the frame that it
+    /// reports while they are open.
+    private func closeControls() {
+        controls.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -24, dy: -24)).tap()
+        XCTAssertTrue(app.buttons["songs-search"].waitForNonExistence(timeout: 3))
+    }
+
+    private func openControls() {
+        guard !app.buttons["songs-search"].exists else { return }
+        controls.tap()
+        XCTAssertTrue(app.buttons["songs-search"].waitForExistence(timeout: 3))
+    }
+
+    /// Taps one of the glass controls: `songs-search`, `songs-record`, `Settings`, `albums-order` or `albums-shuffle`.
+    private func tapControl(_ id: String) {
+        openControls()
+        let button = app.buttons[id]
+        XCTAssertTrue(button.waitForExistence(timeout: 3), "no \(id) in the glass controls")
+        button.tap()
+    }
+
+    /// The search bar at the bottom, opened from the glass controls unless it shows.
+    @discardableResult
+    private func openSearch() -> XCUIElement {
+        let search = app.textFields["search"]
+        if !search.exists { tapControl("songs-search") }
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
+        return search
+    }
+
+    /// The songs face is up: its glass button shows, or its search bar while that is open. Mid-turn, an element has no
+    /// point to tap and asking whether it is hittable fails the test, so the frame is checked first.
+    private var songsFaceUp: Bool {
+        [controls, app.textFields["search"]].contains { $0.exists && $0.frame.height > 1 && $0.isHittable }
     }
 
     private var probe: String { app.staticTexts["probe"].label }
@@ -136,12 +180,10 @@ final class SongsFaceTests: XCTestCase {
     }
 
     private func onPlayerFace() -> Bool {
-        // Mid-turn, the search bar has no point to tap and asking whether it is hittable fails the test.
         RunLoop.current.run(until: Date().addingTimeInterval(0.7))
         let deadline = Date().addingTimeInterval(4)
         while Date() < deadline {
-            let search = app.textFields["search"]
-            if !(search.exists && search.frame.height > 1 && search.isHittable), app.buttons["Songs"].exists { return true }
+            if !songsFaceUp, app.buttons["Songs"].exists { return true }
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
         return false
@@ -154,7 +196,7 @@ final class SongsFaceTests: XCTestCase {
     }
 
     private func openSettings() {
-        app.buttons["Settings"].tap()
+        tapControl("Settings")
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
     }
 
@@ -224,20 +266,22 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertTrue(random.waitForExistence(timeout: 3))
         shot("albums-order-menu")
         random.tap()
-        let shuffle = app.buttons["albums-shuffle"]
-        XCTAssertTrue(shuffle.waitForExistence(timeout: 3))
-        XCTAssertEqual(app.buttons["albums-order"].value as? String, "Random")
-        // Random and Smart show the sleeves as a flow instead of the grid.
+        // Random and Smart fill the face with the sleeves, without the list, and the glass controls carry the order and
+        // the shuffle button.
         XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 3))
         XCTAssertTrue(shownAlbums().isEmpty)
-        settle(shuffle)
+        XCTAssertFalse(app.staticTexts["Recents"].exists)
+        openControls()
+        XCTAssertEqual(app.buttons["albums-order"].value as? String, "Random")
+        XCTAssertTrue(app.buttons["albums-shuffle"].exists)
+        closeControls()
         let before = flowValue()
         XCTAssertEqual(flowPlace(before)?.index, 1, before)
         // A new draw riffles back to its first album. Three draws in a row that start with the same one of about 40 albums
         // would mean the button does nothing.
         var changed = false
         for _ in 0 ..< 3 where !changed {
-            shuffle.tap()
+            tapControl("albums-shuffle")
             let now = flowValue()
             XCTAssertEqual(flowPlace(now)?.index, 1, now)
             changed = now != before
@@ -245,22 +289,24 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertTrue(changed, "the shuffle button kept \(before)")
         shot("albums-order-random")
 
-        app.buttons["albums-order"].tap()
+        tapControl("albums-order")
         XCTAssertTrue(app.buttons["Smart"].waitForExistence(timeout: 3))
         app.buttons["Smart"].tap()
-        XCTAssertTrue(app.buttons["albums-shuffle"].waitForExistence(timeout: 3))
+        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 3))
+        openControls()
         XCTAssertEqual(app.buttons["albums-order"].value as? String, "Smart")
-        XCTAssertTrue(sleeveFlow.exists)
         shot("albums-order-smart")
 
+        // A–Z from the glass controls goes back to the list, with the order on the albums' heading again.
         app.buttons["albums-order"].tap()
         XCTAssertTrue(app.buttons["A–Z"].waitForExistence(timeout: 3))
         app.buttons["A–Z"].tap()
         let gone = NSPredicate(format: "exists == false")
-        expectation(for: gone, evaluatedWith: app.buttons["albums-shuffle"])
         expectation(for: gone, evaluatedWith: sleeveFlow)
         waitForExpectations(timeout: 3)
         XCTAssertFalse(shownAlbums().isEmpty)
+        XCTAssertEqual(reveal(app.buttons["albums-order"]).value as? String, "A–Z")
+        XCTAssertFalse(app.buttons["albums-shuffle"].exists)
     }
 
     // MARK: Sleeve flow
@@ -291,75 +337,142 @@ final class SongsFaceTests: XCTestCase {
         return (index, count)
     }
 
-    /// A point on the sleeves, half way down the part of the band above the caption.
-    private func flowStage(dy: CGFloat = 0) -> XCUICoordinate {
-        sleeveFlow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 6 + 170 + dy))
+    /// A point of the screen, from its top left corner as 0, 0 to its bottom right corner as 1, 1.
+    private func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+        app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
     }
 
-    /// A point on the list beside the band, which a drag from there scrolls.
-    private func besideFlow(above: Bool) -> XCUICoordinate {
-        let frame = sleeveFlow.frame, list = app.collectionViews.firstMatch.frame
-        return app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: list.minX + 40, dy: above ? frame.minY - 24 : frame.maxY + 16))
-    }
+    /// The front sleeve's middle, a little above the middle of the screen in portrait.
+    private var frontSleeve: XCUICoordinate { point(0.5, 0.45) }
 
-    /// Smart and Random show the albums as a flow of sleeves. A slow drag on it moves one album or two, a fast swipe
-    /// reaches the last album, a drag that starts beside it scrolls the list, and a tap on the front sleeve plays it.
+    /// Smart and Random fill the face with sleeves. A slow drag moves one album, the title goes to the part of the sleeve
+    /// away from the finger, a fast swipe reaches the last album, and a tap on the front sleeve plays it.
     func testSleeveFlowRiffles() {
-        launch("library", ["--albums=120"])
-        reveal(app.buttons["albums-order"]).tap()
-        XCTAssertTrue(app.buttons["Random"].waitForExistence(timeout: 3))
-        app.buttons["Random"].tap()
+        launch("library", ["--albums=120", "--album-order=random"])
         let flow = sleeveFlow
-        XCTAssertTrue(flow.waitForExistence(timeout: 3))
-        XCTAssertTrue(shownAlbums().isEmpty)
-
-        // The whole band on screen, scrolled by drags that start above it.
-        let list = app.collectionViews.firstMatch
-        var drags = 0
-        while flow.frame.maxY > list.frame.maxY - 80, drags < 4 {
-            let from = besideFlow(above: true)
-            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -220)), withVelocity: .slow, thenHoldForDuration: 0.2)
-            settle(flow)
-            drags += 1
-        }
+        XCTAssertTrue(flow.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["Recents"].exists)
+        XCTAssertFalse(app.buttons["folder.iPhone"].exists)
+        XCTAssertGreaterThan(flow.frame.height, app.windows.firstMatch.frame.height * 0.9)
         let first = flowValue()
         guard let start = flowPlace(first) else { return XCTFail("no place in \(first)") }
         // The made-up albums, the library's own and two folders without tags.
         XCTAssertGreaterThan(start.count, 120)
+        // Before any drag, the title sits on the left.
+        waitForProbe("flow=column|caption=left")
         shot("sleeve-flow-rest")
 
-        // A slow drag of 45 points moves one album or two, and the list stays where it is.
-        let top = flow.frame.minY
-        flowStage().press(forDuration: 0.1, thenDragTo: flowStage(dy: -45), withVelocity: XCUIGestureVelocity(60), thenHoldForDuration: 0.3)
-        XCTAssertEqual(flow.frame.minY, top, accuracy: 1)
+        // A slow drag on the right half moves one album or two, and the title stays on the left.
+        let right = point(0.78, 0.6)
+        right.press(forDuration: 0.1, thenDragTo: right.withOffset(CGVector(dx: 0, dy: -110)), withVelocity: XCUIGestureVelocity(60),
+                    thenHoldForDuration: 0.3)
         let slow = flowValue()
         guard let moved = flowPlace(slow)?.index else { return XCTFail("no place in \(slow)") }
         XCTAssertTrue((start.index + 1 ... start.index + 2).contains(moved), "a slow drag went from \(start.index) to \(moved)")
+        waitForProbe("caption=left")
 
-        // A drag that starts just under the band scrolls the list and leaves the flow where it was.
-        let below = besideFlow(above: false)
-        below.press(forDuration: 0.05, thenDragTo: below.withOffset(CGVector(dx: 0, dy: 140)), withVelocity: .slow, thenHoldForDuration: 0.3)
-        settle(flow)
-        XCTAssertGreaterThan(flow.frame.minY, top + 60)
-        XCTAssertEqual(flowPlace(flowValue())?.index, moved)
-        let back = besideFlow(above: true)
-        back.press(forDuration: 0.05, thenDragTo: back.withOffset(CGVector(dx: 0, dy: -140)), withVelocity: .slow, thenHoldForDuration: 0.3)
-        settle(flow)
-        XCTAssertEqual(flowPlace(flowValue())?.index, moved)
+        // A drag on the left half puts the title on the right.
+        let left = point(0.2, 0.6)
+        left.press(forDuration: 0.1, thenDragTo: left.withOffset(CGVector(dx: 0, dy: -110)), withVelocity: XCUIGestureVelocity(60),
+                   thenHoldForDuration: 0.3)
+        waitForProbe("caption=right")
+        _ = flowValue()
+        shot("sleeve-flow-right")
 
         // One fast swipe over most of the screen reaches the last album.
-        let from = flowStage(dy: 120)
-        let to = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: from.screenPoint.x, dy: 70))
-        from.press(forDuration: 0.02, thenDragTo: to, withVelocity: XCUIGestureVelocity(3000), thenHoldForDuration: 0)
+        point(0.5, 0.85).press(forDuration: 0.02, thenDragTo: point(0.5, 0.15), withVelocity: XCUIGestureVelocity(3000), thenHoldForDuration: 0)
         let last = flowValue()
         XCTAssertEqual(flowPlace(last)?.index, start.count, last)
         shot("sleeve-flow-last")
 
         // A tap on the front sleeve plays its album.
-        flowStage().tap()
+        frontSleeve.tap()
         XCTAssertTrue(onPlayerFace())
         waitForProbe("context=album:")
+    }
+
+    /// A long press on the front sleeve opens the album's songs in a sheet, with Queue and More, and a song of it plays
+    /// and closes the sheet.
+    func testLongPressOnTheFrontSleeveOpensItsSongs() {
+        launch("songs", ["--album-order=random"])
+        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 4))
+        let album = flowValue().components(separatedBy: ", ").first ?? ""
+        frontSleeve.press(forDuration: 0.8)
+        let title = app.staticTexts["album-sheet-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 3))
+        XCTAssertEqual(title.label, album)
+        XCTAssertTrue(app.buttons["album-queue"].exists)
+        let more = app.buttons["album-more"]
+        XCTAssertTrue(more.exists)
+        shot("album-sheet")
+        more.tap()
+        XCTAssertTrue(app.buttons["Hide Album"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Delete Album"].exists)
+        shot("album-sheet-more")
+        title.tap()
+        XCTAssertTrue(app.buttons["Hide Album"].waitForNonExistence(timeout: 3))
+        let song = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'album.'")).firstMatch
+        XCTAssertTrue(song.waitForExistence(timeout: 3))
+        song.tap()
+        XCTAssertTrue(onPlayerFace())
+        waitForProbe("context=album:")
+        backToSongs()
+        XCTAssertFalse(title.exists)
+        XCTAssertTrue(sleeveFlow.exists)
+    }
+
+    /// A link pasted in Random shows what it holds in the list, Add Album included, and closing the search bar brings
+    /// the sleeves back.
+    func testPastedLinkInRandomShowsTheLinkSection() {
+        launch("songs", ["--album-order=random"])
+        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 4))
+        paste("https://music.youtube.com/playlist?list=OLAK5uy_mock")
+        XCTAssertTrue(app.buttons["link-add-album"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["link-play-all"].exists)
+        XCTAssertFalse(sleeveFlow.exists)
+        shot("link-random")
+        app.buttons["search-close"].tap()
+        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 3))
+        XCTAssertTrue(controls.waitForExistence(timeout: 3))
+    }
+
+    /// The songs face turns to landscape, where Smart and Random stand the sleeves in a row with the title under the
+    /// front cover. The player stays upright, and a page turn to it stands the screen up again.
+    func testRiffleTurnsToLandscapeAndThePlayerStaysUpright() {
+        launch("library", ["--albums=40", "--album-order=random"])
+        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 4))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        waitForProbe("flow=row|caption=below", timeout: 8)
+        let window = app.windows.firstMatch
+        XCTAssertGreaterThan(window.frame.width, window.frame.height)
+        _ = flowValue()
+        shot("landscape-riffle")
+        openControls()
+        shot("landscape-controls")
+        closeControls()
+        let search = openSearch()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+        search.typeText("echoes")
+        XCTAssertTrue(app.buttons["search.Échoes"].waitForExistence(timeout: 3))
+        shot("landscape-search")
+        app.buttons["search-close"].tap()
+        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 3))
+        openSettings()
+        shot("landscape-settings")
+        app.buttons["Close"].tap()
+        XCTAssertTrue(controls.waitForExistence(timeout: 3))
+
+        // A tap on the front cover plays its album, and the player comes up upright.
+        point(0.48, 0.41).tap()
+        XCTAssertTrue(onPlayerFace())
+        let deadline = Date().addingTimeInterval(5)
+        while window.frame.width > window.frame.height, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        XCTAssertLessThan(window.frame.width, window.frame.height, "the player stayed sideways")
+        shot("landscape-player-upright")
+        backToSongs()
+        waitForProbe("flow=row", timeout: 8)
     }
 
     func testFolderLetterHeadings() {
@@ -381,8 +494,7 @@ final class SongsFaceTests: XCTestCase {
 
     func testPlayFromSearch() {
         launch("songs")
-        let search = app.textFields["search"]
-        search.tap()
+        let search = openSearch()
         search.typeText("cedar")
         let row = app.buttons["search.Salt and Cedar"]
         XCTAssertTrue(row.waitForExistence(timeout: 3))
@@ -395,8 +507,7 @@ final class SongsFaceTests: XCTestCase {
 
     func testSearchIgnoresCaseAndAccents() {
         launch("library")
-        let search = app.textFields["search"]
-        search.tap()
+        let search = openSearch()
         search.typeText("ECHOES")
         XCTAssertTrue(app.buttons["search.Échoes"].waitForExistence(timeout: 3))
         search.typeText("zzz")
@@ -520,7 +631,10 @@ final class SongsFaceTests: XCTestCase {
         let row = reveal(app.buttons["album.Copper Sky"])
         swipeAndTap(row, right: false, action: "Keep on iPhone")
         XCTAssertTrue(waitForLabel(row, "Pair again"), row.label)
-        // The gear gets a red dot, and Settings has the reminder with Scan.
+        // The glass button and the gear get a red dot, and Settings has the reminder with Scan.
+        XCTAssertTrue(app.descendants(matching: .any)["controls-badge"].waitForExistence(timeout: 3))
+        XCTAssertEqual(controls.value as? String, "Pair again")
+        openControls()
         XCTAssertTrue(app.descendants(matching: .any)["settings-badge"].waitForExistence(timeout: 3))
         XCTAssertEqual(app.buttons["Settings"].value as? String, "Pair again")
         shot("pair-again")
@@ -823,19 +937,26 @@ final class SongsFaceTests: XCTestCase {
     /// be empty.
     func testNothingLoadedKeepsTheSongsUp() {
         launch("idle")
-        XCTAssertTrue(app.textFields["search"].isHittable)
+        XCTAssertTrue(controls.isHittable)
+        // The swipes can open the buttons of the row under them, which take the glass button away, so the check is on
+        // the player face's Songs button instead.
+        let back = app.buttons["Songs"]
+        func turned() -> Bool {
+            back.exists && !back.frame.isEmpty && app.windows.firstMatch.frame.intersects(back.frame) && back.isHittable
+        }
         for start in [0.003, 0.997] {
             let from = app.coordinate(withNormalizedOffset: CGVector(dx: start, dy: 0.5))
             let to = app.coordinate(withNormalizedOffset: CGVector(dx: start < 0.5 ? 0.6 : 0.4, dy: 0.5))
             from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
             RunLoop.current.run(until: Date().addingTimeInterval(0.8))
-            XCTAssertTrue(app.textFields["search"].isHittable, "a swipe from the edge at \(start) turned to the record")
+            XCTAssertFalse(turned(), "a swipe from the edge at \(start) turned to the record")
         }
         let list = app.collectionViews.firstMatch
         let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 420)), withVelocity: .slow, thenHoldForDuration: 0.3)
         RunLoop.current.run(until: Date().addingTimeInterval(0.8))
-        XCTAssertTrue(app.textFields["search"].isHittable, "the pull past the top turned to the record")
+        XCTAssertFalse(turned(), "the pull past the top turned to the record")
+        XCTAssertTrue(controls.waitForExistence(timeout: 3))
     }
 
     // MARK: The Mac, in Settings
@@ -858,18 +979,173 @@ final class SongsFaceTests: XCTestCase {
         waitForProbe("output=iPhone|mac=Studio Mac")
     }
 
-    func testOneRowAtTheTop() {
+    // MARK: Glass controls
+
+    /// The glass button sits beside the record on its middle line. A tap opens Search, Record and Settings to its left,
+    /// a tap elsewhere closes them, and Search opens the search bar over the keyboard.
+    func testGlassControlsOpenBesideTheRecordAndSearch() {
         launch("library")
-        let search = app.textFields["search"], record = app.buttons["Record"], settings = app.buttons["Settings"]
-        XCTAssertEqual(search.frame.midY, record.frame.midY, accuracy: 2)
-        XCTAssertEqual(search.frame.midY, settings.frame.midY, accuracy: 2)
-        XCTAssertLessThan(search.frame.maxX, record.frame.minX)
+        let mini = app.buttons["miniPlayer"]
+        XCTAssertTrue(mini.waitForExistence(timeout: 3))
+        XCTAssertEqual(controls.frame.midY, mini.frame.midY, accuracy: 2)
+        XCTAssertLessThan(controls.frame.maxX, mini.frame.minX)
+        XCTAssertFalse(app.textFields["search"].exists)
         XCTAssertFalse(app.buttons["mac-pill"].exists)
+        shot("controls-closed")
+
+        let closed = controls.frame
+        controls.tap()
+        let search = app.buttons["songs-search"], record = app.buttons["songs-record"], settings = app.buttons["Settings"]
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
+        settle(settings)
+        // Left of the glass button, in a row on its middle line.
+        var right = closed.minX
+        for button in [settings, record, search] {
+            XCTAssertEqual(button.frame.midY, closed.midY, accuracy: 2)
+            XCTAssertLessThan(button.frame.maxX, right, "\(button.label) \(button.frame) left of \(right)")
+            right = button.frame.minX
+        }
+        XCTAssertEqual(controls.label, "Close controls")
+        // A–Z keeps the album order on the albums' heading.
+        XCTAssertFalse(app.buttons["albums-shuffle"].exists)
+        shot("controls-open")
+
+        point(0.3, 0.35).tap()
+        XCTAssertTrue(search.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(controls.label, "Controls")
+        XCTAssertEqual(controls.frame, closed)
+
+        tapControl("songs-search")
+        let field = app.textFields["search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 3))
+        XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 1)
+        field.typeText("echoes")
+        XCTAssertTrue(app.buttons["search.Échoes"].waitForExistence(timeout: 3))
+        shot("search-open")
+        app.buttons["search-close"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(controls.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["search.Échoes"].exists)
+    }
+
+    /// In Random the glass controls also carry the album order and Shuffle, above the others.
+    func testGlassControlsInRandomHaveTheOrderAndShuffle() {
+        launch("library", ["--album-order=random"])
+        XCTAssertTrue(sleeveFlow.waitForExistence(timeout: 4))
+        let closed = controls.frame
+        openControls()
+        let order = app.buttons["albums-order"], shuffle = app.buttons["albums-shuffle"]
+        XCTAssertTrue(order.exists)
+        XCTAssertTrue(shuffle.exists)
+        settle(shuffle)
+        // A row above the others, which stay on the glass button's line.
+        XCTAssertLessThan(order.frame.maxY, closed.minY, "\(order.frame) above \(closed)")
+        XCTAssertLessThan(shuffle.frame.maxY, closed.minY)
+        XCTAssertLessThanOrEqual(shuffle.frame.maxX, closed.maxX + 1)
+        XCTAssertEqual(app.buttons["Settings"].frame.midY, closed.midY, accuracy: 2)
+        XCTAssertLessThan(closed.maxX, app.buttons["miniPlayer"].frame.minX)
+        shot("controls-open-random")
+        tapControl("songs-search")
+        XCTAssertTrue(app.textFields["search"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+        // The sleeves stay behind the empty search bar.
+        XCTAssertTrue(sleeveFlow.exists)
+        shot("search-open-random")
+    }
+
+    /// While a row's swipe buttons show, the record and the glass button fade out, so the record doesn't cover Delete
+    /// on a row at its height. They come back once the buttons close.
+    func testSwipeButtonsFadeTheRecord() {
+        launch("library")
+        let mini = app.buttons["miniPlayer"]
+        XCTAssertTrue(mini.waitForExistence(timeout: 3))
+        // The iPhone's folder lists every song on it, enough rows to pass under the record.
+        reveal(app.buttons["folder.iPhone"]).tap()
+        XCTAssertTrue(app.buttons["folder.Night Ferry"].waitForExistence(timeout: 5))
+        let list = app.collectionViews.firstMatch
+        let recordY = mini.frame.midY
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'folder.'"))
+        /// The row at the record's height, found again by its name since the list's rows move.
+        func rowAtRecord() -> XCUIElement? {
+            let row = rows.allElementsBoundByIndex.first { $0.frame.minY + 4 < recordY && $0.frame.maxY - 4 > recordY }
+            return row.map { app.buttons[$0.identifier] }
+        }
+        guard let row = rowAtRecord() else { return XCTFail("no row at the record's height") }
+        let delete = app.buttons["Delete"]
+
+        let recordFrame = mini.frame
+        /// Waits until the record and the glass button are gone or back.
+        func corner(shown: Bool) -> Bool {
+            let deadline = Date().addingTimeInterval(3)
+            while Date() < deadline {
+                if mini.exists == shown, controls.exists == shown { return true }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            }
+            return false
+        }
+
+        func open() {
+            // A short swipe from the left part of the row, which a full swipe would turn into Delete.
+            let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
+            start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: -150, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.1)
+            XCTAssertTrue(delete.waitForExistence(timeout: 3), "no Delete on \(row.identifier)")
+            waitForProbe("swipe=open|")
+            XCTAssertTrue(corner(shown: false), "the record still shows over the row's buttons")
+            XCTAssertTrue(delete.isHittable)
+            XCTAssertGreaterThan(delete.frame.maxX, recordFrame.minX, "the row's buttons are not under the record")
+        }
+        func back(_ what: String, line: UInt = #line) {
+            waitForProbe("swipe=closed|", line: line)
+            XCTAssertTrue(corner(shown: true), "the record didn't come back after \(what)")
+            XCTAssertTrue(mini.isHittable)
+        }
+
+        open()
+        shot("swipe-record-faded")
+        // A tap beside the rows closes the buttons.
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 6, dy: recordY)).tap()
+        back("a tap elsewhere")
+
+        // A scroll of the list.
+        open()
+        let mid = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+        mid.press(forDuration: 0.05, thenDragTo: mid.withOffset(CGVector(dx: 0, dy: 40)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        back("a scroll")
+
+        // Delete, which asks first.
+        guard let again = rowAtRecord() else { return XCTFail("no row at the record's height after the scroll") }
+        let swipe = again.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
+        swipe.press(forDuration: 0.02, thenDragTo: swipe.withOffset(CGVector(dx: -150, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.1)
+        XCTAssertTrue(delete.waitForExistence(timeout: 3))
+        delete.tap()
+        let confirm = app.buttons["Delete Song"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        shot("swipe-delete-dialog")
+        // The dialog is a popover, with no Cancel button: a tap outside it cancels.
+        if app.buttons["Cancel"].exists { app.buttons["Cancel"].firstMatch.tap() } else { point(0.8, 0.25).tap() }
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 3))
+        back("Delete")
+
+        // A swipe back the other way, on a queue row of the songs: in a folder, a swipe to the right turns back a page.
+        point(0.01, 0.5).press(forDuration: 0.05, thenDragTo: point(0.8, 0.5), withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(app.buttons["folder.Night Ferry"].waitForNonExistence(timeout: 3))
+        let queued = reveal(app.buttons["queue.Northbound"], up: false)
+        let left = queued.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))
+        left.press(forDuration: 0.02, thenDragTo: left.withOffset(CGVector(dx: -120, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.1)
+        XCTAssertTrue(app.buttons["Remove"].waitForExistence(timeout: 3))
+        waitForProbe("swipe=open|")
+        XCTAssertTrue(corner(shown: false))
+        let right = queued.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        right.press(forDuration: 0.02, thenDragTo: right.withOffset(CGVector(dx: 140, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        back("a swipe back")
+        XCTAssertFalse(app.buttons["Remove"].exists)
     }
 
     func testUnreachableMacPutsADotOnTheGear() {
         launch("library")
-        let badge = app.descendants(matching: .any)["settings-badge"]
+        let badge = app.descendants(matching: .any)["controls-badge"]
         XCTAssertFalse(badge.exists)
         openSettings()
         app.buttons["settings-mac.Laptop"].tap()
@@ -878,6 +1154,9 @@ final class SongsFaceTests: XCTestCase {
         shot("mac-unreachable-settings")
         app.buttons["Close"].tap()
         XCTAssertTrue(badge.waitForExistence(timeout: 3))
+        XCTAssertEqual(controls.value as? String, "Not reachable")
+        openControls()
+        XCTAssertTrue(app.descendants(matching: .any)["settings-badge"].exists)
         XCTAssertEqual(app.buttons["Settings"].value as? String, "Not reachable")
         shot("mac-unreachable")
         openSettings()
@@ -904,7 +1183,7 @@ final class SongsFaceTests: XCTestCase {
         row.tap()
         XCTAssertTrue(waitForLabel(row, "Not reachable", timeout: 2), row.label)
         XCTAssertLessThan(Date().timeIntervalSince(start), 2)
-        XCTAssertTrue(app.textFields["search"].isHittable, "the songs face stays")
+        XCTAssertTrue(songsFaceUp, "the songs face stays")
         XCTAssertTrue(app.buttons["row-retry"].exists)
         shot("offline-row-tap")
         app.buttons["row-retry"].tap()
@@ -962,7 +1241,7 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertTrue((recent.value as? String ?? "").contains("Not reachable"))
         recent.tap()
         XCTAssertTrue(app.descendants(matching: .any)["recent-failure"].waitForExistence(timeout: 2))
-        XCTAssertTrue(app.textFields["search"].isHittable, "the songs face stays")
+        XCTAssertTrue(songsFaceUp, "the songs face stays")
         shot("offline-recents")
         reveal(app.buttons["folder.Music"])
         XCTAssertEqual(app.buttons["folder.Music"].value as? String, "Not reachable")
@@ -985,9 +1264,7 @@ final class SongsFaceTests: XCTestCase {
 
     /// Types a link into the search bar.
     private func paste(_ text: String) {
-        let search = app.textFields["search"]
-        search.tap()
-        search.typeText(text)
+        openSearch().typeText(text)
     }
 
     func testPastedSongLinkShowsItsDetailsAndPlays() {

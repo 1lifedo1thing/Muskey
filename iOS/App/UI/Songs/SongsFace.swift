@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The songs face: Search, Record and the gear, then the Mac's song from another app, the Queue, Recents, the albums
-/// as sleeves and the folders. A tap on a song plays it and turns the page back.
+/// The songs face: the Mac's song from another app, the Queue, Recents, the albums as sleeves and the folders, or in
+/// Smart and Random a riffle of sleeves over the whole face. Search, Record and the gear float in a glass button at the
+/// bottom right. A tap on a song plays it and turns the page back.
 struct SongsFace: View {
     @Environment(AppModel.self) private var model
     @State private var state: SongsState?
@@ -16,8 +17,8 @@ struct SongsFace: View {
         .onAppear {
             guard state == nil else { return }
             let state = SongsState(model: model)
-            // With mocks, `--sheet=settings|pairing`, `--query=text` and `--queue-select=0,2` (Select on, with those rows
-            // picked) open a screen for a screenshot without a UI test.
+            // With mocks, `--sheet=settings|pairing`, `--query=text`, `--queue-select=0,2` (Select on, with those rows
+            // picked), `--controls-open` and `--search-open` open a screen for a screenshot without a UI test.
             if SongsTestProbe.enabled {
                 let args = ProcessInfo.processInfo.arguments
                 let sheet = args.first { $0.hasPrefix("--sheet=") }?.dropFirst(8)
@@ -28,6 +29,8 @@ struct SongsFace: View {
                     state.queueSelecting = true
                     state.queueSelection = Set(picked.split(separator: ",").compactMap { Int($0) })
                 }
+                state.controlsOpen = args.contains("--controls-open")
+                state.searching = args.contains("--search-open")
             }
             self.state = state
         }
@@ -44,11 +47,26 @@ private struct SongsFaceContent: View {
         return model.mac?.current?.id ?? ""
     }
 
+    /// Smart and Random with albums to show, which fill the face with sleeves while the search bar has no text.
+    private var riffle: Bool {
+        model.settings.songsAlbums != .alphabetical && model.library.artists.contains { !$0.albums.isEmpty }
+    }
+
+    /// The album whose songs show in a sheet over the sleeves, after a long press on the front one.
+    private func albumSheet(_ riffle: Bool) -> Binding<Album?> {
+        Binding(get: { riffle ? state.expandedAlbumID.flatMap { model.library.album(id: $0) } : nil },
+                set: { if $0 == nil { state.expandedAlbumID = nil } })
+    }
+
     var body: some View {
+        let riffle = riffle
         NavigationStack(path: $state.path) {
-            VStack(spacing: 0) {
-                SongsTopBar(state: state)
-                SongsList(state: state)
+            Group {
+                if riffle, state.query.isEmpty {
+                    SongsSleeveFlow(albums: state.orderedAlbums(), state: state)
+                } else {
+                    SongsList(state: state)
+                }
             }
             .toolbar(.hidden, for: .navigationBar)
             .containerBackground(Theme.background, for: .navigation)
@@ -58,18 +76,23 @@ private struct SongsFaceContent: View {
         }
         .songsEdgeSwipes(left: state.path.isEmpty, enabled: model.player.song != nil)
         .overlay(alignment: .topLeading) { SongsTestProbe(state: state) }
+        .overlay { SongsControlsCatcher(state: state) }
         .overlay(alignment: .bottom) { SongsToastView(state: state) }
         .overlay(alignment: .bottomTrailing) {
             // Over the face and every folder, and under the keyboard rather than riding on top of it.
             SongsMiniPlayer(state: state).ignoresSafeArea(.keyboard, edges: .bottom)
         }
+        .overlay(alignment: .bottomTrailing) { SongsFloatingControls(state: state, riffle: riffle) }
         .sheet(isPresented: $state.showSettings) {
             SettingsSheet(state: state).environment(model)
         }
         .sheet(isPresented: $state.showPairing) {
             PairingSheet(state: state).environment(model)
         }
-        .songsDeleteDialogs(state: state)
+        .sheet(item: albumSheet(riffle)) { album in
+            SongsAlbumSheet(album: album, state: state).environment(model)
+        }
+        .songsDeleteDialogs(state: state, active: !(riffle && state.expandedAlbumID != nil))
         .task(id: macID) { await state.loadMacSongs() }
         .task(id: state.linkInQuery) { await state.readLink() }
         .onChange(of: model.sharedLink, initial: true) { _, link in
@@ -84,8 +107,12 @@ private struct SongsFaceContent: View {
             await state.watchNowPlaying()
         }
         .onChange(of: model.face) { _, face in
+            state.controlsOpen = false
+            guard face == .player else { return }
             // The keyboard of the search bar would otherwise stay up over the record.
-            if face == .player { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            // A song of the album's sheet plays, and the sheet would otherwise cover the record.
+            if riffle { state.expandedAlbumID = nil }
         }
         .accessibilityAction(.escape) { state.flipToPlayer() }
         .tint(Theme.honeyText)
@@ -178,7 +205,7 @@ private struct SongsList: View {
                     SongsRow(song: song, context: .queue, subtitle: song.artist, state: state, testID: "queue",
                              selected: state.queueSelecting ? state.queueSelection.contains(index) : nil,
                              select: state.queueSelecting ? { state.toggleQueueSelection(index) } : nil)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        .songsSwipeActions("queue.\(index)", state: state) {
                             Button(role: .destructive) { state.removeFromQueue(at: index) } label: {
                                 Label("Remove", systemImage: "minus.circle")
                             }
@@ -225,7 +252,7 @@ private struct SongsList: View {
                 }
                 .accessibilityIdentifier("folder.iPhone")
                 .listRowBackground(Theme.card)
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                .songsSwipeActions("folder.iPhone", allowsFullSwipe: false, state: state) {
                     Button { state.hide(.folder(HiddenSet.place(of: .iPhone), name: "iPhone", mac: nil)) } label: {
                         Label("Hide", systemImage: "eye.slash")
                     }
@@ -247,7 +274,7 @@ private struct SongsList: View {
                     }
                     .accessibilityIdentifier("folder.\(folder.root)")
                     .listRowBackground(Theme.card)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    .songsSwipeActions("folder.\(folder.root)", allowsFullSwipe: false, state: state) {
                         Button { state.askUnshare(macID: current.id, root: folder.root, count: folder.count) } label: {
                             Label("Remove", systemImage: "minus.circle")
                         }
@@ -417,7 +444,8 @@ struct SongsTestProbe: View {
             case .search: "search"
             case .single: "single"
             }
-            let text = "song=\(model.player.song?.title ?? "")|context=\(context)|queue=\(model.library.queue.map(\.title).joined(separator: ","))|output=\(model.mac?.output.rawValue ?? "")|mac=\(model.mac?.current?.name ?? "")|title=\(model.settings.songTitle.rawValue)|limit=\(model.settings.sizeLimitMB)|skip=\(model.settings.skipButtons.rawValue)|lyrics=\(model.settings.lyricsScreen)|live=\(model.settings.dashboardLiveActivity)|local=\(model.library.localSongs.count)|macsongs=\(model.library.macSongs.count)|hidden=\(model.settings.hidden.count)"
+            let flow = state.albumFlow
+            let text = "song=\(model.player.song?.title ?? "")|context=\(context)|flow=\(flow.vertical ? "column" : "row")|caption=\(flow.vertical ? flow.textSide.rawValue : "below")|swipe=\(state.openSwipes.isEmpty ? "closed" : "open")|queue=\(model.library.queue.map(\.title).joined(separator: ","))|output=\(model.mac?.output.rawValue ?? "")|mac=\(model.mac?.current?.name ?? "")|title=\(model.settings.songTitle.rawValue)|limit=\(model.settings.sizeLimitMB)|skip=\(model.settings.skipButtons.rawValue)|lyrics=\(model.settings.lyricsScreen)|live=\(model.settings.dashboardLiveActivity)|local=\(model.library.localSongs.count)|macsongs=\(model.library.macSongs.count)|hidden=\(model.settings.hidden.count)"
             Text(verbatim: text)
                 .font(.system(size: 1))
                 .frame(width: 2, height: 2)

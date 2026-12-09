@@ -8,12 +8,22 @@ struct SongsMiniPlayer: View {
     @Environment(\.turnPage) private var turnPage
 
     static let size: CGFloat = 60
+    /// The record with its glass rim.
+    static let outer: CGFloat = size + 10
     /// Room under the last rows of a list, so nothing stays hidden under the record.
     static let room: CGFloat = size + 30
 
+    /// Room under the last rows of a list for the record, or for the glass button of the controls without one.
+    static func room(_ song: Song?) -> CGFloat { song == nil ? SongsFloatingControls.room : room }
+
+    /// The space under the record. A toast at the bottom pushes it up instead of sliding under it.
+    static func bottom(toast: Bool) -> CGFloat { toast ? 66 : 8 }
+
     var body: some View {
         ZStack {
-            if let song = model.player.song {
+            // Taken out rather than only faded while a row's swipe buttons show: a glass button keeps its place in
+            // VoiceOver and stays hittable at opacity 0.
+            if let song = model.player.song, state.openSwipes.isEmpty {
                 Button {
                     Haptics.tap()
                     turnPage(.down)
@@ -31,16 +41,24 @@ struct SongsMiniPlayer: View {
             }
         }
         .padding(.trailing, 16)
-        // A toast at the bottom pushes the record up instead of sliding under it.
-        .padding(.bottom, state.toast == nil ? 8 : 66)
+        .padding(.bottom, Self.bottom(toast: state.toast != nil))
+        .songsFadeForSwipes(state)
         .animation(.spring(duration: 0.35), value: model.player.song?.id)
         .animation(.spring(duration: 0.35), value: state.toast == nil)
     }
 }
 
 extension View {
-    /// Room at the bottom of a list of the songs face for the mini player, while a song is loaded.
+    /// Fades out the bottom right corner while a row's swipe buttons show, and brings it back once they close.
+    func songsFadeForSwipes(_ state: SongsState) -> some View {
+        let open = !state.openSwipes.isEmpty
+        return opacity(open ? 0 : 1)
+            .allowsHitTesting(!open)
+            .animation(.easeOut(duration: 0.18), value: open)
+    }
+
+    /// Room at the bottom of a list of the songs face for the glass controls and the record of a loaded song.
     func songsMiniPlayerRoom(_ song: Song?) -> some View {
-        contentMargins(.bottom, song == nil ? 0 : SongsMiniPlayer.room, for: .scrollContent)
+        contentMargins(.bottom, SongsMiniPlayer.room(song), for: .scrollContent)
     }
 }

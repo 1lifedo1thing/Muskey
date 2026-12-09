@@ -12,8 +12,10 @@ import UIKit.UIGestureRecognizerSubclass
 struct SleeveFlowMotion {
     enum Mode { case idle, drag, decay, spring }
 
-    /// Points of slow travel for each album.
-    static let pointsPerAlbum: Double = 32
+    /// Points of slow travel for each album, for sleeves of `referenceSide` points. Bigger sleeves take more travel, so a
+    /// slow drag moves them as fast against the finger as it moves small ones.
+    static let basePointsPerAlbum: Double = 32
+    static let referenceSide: Double = 143
     /// Finger speeds, in points a second, where the gain starts to rise and where it reaches its top.
     static let slowSpeed: Double = 280
     static let fastSpeed: Double = 2000
@@ -29,6 +31,8 @@ struct SleeveFlowMotion {
     private(set) var count: Int
     /// The length of the screen along the flick, which sets the top gain.
     var screenLength: Double = 844
+    /// Points of slow travel for each album, from the side of the sleeves.
+    var pointsPerAlbum: Double = basePointsPerAlbum
 
     private(set) var pos: Double = 0
     private(set) var vel: Double = 0
@@ -51,11 +55,16 @@ struct SleeveFlowMotion {
 
     var front: Int { count == 0 ? 0 : min(max(Int(pos.rounded()), 0), count - 1) }
     var moving: Bool { mode == .decay || mode == .spring }
-    var topGain: Double { Self.topGain(count: count, screenLength: screenLength) }
+    var topGain: Double { Self.topGain(count: count, screenLength: screenLength, pointsPerAlbum: pointsPerAlbum) }
     private var last: Double { Double(max(count - 1, 0)) }
 
+    /// The slow travel for each album with sleeves of this side, never less than for the sleeves it was tuned on.
+    static func pointsPerAlbum(side: Double) -> Double {
+        max(basePointsPerAlbum, basePointsPerAlbum * side / referenceSide)
+    }
+
     /// The gain at the top of the curve: enough for a fast swipe over `reach` of the screen to cross every album.
-    static func topGain(count: Int, screenLength: Double) -> Double {
+    static func topGain(count: Int, screenLength: Double, pointsPerAlbum: Double = basePointsPerAlbum) -> Double {
         max(1, Double(count) * pointsPerAlbum / (reach * max(screenLength, 1)))
     }
 
@@ -146,7 +155,7 @@ struct SleeveFlowMotion {
             lastTime = time
         }
         gain = Self.gain(speed: speed, top: topGain)
-        raw += travel * gain / Self.pointsPerAlbum
+        raw += travel * gain / pointsPerAlbum
         pos = fromRaw(raw)
         samples.append((time, pos))
         while samples.count > 2, time - samples[0].time > 0.1 {
@@ -261,6 +270,15 @@ struct SleeveFlowMotion {
         vel = 0
         mode = .idle
     }
+
+    /// Stands still between two albums, for screenshots of a riffle in the middle.
+    mutating func stand(at position: Double) {
+        guard count > 0 else { return }
+        pos = min(max(position, 0), last)
+        target = pos
+        vel = 0
+        mode = .idle
+    }
 }
 
 // MARK: Geometry
@@ -273,23 +291,19 @@ struct SleeveFlowGeometry {
     let side: CGFloat
     /// A column, or a row in landscape.
     let vertical: Bool
+    /// Sleeves drawn on each side of the one in front, of which the last two fade out.
+    var range = Self.range
 
-    /// Sleeves drawn on each side of the one in front.
+    /// As many as the Spine riffle mockup draws. Sleeves that fill the screen draw fewer, so the stacks end above the glass
+    /// button and the record at the bottom right.
     static let range = 10.0
-    /// The record shows beside the front sleeve only.
-    static let recordRange = 0.55
+    static let screenRange = 7.0
 
     struct Placement {
         var transform: CATransform3D
         var zIndex: Double
         var opacity: Double
         var shade: Double
-    }
-
-    /// The side of a sleeve for a flow of this size.
-    static func side(for size: CGSize, vertical: Bool) -> CGFloat {
-        let side = vertical ? min(size.width * 0.64, size.height * 0.42, 380) : min(size.height * 0.74, size.width * 0.3, 380)
-        return max(40, side.rounded())
     }
 
     /// The sleeve `d` albums after the one in front, or before it for a negative `d`.
@@ -299,7 +313,7 @@ struct SleeveFlowGeometry {
         let along = f * 0.57 * side + s * max(0, a - 1) * 0.05 * side
         let depth = -0.32 * side * min(a, 1)
         let tilt = 84 * f * .pi / 180
-        let fade = a <= 8 ? 1 : a >= 10 ? 0 : 1 - (a - 8) / 2
+        let fade = a <= range - 2 ? 1 : a >= range ? 0 : 1 - (a - range + 2) / 2
         return Placement(transform: transform(along: along, depth: depth, tilt: tilt), zIndex: 1000 - (a * 10).rounded(),
                          opacity: fade, shade: min(a, 1) * 0.5 + max(0, a - 1) * 0.012)
     }
@@ -339,17 +353,107 @@ struct SleeveFlowGeometry {
     }
 }
 
+/// The side of the front sleeve that its title and artist float over: across from the finger, so the thumb doesn't
+/// cover them. A row shows them under the cover instead.
+enum SleeveFlowTextSide: String, Equatable {
+    case left, right, below
+
+    /// Touches closer to the middle than this share of the screen's width keep the side as it is.
+    static let deadZone = 0.08
+
+    /// The side for a drag whose touches lie at `averageX` on average, on a screen `width` points wide: the left part
+    /// of the sleeve for a finger mostly on the right half, and the right part for one mostly on the left half.
+    static func across(averageX: Double, width: Double, current: Self) -> Self {
+        let middle = width / 2, margin = width * deadZone
+        if averageX > middle + margin { return .left }
+        if averageX < middle - margin { return .right }
+        return current
+    }
+}
+
+/// Where the flow stands on the screen. In portrait the front sleeve is almost as wide as the screen, a little above
+/// its middle. In a row it is almost as tall as the screen, with its title and artist under it.
+struct SleeveFlowLayout: Equatable {
+    let size: CGSize
+    let vertical: Bool
+    let side: CGFloat
+    /// The centre of the front sleeve, in the flow's coordinates, which start at the top left corner of the screen.
+    let centre: CGPoint
+    /// The screen's safe area, which text keeps clear of.
+    let insets: EdgeInsets
+
+    /// The space between the front sleeve and the sides of the screen in portrait.
+    static let margin: CGFloat = 14
+    /// The height under a row's front sleeve for its title and artist.
+    static let rowCaption: CGFloat = 66
+    /// Room under a row's front sleeve: its title, and the glass button beside the record, which sits lower and would
+    /// otherwise cover the corner of the last sleeves.
+    static let rowBottom: CGFloat = 78
+
+    init(size: CGSize, vertical: Bool, insets: EdgeInsets = EdgeInsets()) {
+        let w = max(size.width, 120), h = max(size.height, 120)
+        self.size = CGSize(width: w, height: h)
+        self.vertical = vertical
+        self.insets = insets
+        if vertical {
+            side = max(40, min(w - 2 * Self.margin, h * 0.52).rounded())
+            centre = CGPoint(x: w / 2, y: (h * 0.45).rounded())
+        } else {
+            let top = insets.top + 10, bottom = max(insets.bottom, 8) + Self.rowBottom
+            // Even, so the rounded middle keeps the sleeve on whole points.
+            side = max(40, (min(h - top - bottom, w * 0.45) / 2).rounded(.down) * 2)
+            // Centred between the safe edges with its title under it, and left of the middle by half of the record beside it.
+            let y = top + max(0, (h - top - bottom - side) / 2)
+            centre = CGPoint(x: (w / 2 - side * SongsSleeveLayout.restingPeek / 2).rounded(), y: (y + side / 2).rounded())
+        }
+    }
+
+    var geometry: SleeveFlowGeometry { SleeveFlowGeometry(side: side, vertical: vertical, range: SleeveFlowGeometry.screenRange) }
+    /// The length of the screen along the flow, of which one fast swipe crosses `SleeveFlowMotion.reach`.
+    var screenLength: Double { Double(vertical ? size.height : size.width) }
+    var pointsPerAlbum: Double { SleeveFlowMotion.pointsPerAlbum(side: Double(side)) }
+    /// A record shows beside the front sleeve in a row. In portrait the sleeve fills the width, which leaves no room.
+    var showsRecord: Bool { !vertical }
+    /// How far a title moves for each album that the flow moves: further than the sleeves, so it floats in front of them.
+    var parallax: CGFloat { side * 0.78 }
+
+    var front: CGRect { CGRect(x: centre.x - side / 2, y: centre.y - side / 2, width: side, height: side) }
+
+    /// Where the title and artist of the front album stand. In a column, on the part of the sleeve for `textSide`,
+    /// past its edge where the screen has room, or else inside it near that edge, and a little past its bottom. In a
+    /// row, centred under it.
+    func caption(_ textSide: SleeveFlowTextSide) -> CGRect {
+        let sleeve = front
+        guard vertical, textSide != .below else {
+            let width = min(size.width - 32 - insets.leading - insets.trailing, max(side * 1.4, 280))
+            return CGRect(x: (sleeve.midX - width / 2).rounded(), y: sleeve.maxY + 8, width: width, height: Self.rowCaption - 8)
+        }
+        let width = (side * 0.84).rounded()
+        let height = (side * 0.5).rounded()
+        let bottom = sleeve.maxY + (side * 0.035).rounded()
+        // Text keeps 10 points from the screen's edge, and reaches past the sleeve only with 8 points of room for it.
+        let room = sleeve.minX - 10
+        let past = room >= 8 ? min(room, side * 0.06) : -18
+        let x = textSide == .left ? sleeve.minX - past : sleeve.maxX + past - width
+        return CGRect(x: x.rounded(), y: bottom - height, width: width, height: height)
+    }
+}
+
 // MARK: Model
 
 /// The flow's position, moved by the finger and by a display link while it coasts or springs, with a selection tick
-/// for each sleeve that passes the front. Kept by the songs face, so the flow stays where it was after the list
-/// scrolls it away or the page turns.
+/// for each sleeve that passes the front, and the side of the front sleeve that its title floats on. Kept by the songs
+/// face, so the flow stays where it was while search results show or the page turns.
 @MainActor @Observable
 final class SleeveFlowModel {
-    /// Where the flow stands, which the sleeves read on every frame.
+    /// Where the flow stands, which the sleeves and the titles read on every frame.
     private(set) var pos: Double = 0
-    /// The album in front, which the title, the artist and VoiceOver read when it changes.
+    /// The album in front, which VoiceOver reads when it changes.
     private(set) var front = 0
+    /// The part of the front sleeve that its title sits on, across from where the last drag was.
+    private(set) var textSide: SleeveFlowTextSide = .left
+    /// The flow stands as a column, and not as a row. The songs face's probe reports it for UI tests.
+    var vertical = true
     @ObservationIgnored private(set) var motion = SleeveFlowMotion(count: 0)
     /// The draw of the albums that the flow last stood for, so a new draw starts at its first album.
     @ObservationIgnored var draw = -1
@@ -370,8 +474,9 @@ final class SleeveFlowModel {
         sync(tick: false)
     }
 
-    func touchDown(at time: TimeInterval, screenLength: Double) {
+    func touchDown(at time: TimeInterval, screenLength: Double, pointsPerAlbum: Double) {
         motion.screenLength = screenLength
+        motion.pointsPerAlbum = pointsPerAlbum
         caught = motion.touchDown(at: time)
         sync()
         run()
@@ -392,6 +497,14 @@ final class SleeveFlowModel {
         run()
     }
 
+    /// A drag whose touches lie at `averageX` on average, on a screen `width` points wide, moves the title across from
+    /// the finger, with a spring that slides it over, or a fade with Reduce Motion.
+    func noteDrag(averageX: Double, width: Double, reduceMotion: Bool) {
+        let side = SleeveFlowTextSide.across(averageX: averageX, width: width, current: textSide)
+        guard side != textSide else { return }
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.3) : .spring(duration: 0.55, bounce: 0.12)) { textSide = side }
+    }
+
     /// After a touch that didn't riffle: the flow settles on the nearest sleeve.
     func settle() {
         guard motion.mode == .drag else { return }
@@ -407,6 +520,12 @@ final class SleeveFlowModel {
     func jump(to index: Int) {
         stop()
         motion.jump(to: index)
+        sync(tick: false)
+    }
+
+    func stand(at position: Double) {
+        stop()
+        motion.stand(at: position)
         sync(tick: false)
     }
 
@@ -470,65 +589,73 @@ private final class SleeveFlowTicker: NSObject {
 
 // MARK: Flow
 
-/// The albums of Smart and Random as a column of vinyl sleeves standing almost edge-on, one in front with its record
-/// showing. A vertical drag that starts on the band riffles through them, slowly one sleeve at a time and fast to an
-/// end in one swipe, and the list scrolls from everywhere else. A tap on the front sleeve plays its album, a tap on
-/// another sleeve brings it to the front, and a long press on the front sleeve opens its songs under the band.
+/// The albums of Smart and Random as vinyl sleeves that fill the songs face: a column of sleeves standing almost
+/// edge-on, with the one in front facing the eye and its title and artist floating over it. A drag anywhere riffles
+/// through them, slowly one sleeve at a time and fast to an end in one swipe. A tap on the front sleeve plays its
+/// album, a tap on another sleeve brings it to the front, and a long press on the front sleeve opens its songs in a
+/// sheet. In landscape the sleeves stand in a row, with the title under the front cover.
 struct SongsSleeveFlow: View {
     let albums: [Album]
     let state: SongsState
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @State private var width: CGFloat = 0
+    @State private var size: CGSize = .zero
+    @State private var insets = EdgeInsets()
 
-    /// The row's id, which the list scrolls to the top once an album opens.
+    /// The id that playing and opening an album pass for the flow, where a list would pass the row of a sleeve.
     static let rowID = "flow"
-    /// The height of the sleeves' part of the band, about three rows of the grid.
-    static let columnHeight: CGFloat = 340
-    static let rowHeight: CGFloat = 220
-    /// With mocks, `--sleeve-flow-row` lays the flow out as a row, as landscape would.
+    /// With mocks, `--sleeve-flow-row` lays the flow out as a row on a portrait screen, as landscape does.
     private static let forcedRow = SongsTestProbe.enabled && ProcessInfo.processInfo.arguments.contains("--sleeve-flow-row")
-    /// With mocks, `--sleeve-flow-scroll` scrolls the band to the top of the list once it shows, for screenshots and tests.
-    @MainActor private static var scrollOnce = SongsTestProbe.enabled && ProcessInfo.processInfo.arguments.contains("--sleeve-flow-scroll")
 
     private var flow: SleeveFlowModel { state.albumFlow }
 
+    /// With mocks, `--sleeve-flow-at=12.4` holds the flow between two sleeves, as in the middle of a riffle, and
+    /// `--caption=right` puts the title on the right, as after a drag on the left half.
+    private static func holdForScreenshots(_ flow: SleeveFlowModel) {
+        guard SongsTestProbe.enabled else { return }
+        let args = ProcessInfo.processInfo.arguments
+        if let at = args.first(where: { $0.hasPrefix("--sleeve-flow-at=") }).flatMap({ Double($0.dropFirst(17)) }) { flow.stand(at: at) }
+        if args.contains("--caption=right") { flow.noteDrag(averageX: 0, width: 100, reduceMotion: true) }
+    }
+
     var body: some View {
         let vertical = !Self.forcedRow && verticalSizeClass != .compact
-        let height = vertical ? Self.columnHeight : Self.rowHeight
-        let size = CGSize(width: width > 0 ? width : 350, height: height)
-        let geometry = SleeveFlowGeometry(side: SleeveFlowGeometry.side(for: size, vertical: vertical), vertical: vertical)
+        let layout = SleeveFlowLayout(size: size == .zero ? CGSize(width: 402, height: 874) : size, vertical: vertical, insets: insets)
         let front = albums.indices.contains(flow.front) ? albums[flow.front] : albums.first
-        VStack(spacing: 8) {
-            SleeveFlowStage(albums: albums, flow: flow, geometry: geometry, expandedID: state.expandedAlbumID,
-                            playingID: model.player.song?.albumID, spinning: model.player.isPlaying,
-                            waitingID: front.flatMap { waiting($0) ? $0.id : nil })
-                .frame(maxWidth: .infinity)
-                .frame(height: height)
+        let waitingID = front.flatMap { waiting($0) ? $0.id : nil }
+        ZStack(alignment: .topLeading) {
+            SleeveFlowStage(albums: albums, flow: flow, layout: layout, expandedID: state.expandedAlbumID,
+                            playingID: model.player.song?.albumID, spinning: model.player.isPlaying, waitingID: waitingID)
                 .transaction { $0.animation = nil }
-            if let front { caption(front) }
+            // The search bar sits over the title while it is open.
+            SleeveFlowCaption(albums: albums, flow: flow, layout: layout, waitingID: waitingID)
+                .opacity(state.searching ? 0 : 1)
+                .animation(.easeOut(duration: 0.2), value: state.searching)
         }
-        .padding(.top, 6)
-        .padding(.bottom, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .contentShape(Rectangle())
-        .gesture(SleeveFlowGesture(vertical: vertical, flow: flow,
-                                   tap: { tap(at: $0, geometry: geometry, height: height) },
-                                   longPress: { longPress(at: $0, geometry: geometry, height: height) }))
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
-            if abs(newWidth - width) > 0.5 { width = newWidth }
+        .gesture(SleeveFlowGesture(layout: layout, flow: flow, reduceMotion: reduceMotion,
+                                   enabled: { !state.controlsOpen && !state.searching },
+                                   tap: { tap(at: $0, layout: layout) },
+                                   longPress: { longPress(at: $0, layout: layout) }))
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { new in
+            if abs(new.width - size.width) > 0.5 || abs(new.height - size.height) > 0.5 { size = new }
         }
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { new in
+            // The keyboard of the search bar raises the bottom inset, and the sleeves stay where they are under it.
+            insets = EdgeInsets(top: new.top, leading: new.leading, bottom: new.bottom > 80 ? insets.bottom : new.bottom, trailing: new.trailing)
+        }
+        .ignoresSafeArea()
         .onAppear {
             flow.setCount(albums.count)
             if flow.draw != state.draws {
                 flow.draw = state.draws
                 flow.jump(to: 0)
-            }
-            if Self.scrollOnce {
-                Self.scrollOnce = false
-                state.scrollTarget = SongsSleeveRowItems.scrollID(Self.rowID)
+                Self.holdForScreenshots(flow)
             }
         }
+        .onChange(of: vertical, initial: true) { _, vertical in flow.vertical = vertical }
         .onChange(of: albums.count) { _, count in flow.setCount(count) }
         .onChange(of: state.draws) { _, draws in
             flow.draw = draws
@@ -537,25 +664,6 @@ struct SongsSleeveFlow: View {
         }
         .modifier(SleeveFlowVoiceOver(front: front, value: front.map(value) ?? "", flow: flow, state: state, rowID: Self.rowID))
         .accessibilityIdentifier("sleeve-flow")
-        .listRowInsets(EdgeInsets())
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-    }
-
-    private func caption(_ album: Album) -> some View {
-        VStack(spacing: 1) {
-            Text(album.title)
-                .font(Theme.font(17, .bold))
-                .foregroundStyle(Theme.ink)
-                .accessibilityIdentifier("sleeve-flow-title")
-            Text(Self.subtitle(album))
-                .font(Theme.font(15, .medium))
-                .foregroundStyle(Theme.muted.opacity(0.8))
-        }
-        .lineLimit(1)
-        .opacity(waiting(album) ? SongsRow.waitingOpacity : 1)
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 16)
     }
 
     /// The artist, or for a folder of songs without tags (named after the folder, like its artist), its song count.
@@ -576,43 +684,45 @@ struct SongsSleeveFlow: View {
             : "\(album.title), \(Self.subtitle(album)), \(place)"
     }
 
-    private func play(_ album: Album) {
-        state.playAlbum(album, row: Self.rowID)
-    }
-
-    /// The sleeve under a point of the band, the nearest to the eye where several overlap.
-    private func sleeve(at point: CGPoint, geometry: SleeveFlowGeometry, height: CGFloat) -> Int? {
+    /// The sleeve under a point of the flow, the nearest to the eye where several overlap.
+    private func sleeve(at point: CGPoint, layout: SleeveFlowLayout) -> Int? {
         let count = albums.count
-        guard count > 0, point.y >= 0, point.y <= height else { return nil }
-        let side = geometry.side
-        let origin = CGPoint(x: (width > 0 ? width : 350) / 2 - side / 2, y: height / 2 - side / 2)
+        guard count > 0 else { return nil }
+        let side = layout.side
+        let origin = layout.front.origin
         let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+        let geometry = layout.geometry
         let pos = flow.pos
-        let lo = max(0, Int((pos - SleeveFlowGeometry.range).rounded(.up)))
-        let hi = min(count - 1, Int((pos + SleeveFlowGeometry.range).rounded(.down)))
+        let lo = max(0, Int((pos - geometry.range).rounded(.up)))
+        let hi = min(count - 1, Int((pos + geometry.range).rounded(.down)))
         guard lo <= hi else { return nil }
         let front = flow.front
         var best: (index: Int, z: Double)?
         for i in lo ... hi {
             let placement = geometry.place(Double(i) - pos)
             // The front sleeve's record is part of it, as in the grid.
-            let reach = i == front ? side * (1 + SongsSleeveLayout.pulledPeek) : side
+            let reach = i == front && layout.showsRecord ? side * (1 + SongsSleeveLayout.pulledPeek) : side
             guard SleeveFlowGeometry.contains(local, placement.transform, width: reach, height: side) else { continue }
             if best == nil || placement.zIndex > best!.z { best = (i, placement.zIndex) }
         }
         return best?.index
     }
 
-    private func tap(at point: CGPoint, geometry: SleeveFlowGeometry, height: CGFloat) {
-        guard !flow.caught, let index = sleeve(at: point, geometry: geometry, height: height) else { return flow.settle() }
+    private func tap(at point: CGPoint, layout: SleeveFlowLayout) {
+        // With the search bar open, a tap on the sleeves only closes it.
+        if state.searching {
+            flow.settle()
+            return state.closeSearch()
+        }
+        guard !flow.caught, let index = sleeve(at: point, layout: layout) else { return flow.settle() }
         if index != flow.front { return flow.goTo(index) }
         flow.settle()
-        if abs(flow.pos - Double(index)) < 0.12 { play(albums[index]) }
+        if abs(flow.pos - Double(index)) < 0.12 { state.playAlbum(albums[index], row: Self.rowID) }
     }
 
-    private func longPress(at point: CGPoint, geometry: SleeveFlowGeometry, height: CGFloat) {
+    private func longPress(at point: CGPoint, layout: SleeveFlowLayout) {
         flow.settle()
-        guard let index = sleeve(at: point, geometry: geometry, height: height), index == flow.front else { return }
+        guard !state.searching, let index = sleeve(at: point, layout: layout), index == flow.front else { return }
         state.toggleAlbum(albums[index].id, row: Self.rowID)
     }
 }
@@ -621,7 +731,7 @@ struct SongsSleeveFlow: View {
 private struct SleeveFlowStage: View {
     let albums: [Album]
     let flow: SleeveFlowModel
-    let geometry: SleeveFlowGeometry
+    let layout: SleeveFlowLayout
     let expandedID: String?
     let playingID: String?
     let spinning: Bool
@@ -632,9 +742,10 @@ private struct SleeveFlowStage: View {
     var body: some View {
         let pos = flow.pos
         let count = albums.count
-        let side = geometry.side
-        let lo = max(0, Int((pos - SleeveFlowGeometry.range).rounded(.up)))
-        let hi = min(count - 1, Int((pos + SleeveFlowGeometry.range).rounded(.down)))
+        let side = layout.side
+        let geometry = layout.geometry
+        let lo = max(0, Int((pos - geometry.range).rounded(.up)))
+        let hi = min(count - 1, Int((pos + geometry.range).rounded(.down)))
         ZStack {
             if lo <= hi {
                 ForEach(Array(albums[lo ... hi].enumerated()), id: \.element.id) { offset, album in
@@ -646,25 +757,128 @@ private struct SleeveFlowStage: View {
                         .opacity(placement.opacity)
                         .zIndex(placement.zIndex)
                 }
-                let front = min(max(Int(pos.rounded()), 0), count - 1)
-                let placement = geometry.place(Double(front) - pos)
-                let album = albums[front]
-                let record = side * 0.92
-                let peek = album.id == expandedID || album.id == playingID ? SongsSleeveLayout.pulledPeek : SongsSleeveLayout.restingPeek
-                // One record for whichever sleeve is in front, behind it, so the records don't pile up in the stacks.
-                SongsRecord(song: album.coverSong, size: record, spinning: spinning && album.id == playingID, shadow: false)
-                    .background { SleeveFlowShadow(width: record, height: record, circle: true, blur: side * 0.025, y: side * 0.02) }
-                    .offset(x: side * (1 + peek) - record)
-                    .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: peek)
-                    .frame(width: side, height: side, alignment: .leading)
-                    .opacity(album.id == waitingID ? SongsRow.waitingOpacity : 1)
-                    .projectionEffect(ProjectionTransform(placement.transform))
-                    .zIndex(placement.zIndex - 0.5)
+                if layout.showsRecord {
+                    let front = min(max(Int(pos.rounded()), 0), count - 1)
+                    let placement = geometry.place(Double(front) - pos)
+                    let album = albums[front]
+                    let record = side * 0.92
+                    let peek = album.id == expandedID || album.id == playingID ? SongsSleeveLayout.pulledPeek : SongsSleeveLayout.restingPeek
+                    // One record for whichever sleeve is in front, behind it, so the records don't pile up in the stacks.
+                    SongsRecord(song: album.coverSong, size: record, spinning: spinning && album.id == playingID, shadow: false)
+                        .background { SleeveFlowShadow(width: record, height: record, circle: true, blur: side * 0.025, y: side * 0.02) }
+                        .offset(x: side * (1 + peek) - record)
+                        .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: peek)
+                        .frame(width: side, height: side, alignment: .leading)
+                        .opacity(album.id == waitingID ? SongsRow.waitingOpacity : 1)
+                        .projectionEffect(ProjectionTransform(placement.transform))
+                        .zIndex(placement.zIndex - 0.5)
+                }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: side, height: side)
+        .offset(x: layout.front.minX, y: layout.front.minY)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// The title and artist of the album in front, floating over its sleeve at a depth of their own: while the flow
+/// moves they slide further than the sleeves, the old title fading out as the next one fades in, and they settle
+/// with the flow. A change of side slides them across. With Reduce Motion they only fade.
+private struct SleeveFlowCaption: View {
+    let albums: [Album]
+    let flow: SleeveFlowModel
+    let layout: SleeveFlowLayout
+    let waitingID: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let textSide: SleeveFlowTextSide = layout.vertical ? flow.textSide : .below
+        let slide = textSide == .below || reduceMotion ? 0 : layout.side * 0.22
+        ZStack(alignment: .topLeading) {
+            titles(textSide)
+                .id(textSide)
+                .transition(.opacity.combined(with: .offset(x: textSide == .left ? slide : -slide)))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func titles(_ textSide: SleeveFlowTextSide) -> some View {
+        let rect = layout.caption(textSide)
+        let pos = flow.pos
+        return ZStack(alignment: .topLeading) {
+            if reduceMotion {
+                let front = flow.front
+                if albums.indices.contains(front) {
+                    title(albums[front], textSide: textSide, rect: rect)
+                        .offset(x: rect.minX, y: rect.minY)
+                        .id(albums[front].id)
+                        .transition(.opacity)
+                }
+            } else {
+                // The titles within three quarters of an album of the front, so two of them cross-fade between sleeves.
+                let lo = max(0, Int((pos - 0.75).rounded(.up))), hi = min(albums.count - 1, Int((pos + 0.75).rounded(.down)))
+                if lo <= hi {
+                    ForEach(Array(albums[lo ... hi].enumerated()), id: \.element.id) { offset, album in
+                        let d = Double(lo + offset) - pos
+                        let shift = CGFloat(d) * layout.parallax
+                        title(album, textSide: textSide, rect: rect)
+                            .offset(x: rect.minX + (layout.vertical ? 0 : shift), y: rect.minY + (layout.vertical ? shift : 0))
+                            .opacity(max(0, 1 - abs(d) * 1.6))
+                    }
+                }
+            }
+        }
+        .animation(reduceMotion ? .easeInOut(duration: 0.25) : nil, value: flow.front)
+    }
+
+    private func title(_ album: Album, textSide: SleeveFlowTextSide, rect: CGRect) -> some View {
+        SleeveFlowTitle(title: album.title, subtitle: SongsSleeveFlow.subtitle(album), textSide: textSide,
+                        width: rect.width, height: rect.height, waiting: album.id == waitingID)
+            .equatable()
+    }
+}
+
+/// One album's title and artist, with a soft glow of the page's colour under them, so they read over any cover. The
+/// glow is drawn once into a picture, which then only moves and fades on the frames of a riffle.
+private struct SleeveFlowTitle: View, Equatable {
+    let title: String
+    let subtitle: String
+    let textSide: SleeveFlowTextSide
+    let width: CGFloat
+    let height: CGFloat
+    let waiting: Bool
+
+    /// Room around the text for its glow, which the drawing group would cut off.
+    private static let glowRoom: CGFloat = 28
+
+    var body: some View {
+        let below = textSide == .below
+        let alignment: HorizontalAlignment = textSide == .left ? .leading : textSide == .right ? .trailing : .center
+        let text: TextAlignment = textSide == .left ? .leading : textSide == .right ? .trailing : .center
+        VStack(alignment: alignment, spacing: below ? 1 : 3) {
+            Text(title)
+                .font(Theme.font(below ? 26 : 34, .bold))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(below ? 1 : 2)
+            Text(subtitle)
+                .font(Theme.font(below ? 17 : 20, .semibold))
+                .foregroundStyle(Theme.muted)
+                .lineLimit(1)
+        }
+        .multilineTextAlignment(text)
+        .minimumScaleFactor(0.8)
+        .shadow(color: Theme.background.opacity(0.85), radius: 16)
+        .shadow(color: Theme.background.opacity(0.75), radius: 5)
+        .shadow(color: Theme.background.opacity(0.5), radius: 1.5)
+        .padding(Self.glowRoom)
+        .drawingGroup()
+        .padding(-Self.glowRoom)
+        .frame(width: width, height: height,
+               alignment: textSide == .left ? .bottomLeading : textSide == .right ? .bottomTrailing : .top)
+        .opacity(waiting ? SongsRow.waitingOpacity : 1)
     }
 }
 
@@ -695,7 +909,7 @@ private struct SleeveFlowVoiceOver: ViewModifier {
                 if let front { state.toggleAlbum(front.id, row: rowID) }
             }
             .accessibilityAction(named: "Queue") { if let front { state.queueAlbum(front) } }
-            // The same as the grid's sleeves. The open album's heading has them in its More menu too.
+            // The same as the grid's sleeves. The album's sheet has them in its More menu too.
             .accessibilityAction(named: "Hide album") { if let front { state.hide(.album(front)) } }
             .accessibilityAction(named: "Delete album") { deleteAlbum() }
     }
@@ -786,12 +1000,14 @@ private struct SleeveFlowShadow: View {
 
 // MARK: Gesture
 
-/// UIKit's pan on the band, which riffles only for a drag along the flow that starts on it. The list's own pan waits
-/// until such a drag turns out to go across, and a touch that stops the coasting list stays the list's.
+/// UIKit's pan over the whole flow, which riffles for a drag along it. It waits for the swipes from the edges of the
+/// screen, which turn the page to the record, and stays off while the glass controls or the search bar are open.
 private struct SleeveFlowGesture: UIGestureRecognizerRepresentable {
-    let vertical: Bool
+    let layout: SleeveFlowLayout
     let flow: SleeveFlowModel
-    /// A point of the band, in its own coordinates.
+    let reduceMotion: Bool
+    let enabled: () -> Bool
+    /// A point of the flow, in its own coordinates.
     let tap: (CGPoint) -> Void
     let longPress: (CGPoint) -> Void
 
@@ -806,10 +1022,11 @@ private struct SleeveFlowGesture: UIGestureRecognizerRepresentable {
 
     func updateUIGestureRecognizer(_ recognizer: SleeveFlowRecognizer, context: Context) {
         let coordinator = context.coordinator
-        coordinator.vertical = vertical
-        recognizer.onDown = { [flow] time, view in
-            let window = view?.window?.bounds.size ?? CGSize(width: 390, height: 844)
-            flow.touchDown(at: time, screenLength: Double(vertical ? window.height : window.width))
+        coordinator.vertical = layout.vertical
+        coordinator.enabled = enabled
+        coordinator.reduceMotion = reduceMotion
+        recognizer.onDown = { [flow, layout] time, _ in
+            flow.touchDown(at: time, screenLength: layout.screenLength, pointsPerAlbum: layout.pointsPerAlbum)
         }
         recognizer.onTap = { [tap] point in tap(coordinator.converter.convert(globalPoint: point)) }
         recognizer.onLongPress = { [longPress] point in longPress(coordinator.converter.convert(globalPoint: point)) }
@@ -817,21 +1034,25 @@ private struct SleeveFlowGesture: UIGestureRecognizerRepresentable {
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: SleeveFlowRecognizer, context: Context) {
+        let coordinator = context.coordinator
+        let vertical = coordinator.vertical
         let translation = recognizer.translation(in: recognizer.view)
         let along = vertical ? translation.y : translation.x
         switch recognizer.state {
         case .began:
             // The pan starts once the finger has moved a little, which isn't applied, so the flow doesn't jump.
-            context.coordinator.along = along
+            coordinator.along = along
             let moved = recognizer.moved
             flow.start(after: Double(vertical ? moved.y : moved.x), at: recognizer.touchTime)
         case .changed:
-            let delta = along - context.coordinator.along
-            context.coordinator.along = along
+            let delta = along - coordinator.along
+            coordinator.along = along
             // A finger that moves up or left brings the next albums to the front.
             flow.drag(-Double(delta), at: recognizer.touchTime)
+            noteSide(recognizer, coordinator)
         case .ended:
             flow.release(at: recognizer.touchTime)
+            noteSide(recognizer, coordinator)
         case .cancelled, .failed:
             flow.settle()
         default:
@@ -839,9 +1060,17 @@ private struct SleeveFlowGesture: UIGestureRecognizerRepresentable {
         }
     }
 
+    /// The title goes to the part of the sleeve away from where the finger has mostly been during this drag.
+    private func noteSide(_ recognizer: SleeveFlowRecognizer, _ coordinator: Coordinator) {
+        guard coordinator.vertical, let x = recognizer.averageX, let width = recognizer.view?.window?.bounds.width else { return }
+        flow.noteDrag(averageX: Double(x), width: Double(width), reduceMotion: coordinator.reduceMotion)
+    }
+
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         let converter: CoordinateSpaceConverter
         var vertical = true
+        var reduceMotion = false
+        var enabled: () -> Bool = { true }
         var along: CGFloat = 0
 
         init(converter: CoordinateSpaceConverter) {
@@ -850,28 +1079,19 @@ private struct SleeveFlowGesture: UIGestureRecognizerRepresentable {
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             guard let pan = recognizer as? SleeveFlowRecognizer else { return true }
+            guard enabled() else { return false }
             let t = pan.moved
             return vertical ? abs(t.y) > abs(t.x) : abs(t.x) > abs(t.y)
         }
 
-        func gestureRecognizer(_: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            guard let scroll = other.view as? UIScrollView else { return false }
-            return other === scroll.panGestureRecognizer
-        }
-
-        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive _: UITouch) -> Bool {
-            var view = recognizer.view?.superview
-            while let current = view {
-                if let scroll = current as? UIScrollView, scroll.isDecelerating { return false }
-                view = current.superview
-            }
-            return true
+        func gestureRecognizer(_: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+            other is UIScreenEdgePanGestureRecognizer
         }
     }
 }
 
 /// A pan that also says when a finger touches down, taps, long presses and lets go, with the time of each touch, so
-/// the flow can stop under the finger and measure its speed.
+/// the flow can stop under the finger and measure its speed, and where the touches of a drag lie on average.
 final class SleeveFlowRecognizer: UIPanGestureRecognizer {
     var onDown: ((TimeInterval, UIView?) -> Void)?
     /// A point in the window.
@@ -888,11 +1108,15 @@ final class SleeveFlowRecognizer: UIPanGestureRecognizer {
     /// How far the finger is from where it touched down, in the window. UIKit leaves the first few points out of a
     /// pan's translation, so the translation can still be zero when the pan asks whether to begin.
     private(set) var moved: CGPoint = .zero
+    /// The average horizontal place of the touch events since the finger touched down, in the window.
+    var averageX: CGFloat? { touches > 0 ? sumX / CGFloat(touches) : nil }
 
     private var start: CGPoint = .zero
     private var travelled: CGFloat = 0
     private var pressed = false
     private var pressTimer: Timer?
+    private var sumX: CGFloat = 0
+    private var touches = 0
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
@@ -901,6 +1125,8 @@ final class SleeveFlowRecognizer: UIPanGestureRecognizer {
         moved = .zero
         travelled = 0
         pressed = false
+        sumX = start.x
+        self.touches = 1
         touchTime = touch.timestamp
         onDown?(touch.timestamp, view)
         pressTimer?.invalidate()
@@ -915,6 +1141,8 @@ final class SleeveFlowRecognizer: UIPanGestureRecognizer {
             let p = touch.location(in: nil)
             moved = CGPoint(x: p.x - start.x, y: p.y - start.y)
             travelled = max(travelled, hypot(moved.x, moved.y))
+            sumX += p.x
+            self.touches += 1
             if travelled > Self.slop { cancelPress() }
         }
         super.touchesMoved(touches, with: event)
@@ -945,7 +1173,7 @@ final class SleeveFlowRecognizer: UIPanGestureRecognizer {
         guard state == .possible, travelled <= Self.slop, numberOfTouches > 0 else { return }
         pressed = true
         onLongPress?(location(in: nil))
-        // The finger stays down after a long press, and moving it then scrolls the list rather than the flow.
+        // The finger stays down after a long press, and moving it then does nothing until it lifts.
         state = .failed
     }
 

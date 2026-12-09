@@ -1,5 +1,6 @@
 @testable import Muskey
 import QuartzCore
+import SwiftUI
 import XCTest
 
 /// The flow of sleeves that the songs face shows for the Smart and Random album orders: the gain that turns a
@@ -255,6 +256,126 @@ final class SleeveFlowTests: XCTestCase {
         XCTAssertEqual(g.place(8).opacity, 1)
         XCTAssertEqual(g.place(9).opacity, 0.5, accuracy: 1e-9)
         XCTAssertEqual(g.place(-10).opacity, 0)
+
+        // Sleeves that fill the screen draw fewer, which fade out sooner.
+        let screen = SleeveFlowGeometry(side: 400, vertical: true, range: SleeveFlowGeometry.screenRange)
+        XCTAssertEqual(screen.place(5).opacity, 1)
+        XCTAssertEqual(screen.place(-6).opacity, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(screen.place(7).opacity, 0)
+    }
+
+    // MARK: The flow on the screen
+
+    /// An iPhone 18 Pro Max in portrait and in landscape, with its safe area.
+    private let portrait = CGSize(width: 440, height: 956)
+    private let landscape = CGSize(width: 956, height: 440)
+    private let landscapeInsets = EdgeInsets(top: 0, leading: 62, bottom: 21, trailing: 62)
+
+    func testPortraitSleeveIsAlmostAsWideAsTheScreen() {
+        let layout = SleeveFlowLayout(size: portrait, vertical: true)
+        XCTAssertEqual(layout.side, portrait.width - 2 * SleeveFlowLayout.margin)
+        XCTAssertEqual(layout.front.midX, portrait.width / 2)
+        XCTAssertFalse(layout.showsRecord)
+        XCTAssertEqual(layout.screenLength, Double(portrait.height))
+    }
+
+    func testRowSleeveIsAlmostAsTallAsTheScreenWithItsTitleUnder() {
+        let layout = SleeveFlowLayout(size: landscape, vertical: false, insets: landscapeInsets)
+        XCTAssertGreaterThan(layout.side, landscape.height * 0.75)
+        XCTAssertGreaterThanOrEqual(layout.front.minY, 10)
+        let caption = layout.caption(.below)
+        XCTAssertGreaterThan(caption.minY, layout.front.maxY)
+        XCTAssertLessThanOrEqual(caption.maxY, landscape.height - landscapeInsets.bottom)
+        XCTAssertEqual(caption.midX, layout.front.midX, accuracy: 1)
+        XCTAssertTrue(layout.showsRecord)
+        XCTAssertEqual(layout.screenLength, Double(landscape.width))
+    }
+
+    func testPointsPerAlbumGrowWithTheSleeves() {
+        XCTAssertEqual(SleeveFlowMotion.pointsPerAlbum(side: SleeveFlowMotion.referenceSide), 32, accuracy: 1e-9)
+        XCTAssertEqual(SleeveFlowMotion.pointsPerAlbum(side: SleeveFlowMotion.referenceSide * 2), 64, accuracy: 1e-9)
+        // Smaller sleeves keep the travel that the flow was tuned with.
+        XCTAssertEqual(SleeveFlowMotion.pointsPerAlbum(side: 90), 32)
+        let layout = SleeveFlowLayout(size: portrait, vertical: true)
+        XCTAssertEqual(layout.pointsPerAlbum, 32 * Double(layout.side) / 143, accuracy: 1e-9)
+        // The top gain grows with the travel, so the reach of one fast swipe stays the same.
+        XCTAssertEqual(SleeveFlowMotion.topGain(count: 300, screenLength: 956, pointsPerAlbum: 64),
+                       2 * SleeveFlowMotion.topGain(count: 300, screenLength: 956), accuracy: 1e-9)
+    }
+
+    /// The motion of a flow that fills a screen of this size.
+    private func screenMotion(_ count: Int, _ size: CGSize, vertical: Bool) -> SleeveFlowMotion {
+        let layout = SleeveFlowLayout(size: size, vertical: vertical, insets: vertical ? EdgeInsets() : landscapeInsets)
+        var m = SleeveFlowMotion(count: count)
+        m.screenLength = layout.screenLength
+        m.pointsPerAlbum = layout.pointsPerAlbum
+        return m
+    }
+
+    func testFastSwipeOverTheScreenReachesEitherEndWithScreenSleeves() {
+        for (size, vertical) in [(portrait, true), (landscape, false)] {
+            for count in [30, 300, 1000] {
+                var m = screenMotion(count, size, vertical: vertical)
+                let length = m.screenLength
+                swipe(&m, distance: 0.6 * length, speed: 2500)
+                settle(&m)
+                XCTAssertEqual(m.pos, Double(count - 1), "\(count) albums toward the last, \(vertical ? "column" : "row")")
+
+                swipe(&m, distance: -0.6 * length, speed: 2500, at: 200)
+                settle(&m)
+                XCTAssertEqual(m.pos, 0, "\(count) albums toward the first, \(vertical ? "column" : "row")")
+            }
+        }
+    }
+
+    func testSlowDragMovesOneScreenSleeveForItsTravel() {
+        var m = screenMotion(120, portrait, vertical: true)
+        swipe(&m, distance: m.pointsPerAlbum, speed: 60, rest: 0.2)
+        settle(&m)
+        XCTAssertEqual(m.pos, 1)
+
+        var three = screenMotion(120, portrait, vertical: true)
+        swipe(&three, distance: 3 * three.pointsPerAlbum, speed: 150, rest: 0.2)
+        settle(&three)
+        XCTAssertEqual(three.pos, 3)
+    }
+
+    // MARK: Title side
+
+    func testTitleGoesAcrossFromTheFinger() {
+        // A finger mostly on the right half puts the title on the left part of the sleeve, and the other way around.
+        XCTAssertEqual(SleeveFlowTextSide.across(averageX: 330, width: 440, current: .right), .left)
+        XCTAssertEqual(SleeveFlowTextSide.across(averageX: 90, width: 440, current: .left), .right)
+        // Near the middle the title stays where it is.
+        XCTAssertEqual(SleeveFlowTextSide.across(averageX: 240, width: 440, current: .right), .right)
+        XCTAssertEqual(SleeveFlowTextSide.across(averageX: 200, width: 440, current: .left), .left)
+        XCTAssertEqual(SleeveFlowTextSide.across(averageX: 220 + 440 * SleeveFlowTextSide.deadZone + 1, width: 440, current: .right), .left)
+    }
+
+    @MainActor func testTitleStartsOnTheLeft() {
+        XCTAssertEqual(SleeveFlowModel().textSide, .left)
+    }
+
+    func testTitleSitsInsideTheSleeveWithoutRoomBesideIt() {
+        let layout = SleeveFlowLayout(size: portrait, vertical: true)
+        let left = layout.caption(.left), right = layout.caption(.right), sleeve = layout.front
+        XCTAssertGreaterThan(left.minX, sleeve.minX)
+        XCTAssertLessThan(right.maxX, sleeve.maxX)
+        XCTAssertLessThan(left.width, sleeve.width)
+        // A little past the bottom of the sleeve.
+        XCTAssertGreaterThan(left.maxY, sleeve.maxY)
+        XCTAssertLessThan(left.maxY, sleeve.maxY + 30)
+    }
+
+    func testTitleReachesPastTheSleeveWithRoomBesideIt() {
+        // A short screen gives a sleeve narrower than the screen, with room beside it.
+        let layout = SleeveFlowLayout(size: CGSize(width: 440, height: 600), vertical: true)
+        let sleeve = layout.front
+        XCTAssertGreaterThan(sleeve.minX, 30)
+        XCTAssertLessThan(layout.caption(.left).minX, sleeve.minX)
+        XCTAssertGreaterThanOrEqual(layout.caption(.left).minX, 10)
+        XCTAssertGreaterThan(layout.caption(.right).maxX, sleeve.maxX)
+        XCTAssertLessThanOrEqual(layout.caption(.right).maxX, 430)
     }
 
     func testHitTestFollowsTheProjectedSleeve() {

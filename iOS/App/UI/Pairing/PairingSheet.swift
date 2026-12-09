@@ -70,6 +70,9 @@ struct PairingSheet: View {
         .presentationBackground(Theme.background)
         .presentationDragIndicator(.visible)
         .task { camera = await CameraAccess.request() }
+        // The camera's view is laid out upright, so pairing keeps the screen upright over the songs face.
+        .onAppear { OrientationLock.hold("pairing") }
+        .onDisappear { OrientationLock.release("pairing") }
     }
 
     // MARK: Camera

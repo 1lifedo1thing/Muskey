@@ -1,9 +1,10 @@
 import SwiftUI
 
 extension View {
-    /// The dialogs that Delete and Remove ask first, over the songs face and the folders open on it.
-    func songsDeleteDialogs(state: SongsState) -> some View {
-        modifier(SongsDeleteDialogs(state: state))
+    /// The dialogs that Delete and Remove ask first, over the songs face and the folders open on it. While a sheet
+    /// covers the face, the sheet asks them instead, since only the view on top can show a dialog.
+    func songsDeleteDialogs(state: SongsState, active: Bool = true) -> some View {
+        modifier(SongsDeleteDialogs(state: state, active: active))
     }
 }
 
@@ -18,13 +19,14 @@ extension SongsState {
 /// stay on the Mac.
 private struct SongsDeleteDialogs: ViewModifier {
     let state: SongsState
+    let active: Bool
 
     private var deleteShown: Binding<Bool> {
-        Binding(get: { state.pendingDelete != nil }, set: { if !$0 { state.pendingDelete = nil } })
+        Binding(get: { active && state.pendingDelete != nil }, set: { if !$0 { state.pendingDelete = nil } })
     }
 
     private var unshareShown: Binding<Bool> {
-        Binding(get: { state.pendingUnshare != nil }, set: { if !$0 { state.pendingUnshare = nil } })
+        Binding(get: { active && state.pendingUnshare != nil }, set: { if !$0 { state.pendingUnshare = nil } })
     }
 
     func body(content: Content) -> some View {

@@ -14,7 +14,7 @@ final class ShareLinkTests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = ["--mock", "--scenario=\(scenario)"] + extra
         app.launch()
-        XCTAssertTrue(app.textFields["search"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["songs-controls"].waitForExistence(timeout: 8))
     }
 
     private func share(_ link: String) {
@@ -45,7 +45,7 @@ final class ShareLinkTests: XCTestCase {
 
     func testSharedLinkTurnsToTheSongs() {
         launch("playing")
-        XCTAssertFalse(app.textFields["search"].isHittable)
+        XCTAssertFalse(app.buttons["songs-controls"].isHittable)
         share("https://www.youtube.com/playlist?list=PLmock")
         XCTAssertTrue(app.buttons["link-add-album"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.textFields["search"].isHittable)

@@ -21,13 +21,16 @@ final class LiveLinkTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["MUSKEY_LIVE_LINKS"] == "1" else { throw XCTSkip("set TEST_RUNNER_MUSKEY_LIVE_LINKS=1") }
         app = XCUIApplication()
         app.launch()
-        let search = app.textFields["search"]
-        XCTAssertTrue(search.waitForExistence(timeout: 10))
-        if !search.isHittable, app.buttons["Songs"].exists {
+        let controls = app.buttons["songs-controls"]
+        XCTAssertTrue(controls.waitForExistence(timeout: 10))
+        if !controls.isHittable, app.buttons["Songs"].exists {
             app.buttons["Songs"].tap()
             RunLoop.current.run(until: Date().addingTimeInterval(0.7))
         }
-        search.tap()
+        controls.tap()
+        app.buttons["songs-search"].tap()
+        let search = app.textFields["search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
         search.typeText("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         let row = app.buttons["link-row"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))

@@ -21,11 +21,22 @@ final class RecordingTests: XCTestCase {
             XCTAssertTrue(element("rec-clock").waitForExistence(timeout: 8))
             return
         }
-        XCTAssertTrue(app.textFields["search"].waitForExistence(timeout: 8))
-        if !app.textFields["search"].isHittable, app.buttons["Songs"].exists {
+        let controls = app.buttons["songs-controls"]
+        XCTAssertTrue(controls.waitForExistence(timeout: 8))
+        if !controls.isHittable, app.buttons["Songs"].exists {
             app.buttons["Songs"].tap()
             RunLoop.current.run(until: Date().addingTimeInterval(0.7))
         }
+    }
+
+    /// Record, in the glass controls at the bottom right of the songs face.
+    private var record: XCUIElement {
+        let record = app.buttons["songs-record"]
+        if !record.exists {
+            app.buttons["songs-controls"].tap()
+            XCTAssertTrue(record.waitForExistence(timeout: 3))
+        }
+        return record
     }
 
     private func element(_ identifier: String) -> XCUIElement {
@@ -49,7 +60,8 @@ final class RecordingTests: XCTestCase {
     private func waitUntilGone(_ item: XCUIElement, timeout: TimeInterval = 4, file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            if !item.exists || !item.isHittable { return }
+            // Mid-turn, an element has no point to tap and asking whether it is hittable fails the test.
+            if !item.exists || item.frame.isEmpty || !app.windows.firstMatch.frame.intersects(item.frame) || !item.isHittable { return }
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
         XCTFail("\(item) is still on screen", file: file, line: line)
@@ -70,7 +82,7 @@ final class RecordingTests: XCTestCase {
 
     func testRecordOpensScreenAndClockRuns() {
         launch()
-        app.buttons["songs-record"].tap()
+        record.tap()
         XCTAssertTrue(element("rec-clock").waitForExistence(timeout: 5))
         wait(for: "Recording", in: "rec-status")
         let first = element("rec-clock").label
@@ -82,7 +94,7 @@ final class RecordingTests: XCTestCase {
 
     func testPauseAndRecordAgain() {
         launch()
-        app.buttons["songs-record"].tap()
+        record.tap()
         wait(for: "Recording", in: "rec-status")
         pause(1)
         app.buttons["rec-record"].tap()
@@ -100,7 +112,7 @@ final class RecordingTests: XCTestCase {
 
     func testDiscardPillClosesScreen() {
         launch()
-        app.buttons["songs-record"].tap()
+        record.tap()
         wait(for: "Recording", in: "rec-status")
         pause(0.8)
         app.buttons["rec-cancel"].tap()
@@ -110,7 +122,7 @@ final class RecordingTests: XCTestCase {
         XCTAssertTrue(element("rec-clock").exists)
         app.buttons["rec-discard"].tap()
         waitUntilGone(element("rec-clock"))
-        XCTAssertTrue(app.buttons["songs-record"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["songs-controls"].waitForExistence(timeout: 3))
     }
 
     func testCancelClosesAtOnceWithoutChanges() {
@@ -124,7 +136,7 @@ final class RecordingTests: XCTestCase {
 
     func testDoneNameSaveListShowsIt() {
         launch()
-        app.buttons["songs-record"].tap()
+        record.tap()
         wait(for: "Recording", in: "rec-status")
         pause(1.5)
         app.buttons["rec-done"].tap()
@@ -209,7 +221,7 @@ final class RecordingTests: XCTestCase {
 
     func testLongPressOnRecordOpensList() {
         launch()
-        app.buttons["songs-record"].press(forDuration: 0.9)
+        record.press(forDuration: 0.9)
         XCTAssertTrue(element("rec-list-count").waitForExistence(timeout: 5))
         wait(for: "Paused", in: "rec-status")
         XCTAssertTrue(element("rec-row-1").exists)
@@ -291,7 +303,7 @@ final class RecordingTests: XCTestCase {
 
     func testFailedRecordShowsRetry() {
         launch(["--fail=record"])
-        app.buttons["songs-record"].tap()
+        record.tap()
         XCTAssertTrue(app.buttons["rec-retry"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["rec-mode-overdub"].exists)
         shot("record-failed")

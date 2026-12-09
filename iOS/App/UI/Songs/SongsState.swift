@@ -138,6 +138,13 @@ final class SongsState {
     var showSettings = false
     var showPairing = false
     var path: [FolderRef] = []
+    /// The glass button at the bottom right shows its controls.
+    var controlsOpen = false
+    /// The search bar at the bottom is open, which it also is while the query has text.
+    var searching = false
+    /// Rows whose swipe buttons show, by row and edge. The record and the glass button at the bottom right fade out
+    /// meanwhile, so they don't cover the buttons of a row at their height.
+    private(set) var openSwipes: Set<String> = []
 
     private var toastTask: Task<Void, Never>?
     /// Downloads the songs of a list after its first one, as the Queue needs them.
@@ -157,6 +164,8 @@ final class SongsState {
 
     func setAlbumOrder(_ order: AlbumOrder) {
         guard order != model.settings.songsAlbums else { return }
+        // An album open in the grid would otherwise come up in a sheet over the sleeves, and the other way around.
+        expandedAlbumID = nil
         model.settings.songsAlbums = order
         drawnAlbums = []
         draws += 1
@@ -276,14 +285,15 @@ final class SongsState {
     }
 
     /// Opens an album's songs under its row after a long press on its sleeve, or closes them. The list scrolls the
-    /// row to the top once it opens, so the songs start on screen even when an album above it just closed.
+    /// row to the top once it opens, so the songs start on screen even when an album above it just closed. The sleeves
+    /// of Smart and Random open the songs in a sheet instead, which needs no scroll.
     func toggleAlbum(_ id: String, row: String) {
         Haptics.tick()
         if expandedAlbumID == id {
             expandedAlbumID = nil
         } else {
             expandedAlbumID = id
-            scrollTarget = SongsSleeveRowItems.scrollID(row)
+            if row != SongsSleeveFlow.rowID { scrollTarget = SongsSleeveRowItems.scrollID(row) }
         }
     }
 
@@ -619,7 +629,31 @@ final class SongsState {
         queueSelecting = false
         queueSelection = []
         path = []
+        controlsOpen = false
+        if model.settings.songsAlbums != .alphabetical { expandedAlbumID = nil }
         query = link.absoluteString
+    }
+
+    func swipesShown(_ key: String, _ shown: Bool) {
+        if shown { openSwipes.insert(key) } else { openSwipes.remove(key) }
+    }
+
+    // MARK: Search
+
+    /// Search in the glass controls: the search bar opens at the bottom, over the songs face's top level, where the
+    /// results show.
+    func openSearch() {
+        controlsOpen = false
+        path = []
+        searching = true
+    }
+
+    /// The search bar's close button, or a tap on the sleeves while it is open and empty: the text goes and the keyboard
+    /// with it.
+    func closeSearch() {
+        query = ""
+        searching = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     /// A link in the search bar, also with words or spaces around it.

@@ -1,11 +1,10 @@
 import SwiftUI
 
-/// The albums as vinyl sleeves, in the order that the first heading sets: A–Z, Smart or Random, as in CarPlay. In A–Z
-/// they stand in a grid that fills the width, sorted by artist, and a library of more than 24 albums is split under
-/// the first letters of its artists, which the index on the right edge jumps to, with folders of songs without tags
-/// last. Smart and Random show every album in the order of the last draw, as a column of sleeves that a finger riffles
-/// through. A tap on a sleeve plays the album, and a long press opens its songs under its row, which the list then
-/// scrolls to the top so they start on screen.
+/// The albums as vinyl sleeves in A–Z, in a grid that fills the width, sorted by artist. A library of more than 24
+/// albums is split under the first letters of its artists, which the index on the right edge jumps to, with folders of
+/// songs without tags last. The first heading picks the order, as in CarPlay: Smart and Random fill the songs face
+/// with a riffle of sleeves instead. A tap on a sleeve plays the album, and a long press opens its songs under its row,
+/// which the list then scrolls to the top so they start on screen.
 struct SongsAlbumGrid: View {
     let state: SongsState
     /// The width of a row of the list, which the first row measures.
@@ -15,24 +14,6 @@ struct SongsAlbumGrid: View {
     var body: some View {
         if model.settings.songsAlbums == .alphabetical {
             grid
-        } else {
-            flow
-        }
-    }
-
-    @ViewBuilder private var flow: some View {
-        let albums = state.orderedAlbums()
-        if !albums.isEmpty {
-            Section {
-                SongsSleeveFlow(albums: albums, state: state)
-                    .id(SongsSleeveRowItems.scrollID(SongsSleeveFlow.rowID))
-            } header: {
-                SongsHeader("Albums") { SongsAlbumOrderControls(state: state) }
-            }
-            .listSectionSpacing(.compact)
-            if let album = albums.first(where: { $0.id == state.expandedAlbumID }) {
-                openAlbumSongs(album)
-            }
         }
     }
 
@@ -64,7 +45,7 @@ struct SongsAlbumGrid: View {
         }
     }
 
-    /// The songs of the open album, under the row of sleeves or the flow that holds it.
+    /// The songs of the open album, under the row of sleeves that holds it.
     private func openAlbumSongs(_ album: Album) -> some View {
         Section {
             ForEach(album.songs) { song in
@@ -314,7 +295,7 @@ struct SongsShadow: ViewModifier {
 /// adds the album to the Queue, and the More menu, which hides or deletes the album or its artist. The sleeves keep
 /// their long press for opening the album, so these actions live here. A Delete that failed shows its red pill here in
 /// place of Queue and More.
-private struct SongsOpenAlbumHeader: View {
+struct SongsOpenAlbumHeader: View {
     let album: Album
     let state: SongsState
     @Environment(AppModel.self) private var model
@@ -435,8 +416,8 @@ struct SongsControlFailure: View {
     }
 }
 
-/// The order of the albums, on the right of their first heading: a pill that names the order and opens a menu of the
-/// three, and in Smart and Random the shuffle button that draws another order, as CarPlay's bar has them.
+/// The order of the albums, on the right of their first heading in A–Z: a pill that names the order and opens a menu of
+/// the three, as CarPlay's bar has it. In Smart and Random, the glass controls carry it with the shuffle button.
 struct SongsAlbumOrderControls: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
@@ -467,24 +448,47 @@ struct SongsAlbumOrderControls: View {
             .accessibilityLabel("Album order")
             .accessibilityValue(order.title)
             .accessibilityIdentifier("albums-order")
-            if order != .alphabetical {
-                Button {
-                    Haptics.tick()
-                    withAnimation(.snappy(duration: 0.3)) { state.drawAlbumsAgain() }
-                } label: {
-                    Image(systemName: "shuffle")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Theme.ink)
-                        .frame(width: 34, height: 26)
-                        .background(Theme.fill, in: .capsule)
-                        .contentShape(.capsule)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Shuffle albums")
-                .accessibilityIdentifier("albums-shuffle")
-                .transition(.scale.combined(with: .opacity))
-            }
         }
         .textCase(nil)
+    }
+}
+
+/// An album's songs in a sheet from the bottom, after a long press on the front sleeve of Smart and Random: its title,
+/// the heading that the grid's open album has (the artist, Queue and More) and its songs. A song plays and turns the
+/// page, which closes the sheet.
+struct SongsAlbumSheet: View {
+    let album: Album
+    let state: SongsState
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(album.songs) { song in
+                    SongsRow(song: song, context: .album(id: album.id), leading: .track, state: state, testID: "album")
+                        .songsSwipes(song, state: state)
+                        .listRowBackground(Theme.card)
+                }
+            } header: {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(album.title)
+                        .font(Theme.font(24, .bold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(2)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("album-sheet-title")
+                    SongsOpenAlbumHeader(album: album, state: state)
+                }
+                .padding(.top, 14)
+                .textCase(nil)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 40)
+        .overlay(alignment: .bottom) { SongsToastView(state: state) }
+        .songsDeleteDialogs(state: state)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .accessibilityIdentifier("album-sheet")
     }
 }

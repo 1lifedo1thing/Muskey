@@ -168,13 +168,13 @@ extension View {
     /// Swipe right to queue; swipe left to delete the song (after the dialog), to hide it, or to keep a Mac song on the
     /// iPhone. Delete isn't a destructive role: the list would take the row away before the dialog asks.
     func songsSwipes(_ song: Song, state: SongsState) -> some View {
-        swipeActions(edge: .leading, allowsFullSwipe: true) {
+        songsSwipeActions(song.id, edge: .leading, state: state) {
             Button { state.enqueue([song]) } label: {
                 Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
             }
             .tint(SongsTints.queue)
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+        .songsSwipeActions(song.id, state: state) {
             Button { state.askDelete([song], name: song.title, from: .song(song.id)) } label: {
                 Label("Delete", systemImage: "trash")
             }
@@ -190,5 +190,17 @@ extension View {
                 .tint(SongsTints.keep)
             }
         }
+    }
+
+    /// Swipe buttons on a row of the songs face. While they show, the record and the glass button at the bottom right
+    /// fade out, since a row at their height would have its buttons under them. A row that goes away with its buttons
+    /// open counts as closed.
+    func songsSwipeActions(_ id: String, edge: HorizontalEdge = .trailing, allowsFullSwipe: Bool = true, state: SongsState,
+                           @ViewBuilder content: () -> some View) -> some View {
+        let key = "\(id)|\(edge == .leading ? "leading" : "trailing")"
+        return swipeActions(edge: edge, allowsFullSwipe: allowsFullSwipe, content: content) { shown in
+            state.swipesShown(key, shown)
+        }
+        .onDisappear { state.swipesShown(key, false) }
     }
 }

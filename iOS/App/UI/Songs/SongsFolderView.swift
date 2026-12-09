@@ -81,8 +81,8 @@ struct SongsFolderView: View {
                     SongsLetterStrip(letters: stripLetters) { letter in
                         if let id = firstByLetter[letter] { proxy.scrollTo(id, anchor: .top) }
                     }
-                    // The letters stay above the mini player.
-                    .padding(.bottom, model.player.song == nil ? 0 : SongsMiniPlayer.room)
+                    // The letters stay above the glass controls and the mini player.
+                    .padding(.bottom, SongsMiniPlayer.room(model.player.song))
                 }
             }
         }
