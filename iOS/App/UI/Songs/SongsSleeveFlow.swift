@@ -284,7 +284,7 @@ struct SleeveFlowMotion {
 // MARK: Geometry
 
 /// Where each sleeve stands, as in the Spine riffle mockup: the front sleeve faces the eye, its first neighbours stand
-/// almost edge-on 0.57 sleeves away and 0.32 sleeves deeper, and the rest stack 0.05 sleeves apart behind them. One
+/// almost edge-on 0.57 sleeves away and 0.32 sleeves deeper, and the rest stack `step` sleeves apart behind them. One
 /// vanishing point at the centre of the flow lets the stacked sleeves show a strip of their covers.
 struct SleeveFlowGeometry {
     /// The side of a sleeve.
@@ -293,11 +293,14 @@ struct SleeveFlowGeometry {
     let vertical: Bool
     /// Sleeves drawn on each side of the one in front, of which the last two fade out.
     var range = Self.range
+    /// The space between two stacked sleeves, as a share of the side.
+    var step = 0.05
 
-    /// As many as the Spine riffle mockup draws. Sleeves that fill the screen draw fewer, so the stacks end above the glass
-    /// button and the record at the bottom right.
+    /// As many as the Spine riffle mockup draws. Sleeves that fill the screen draw at least `screenRange` and at most
+    /// `maxScreenRange`, as many as their stacks need to reach the edges of the screen.
     static let range = 10.0
     static let screenRange = 7.0
+    static let maxScreenRange = 14.0
 
     struct Placement {
         var transform: CATransform3D
@@ -310,7 +313,7 @@ struct SleeveFlowGeometry {
     func place(_ d: Double) -> Placement {
         let a = abs(d), f = min(max(d, -1), 1), s: Double = d < 0 ? -1 : 1
         let side = Double(side)
-        let along = f * 0.57 * side + s * max(0, a - 1) * 0.05 * side
+        let along = f * 0.57 * side + s * max(0, a - 1) * step * side
         let depth = -0.32 * side * min(a, 1)
         let tilt = 84 * f * .pi / 180
         let fade = a <= range - 2 ? 1 : a >= range ? 0 : 1 - (a - range + 2) / 2
@@ -371,8 +374,9 @@ enum SleeveFlowTextSide: String, Equatable {
     }
 }
 
-/// Where the flow stands on the screen. In portrait the front sleeve is almost as wide as the screen, a little above
-/// its middle. In a row it is almost as tall as the screen, with its title and artist under it.
+/// Where the flow stands on the screen. In portrait the front sleeve is as wide as the screen, in the middle of its
+/// safe area. In a row it is almost as tall as the screen, with its title and artist under it. The stacks on both sides
+/// reach the edges of the screen, where they go on under a blur.
 struct SleeveFlowLayout: Equatable {
     let size: CGSize
     let vertical: Bool
@@ -381,9 +385,14 @@ struct SleeveFlowLayout: Equatable {
     let centre: CGPoint
     /// The screen's safe area, which text keeps clear of.
     let insets: EdgeInsets
+    /// The space between two stacked sleeves, as a share of the side, and the sleeves drawn on each side of the front.
+    let step: Double
+    let range: Double
 
     /// The space between the front sleeve and the sides of the screen in portrait.
-    static let margin: CGFloat = 14
+    static let margin: CGFloat = 0
+    /// The most space between two stacked sleeves, as a share of the side, before the stacks draw more sleeves instead.
+    static let widestStep = 0.07
     /// The height under a row's front sleeve for its title and artist.
     static let rowCaption: CGFloat = 66
     /// Room under a row's front sleeve: its title, and the glass button beside the record, which sits lower and would
@@ -395,9 +404,10 @@ struct SleeveFlowLayout: Equatable {
         self.size = CGSize(width: w, height: h)
         self.vertical = vertical
         self.insets = insets
+        let side: CGFloat, centre: CGPoint
         if vertical {
             side = max(40, min(w - 2 * Self.margin, h * 0.52).rounded())
-            centre = CGPoint(x: w / 2, y: (h * 0.45).rounded())
+            centre = CGPoint(x: w / 2, y: ((insets.top + h - insets.bottom) / 2).rounded())
         } else {
             let top = insets.top + 10, bottom = max(insets.bottom, 8) + Self.rowBottom
             // Even, so the rounded middle keeps the sleeve on whole points.
@@ -406,9 +416,37 @@ struct SleeveFlowLayout: Equatable {
             let y = top + max(0, (h - top - bottom - side) / 2)
             centre = CGPoint(x: (w / 2 - side * SongsSleeveLayout.restingPeek / 2).rounded(), y: (y + side / 2).rounded())
         }
+        self.side = side
+        self.centre = centre
+        // The farther edge of the screen from the front sleeve, along the flow.
+        let reach = vertical ? max(centre.y - side / 2, h - centre.y - side / 2) : max(centre.x - side / 2, w - centre.x - side / 2)
+        (step, range) = Self.stack(side: side, vertical: vertical, reach: reach)
     }
 
-    var geometry: SleeveFlowGeometry { SleeveFlowGeometry(side: side, vertical: vertical, range: SleeveFlowGeometry.screenRange) }
+    /// The spacing and the number of stacked sleeves that make a stack end at `reach` points past the front sleeve:
+    /// the sleeve before the last, half faded, ends at the edge of the screen, and the last one goes past it. Stacks
+    /// that would spread wider than `widestStep` draw more sleeves instead.
+    static func stack(side: CGFloat, vertical: Bool, reach: CGFloat) -> (step: Double, range: Double) {
+        var range = SleeveFlowGeometry.screenRange
+        while true {
+            let d = range - 1
+            let none = end(side: side, vertical: vertical, step: 0, d: d)
+            let tenth = end(side: side, vertical: vertical, step: 0.1, d: d)
+            let step = tenth > none ? 0.1 * Double(reach - none) / Double(tenth - none) : 0.05
+            if step <= widestStep || range >= SleeveFlowGeometry.maxScreenRange { return (min(max(step, 0.03), 0.12), range) }
+            range += 1
+        }
+    }
+
+    /// How far past the front sleeve the sleeve `d` albums away ends once projected, along the flow.
+    private static func end(side: CGFloat, vertical: Bool, step: Double, d: Double) -> CGFloat {
+        let m = SleeveFlowGeometry(side: side, vertical: vertical, step: step).place(d).transform
+        let corners = [CGPoint(x: 0, y: 0), CGPoint(x: side, y: 0), CGPoint(x: side, y: side), CGPoint(x: 0, y: side)]
+        let far = corners.map { SleeveFlowGeometry.project($0, m) }.map { vertical ? $0.y : $0.x }.max() ?? side
+        return far - side
+    }
+
+    var geometry: SleeveFlowGeometry { SleeveFlowGeometry(side: side, vertical: vertical, range: range, step: step) }
     /// The length of the screen along the flow, of which one fast swipe crosses `SleeveFlowMotion.reach`.
     var screenLength: Double { Double(vertical ? size.height : size.width) }
     var pointsPerAlbum: Double { SleeveFlowMotion.pointsPerAlbum(side: Double(side)) }
@@ -628,6 +666,7 @@ struct SongsSleeveFlow: View {
             SleeveFlowStage(albums: albums, flow: flow, layout: layout, expandedID: state.expandedAlbumID,
                             playingID: model.player.song?.albumID, spinning: model.player.isPlaying, waitingID: waitingID)
                 .transaction { $0.animation = nil }
+            SleeveFlowEdges(vertical: layout.vertical, insets: insets)
             // The search bar sits over the title while it is open.
             SleeveFlowCaption(albums: albums, flow: flow, layout: layout, waitingID: waitingID)
                 .opacity(state.searching ? 0 : 1)
@@ -782,6 +821,42 @@ private struct SleeveFlowStage: View {
     }
 }
 
+/// A blur where the stacks reach the edges of the screen: behind the status bar and under the record and the glass
+/// button in portrait, and at both sides in a row. A material that fades out from the edge, since SwiftUI has no
+/// progressive blur outside a scroll view.
+private struct SleeveFlowEdges: View {
+    let vertical: Bool
+    let insets: EdgeInsets
+
+    var body: some View {
+        Group {
+            if vertical {
+                VStack(spacing: 0) {
+                    edge(from: .top, to: .bottom).frame(height: insets.top + 34)
+                    Spacer(minLength: 0)
+                    edge(from: .bottom, to: .top).frame(height: insets.bottom + SongsMiniPlayer.room + 34)
+                }
+            } else {
+                HStack(spacing: 0) {
+                    edge(from: .leading, to: .trailing).frame(width: max(insets.leading, 16) + 28)
+                    Spacer(minLength: 0)
+                    edge(from: .trailing, to: .leading).frame(width: max(insets.trailing, 16) + 28)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func edge(from start: UnitPoint, to end: UnitPoint) -> some View {
+        Rectangle()
+            .fill(.ultraThinMaterial)
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.3),
+                                         .init(color: .clear, location: 1)], startPoint: start, endPoint: end))
+    }
+}
+
 /// The title and artist of the album in front, floating over its sleeve at a depth of their own: while the flow
 /// moves they slide further than the sleeves, the old title fading out as the next one fades in, and they settle
 /// with the flow. A change of side slides them across. With Reduce Motion they only fade.
@@ -858,21 +933,24 @@ private struct SleeveFlowTitle: View, Equatable {
         let below = textSide == .below
         let alignment: HorizontalAlignment = textSide == .left ? .leading : textSide == .right ? .trailing : .center
         let text: TextAlignment = textSide == .left ? .leading : textSide == .right ? .trailing : .center
+        // Over a cover the text is white with a dark shadow in both appearances. Under a row's cover it sits on the
+        // background, in the text colours with a glow of the background.
+        let glow = below ? Theme.background : Color.black
         VStack(alignment: alignment, spacing: below ? 1 : 3) {
             Text(title)
                 .font(Theme.font(below ? 26 : 34, .bold))
-                .foregroundStyle(Theme.ink)
+                .foregroundStyle(below ? Theme.ink : .white)
                 .lineLimit(below ? 1 : 2)
             Text(subtitle)
                 .font(Theme.font(below ? 17 : 20, .semibold))
-                .foregroundStyle(Theme.muted)
+                .foregroundStyle(below ? Theme.muted : .white.opacity(0.85))
                 .lineLimit(1)
         }
         .multilineTextAlignment(text)
         .minimumScaleFactor(0.8)
-        .shadow(color: Theme.background.opacity(0.85), radius: 16)
-        .shadow(color: Theme.background.opacity(0.75), radius: 5)
-        .shadow(color: Theme.background.opacity(0.5), radius: 1.5)
+        .shadow(color: glow.opacity(below ? 0.85 : 0.5), radius: 16)
+        .shadow(color: glow.opacity(below ? 0.75 : 0.45), radius: 5)
+        .shadow(color: glow.opacity(below ? 0.5 : 0.4), radius: 1.5)
         .padding(Self.glowRoom)
         .drawingGroup()
         .padding(-Self.glowRoom)

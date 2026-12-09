@@ -291,6 +291,29 @@ final class SleeveFlowTests: XCTestCase {
         XCTAssertEqual(layout.screenLength, Double(landscape.width))
     }
 
+    func testStacksReachTheEdgesOfTheScreen() {
+        let portraitInsets = EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
+        for (size, vertical, insets) in [(portrait, true, portraitInsets), (landscape, false, landscapeInsets)] {
+            let layout = SleeveFlowLayout(size: size, vertical: vertical, insets: insets)
+            let g = layout.geometry, side = layout.side, front = layout.front
+            XCTAssertGreaterThanOrEqual(g.range, SleeveFlowGeometry.screenRange)
+            XCTAssertLessThanOrEqual(g.range, SleeveFlowGeometry.maxScreenRange)
+            XCTAssertLessThanOrEqual(g.step, SleeveFlowLayout.widestStep + 1e-9)
+            /// How far past the front sleeve the sleeve `d` albums away ends.
+            func end(_ d: Double) -> CGFloat {
+                let corners = [CGPoint(x: 0, y: 0), CGPoint(x: side, y: 0), CGPoint(x: side, y: side), CGPoint(x: 0, y: side)]
+                let points = corners.map { SleeveFlowGeometry.project($0, g.place(d).transform) }
+                return (points.map { vertical ? $0.y : $0.x }.max() ?? 0) - side
+            }
+            let reach = vertical ? max(front.minY, size.height - front.maxY) : max(front.minX, size.width - front.maxX)
+            // The sleeve before the last, half faded, ends at the farther edge of the screen, and the ones in front of
+            // it end inside the screen.
+            XCTAssertEqual(end(g.range - 1), reach, accuracy: 1, vertical ? "column" : "row")
+            XCTAssertLessThan(end(g.range - 3), reach)
+            XCTAssertEqual(g.place(g.range - 1).opacity, 0.5, accuracy: 1e-9)
+        }
+    }
+
     func testPointsPerAlbumGrowWithTheSleeves() {
         XCTAssertEqual(SleeveFlowMotion.pointsPerAlbum(side: SleeveFlowMotion.referenceSide), 32, accuracy: 1e-9)
         XCTAssertEqual(SleeveFlowMotion.pointsPerAlbum(side: SleeveFlowMotion.referenceSide * 2), 64, accuracy: 1e-9)
