@@ -957,8 +957,18 @@ private struct SleeveFlowStage: View {
                     // Its front faces the eye until the turn passes edge-on. With Reduce Motion it fades instead.
                     let face = !turned ? 1 : reduceMotion ? (1 + cos(radians)) / 2 : cos(radians) >= 0 ? 1.0 : 0
                     let shade = turned && !reduceMotion ? abs(sin(radians)) * 0.35 : 0
-                    SleeveFlowFace(album: album, side: side, radius: layout.radius, open: album.id == expandedID, waiting: album.id == waitingID)
+                    let wear = SleeveWear.of(album: album.id)
+                    let d = Double(lo + offset) - pos
+                    SleeveFlowFace(album: album, side: side, radius: layout.radius, wear: wear, open: album.id == expandedID,
+                                   waiting: album.id == waitingID)
                         .equatable()
+                        .overlay {
+                            if let sheen = wear.sheen {
+                                SleeveSheen(song: album.coverSong, shape: sheen, side: side, radius: layout.radius, offset: d,
+                                            vertical: layout.vertical)
+                                    .opacity(album.id == waitingID ? SongsRow.waitingOpacity : 1)
+                            }
+                        }
                         .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade + shade)) }
                         .projectionEffect(ProjectionTransform(turned && !reduceMotion
                                 ? CATransform3DConcat(geometry.turn(turn), placement.transform) : placement.transform))
@@ -1029,18 +1039,25 @@ private struct SleeveFlowEdges: View {
         let lo = max(0, Int((pos - geometry.range - 2).rounded(.up)))
         let hi = min(count - 1, Int((pos + geometry.range + 2).rounded(.down)))
         let bands = bands
-        let edging: [(album: Album, placement: SleeveFlowGeometry.Placement)] = lo <= hi
+        let edging: [(album: Album, placement: SleeveFlowGeometry.Placement, d: Double)] = lo <= hi
             ? (lo ... hi).compactMap { i in
                 let placement = geometry.place(Double(i) - pos)
-                return reaches(placement.transform, bands) ? (albums[i], placement) : nil
+                return reaches(placement.transform, bands) ? (albums[i], placement, Double(i) - pos) : nil
             }
             : []
         ZStack(alignment: .topLeading) {
             // The page under the copy, so the shader blurs the gaps between the stacks into the page's colour.
             Theme.background
             ZStack {
-                ForEach(edging, id: \.album.id) { album, placement in
-                    SongsCover(song: album.coverSong, size: side, radius: layout.radius)
+                ForEach(edging, id: \.album.id) { album, placement, d in
+                    let wear = SleeveWear.of(album: album.id)
+                    SongsCover(song: album.coverSong, size: side, radius: layout.radius, wear: wear)
+                        .overlay {
+                            if let sheen = wear.sheen {
+                                SleeveSheen(song: album.coverSong, shape: sheen, side: side, radius: layout.radius, offset: d,
+                                            vertical: layout.vertical)
+                            }
+                        }
                         .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade)) }
                         .projectionEffect(ProjectionTransform(placement.transform))
                         .zIndex(placement.zIndex)
@@ -1230,18 +1247,20 @@ private struct SleeveFlowFace: View, Equatable {
     let album: Album
     let side: CGFloat
     let radius: CGFloat
+    /// The styles drawn into its cover.
+    let wear: SleeveWear
     let open: Bool
     let waiting: Bool
 
     static func == (a: Self, b: Self) -> Bool {
         a.album.id == b.album.id && a.album.coverSong?.id == b.album.coverSong?.id && a.side == b.side && a.radius == b.radius
-            && a.open == b.open && a.waiting == b.waiting
+            && a.wear == b.wear && a.open == b.open && a.waiting == b.waiting
     }
 
     var body: some View {
         ZStack {
             SleeveFlowShadow(width: side, height: side, corner: radius, blur: side * 0.035, y: side * 0.025)
-            SongsSleeve(song: album.coverSong, side: side, open: open, shadow: false, radius: radius)
+            SongsSleeve(song: album.coverSong, side: side, open: open, shadow: false, radius: radius, wear: wear)
                 .overlay {
                     // Faded toward the page like a dimmed sleeve of the grid, without showing the sleeves behind it.
                     if waiting { Theme.background.opacity(1 - SongsRow.waitingOpacity) }

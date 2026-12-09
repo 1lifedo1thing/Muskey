@@ -247,12 +247,14 @@ struct SongsSleeve: View {
     let open: Bool
     var shadow = true
     var radius = Self.radius
+    /// The styles of the riffle's sleeves. The grid's sleeves stay clean.
+    var wear: SleeveWear?
 
     static let radius: CGFloat = 3
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        SongsCover(song: song, size: side, radius: radius)
+        SongsCover(song: song, size: side, radius: radius, wear: wear)
             // Card under the cover, so a sleeve without a cover hides its record like the others.
             .background { shape.fill(Theme.card) }
             .overlay {

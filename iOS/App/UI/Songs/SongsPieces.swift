@@ -13,17 +13,25 @@ enum SongsPalette {
     static let connected = Color(Theme.oklch(0.72, 0.17, 150))
 }
 
-/// A song's cover: the album art, or the web remote's empty cover (a soft fill with a note) when there is none.
+/// A song's cover: the album art, or the web remote's empty cover (a soft fill with a note) when there is none. With
+/// `wear`, the riffle's sleeves show the cover with the styles of their sleeve drawn in.
 struct SongsCover: View {
     let song: Song?
     var size: CGFloat = 44
     var radius: CGFloat = 10
+    var wear: SleeveWear?
     @Environment(AppModel.self) private var model
     @State private var image: UIImage?
 
+    /// The cover in memory already: the worn one, or until it is drawn, the plain one.
+    private var cached: UIImage? {
+        guard let song else { return nil }
+        return wear.flatMap { model.artwork.cachedWorn(song, wear: $0) } ?? model.artwork.cachedThumbnail(song)
+    }
+
     var body: some View {
         ZStack {
-            if let image = image ?? song.flatMap(model.artwork.cachedThumbnail) {
+            if let image = image ?? cached {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Theme.fill
@@ -34,9 +42,13 @@ struct SongsCover: View {
         }
         .frame(width: size, height: size)
         .clipShape(.rect(cornerRadius: radius, style: .continuous))
-        .task(id: model.coverRequest(song)) {
+        .task(id: model.coverRequest(song) + (wear.map { "|" + $0.id } ?? "")) {
             guard let song else { return }
-            image = await model.artwork.thumbnail(for: song)
+            if let wear {
+                image = await model.artwork.wornThumbnail(for: song, wear: wear)
+            } else {
+                image = await model.artwork.thumbnail(for: song)
+            }
         }
         .accessibilityHidden(true)
     }

@@ -19,9 +19,12 @@ final class ArtworkStore {
 
     private let large = ArtworkStore.cache(megabytes: 48)
     private let small = ArtworkStore.cache(megabytes: 24)
+    /// Small covers of the riffle with their sleeve's styles drawn in, about as many as the riffle shows at once.
+    private let worn = ArtworkStore.cache(megabytes: 24)
     private var missing: Set<String> = []
     private var pending: [String: Task<UIImage?, Never>] = [:]
     private var pendingSmall: [String: Task<UIImage?, Never>] = [:]
+    private var pendingWorn: [String: Task<UIImage?, Never>] = [:]
     weak var mac: MacService?
 
     init() {
@@ -98,6 +101,33 @@ final class ArtworkStore {
         if let image { small.setObject(image, forKey: key as NSString, cost: Self.cost(of: image)) }
         return image
     }
+
+    /// The small cover with the styles of its album's sleeve drawn in, when it is in memory already.
+    func cachedWorn(_ song: Song, wear: SleeveWear) -> UIImage? {
+        worn.object(forKey: Self.wornKey(song, wear) as NSString)
+    }
+
+    /// The small cover with the styles of its album's sleeve drawn in, for the riffle. The styles are drawn once,
+    /// away from the main thread, and the riffle then only moves the picture.
+    func wornThumbnail(for song: Song, wear: SleeveWear) async -> UIImage? {
+        let key = Self.wornKey(song, wear)
+        if let image = worn.object(forKey: key as NSString) { return image }
+        if let task = pendingWorn[key] { return await task.value }
+        let task = Task { () -> UIImage? in
+            guard let plain = await self.thumbnail(for: song) else { return nil }
+            guard let cover = plain.cgImage else { return plain }
+            return await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                SleeveStyleDrawing.draw(cover, wear: wear, pixels: Self.smallPixels).map { UIImage(cgImage: $0) }
+            }.value ?? plain
+        }
+        pendingWorn[key] = task
+        let image = await task.value
+        pendingWorn[key] = nil
+        if let image { worn.setObject(image, forKey: key as NSString, cost: Self.cost(of: image)) }
+        return image
+    }
+
+    private static func wornKey(_ song: Song, _ wear: SleeveWear) -> String { song.albumID + "\u{1F}" + wear.id }
 
     /// The encoded cover: from the file's tags, or from the Mac.
     private static func source(of song: Song, mac: MacService?) async -> Data? {
