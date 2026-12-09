@@ -1174,9 +1174,9 @@ private struct SleeveFlowTitle: View, Equatable {
         // background, in the text colours with a glow of the background.
         let glow = below ? Theme.background : Color.black
         VStack(alignment: alignment, spacing: below ? 1 : 3) {
-            // The album's name is set in the plain system face, heavy and semi-condensed, like the type on a sleeve.
+            // The album's name is set in the plain system face, at its heaviest weight and semi-condensed, like the type on a sleeve.
             Text(title)
-                .font(.system(size: below ? 26 : 34, weight: .heavy).width(Self.semiCondensed))
+                .font(.system(size: below ? 26 : 34, weight: .black).width(Self.semiCondensed))
                 .foregroundStyle(below ? Theme.ink : .white)
                 .lineLimit(below ? 1 : 2)
             Text(subtitle)
