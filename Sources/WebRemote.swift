@@ -750,6 +750,26 @@ struct WebNotes: Encodable {
             let index = await shared.folderIndex()
             let listing = await WebLibrary.shared.listing(index) { songs in await MainActor.run { shared.known(songs) } }
             return json(listing)
+        case "api/library" where request.method == "POST" && id == "trash":
+            // Delete on the iPhone: songs of the folders by their paths in the listing, and files of the Synced folder by
+            // their paths in it, go to the Trash. Only the iPhone app, which holds the key itself, deletes anything.
+            guard app else { return .text("Only the iPhone app deletes songs", status: 403) }
+            guard let body = try? JSONDecoder().decode([String: [String]].self, from: request.body) else { return .text("Unreadable request", status: 400) }
+            let paths = body["paths"] ?? [], synced = body["synced"] ?? []
+            guard paths.count + synced.count <= WebTrash.limit else { return .text("Too many songs", status: 400) }
+            let roots = WebLibrary.roots(of: await shared.folderIndex())
+            let result = await Task.detached(priority: .userInitiated) { Self.trash(paths, synced: synced, roots: roots) }.value
+            await shared.forgetFolderIndex()
+            log.info("remote: moved \(result.moved.count + result.synced.count) songs to the Trash, \(result.refused.count) refused")
+            return json(result)
+        case "api/library" where request.method == "POST" && id == "unshare":
+            // Remove on a folder of the iPhone's list: the folder leaves Settings > Remote, and nothing on disk changes.
+            guard app else { return .text("Only the iPhone app changes the folders", status: 403) }
+            guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let name = body["folder"] else {
+                return .text("No folder", status: 400)
+            }
+            guard let folders = await shared.unshare(name) else { return .text("No folder of that name", status: 404) }
+            return json(["folders": folders])
         case "api/albumcover" where reads && parts.count == 2:
             guard let artist = request.query["artist"], let album = request.query["album"] else { return .notFound }
             let index = await shared.folderIndex()
@@ -785,6 +805,8 @@ struct WebNotes: Encodable {
             guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let path = body["path"] else { return .text("No path", status: 400) }
             do {
                 try await Task.detached(priority: .userInitiated) { try WebSync.delete(path) }.value
+                // The Synced folder can be one of the folders too, whose listing would still hold the file for a minute.
+                await shared.forgetFolderIndex()
                 return WebResponse(status: 204)
             } catch {
                 return .text(error.localizedDescription, status: 409)
@@ -1090,15 +1112,61 @@ struct WebNotes: Encodable {
         return await reindex(folders).value
     }
 
+    /// Bumped when songs of the folders move to the Trash, so a walk that started before can't list them again.
+    private var indexGeneration = 0
+
+    /// The next request for the songs walks the folders again, after the iPhone app moved some of them.
+    func forgetFolderIndex() {
+        index = nil
+        indexing = nil
+        indexGeneration += 1
+    }
+
+    /// Takes a folder out of Settings > Remote for the iPhone app, by its name in the listing, and gives the names of
+    /// the folders left. Nil when no folder has that name. The folder and its files stay where they are.
+    func unshare(_ name: String) async -> [String]? {
+        let index = await folderIndex()
+        guard let root = WebLibrary.roots(of: index).first(where: { $0.name == name }) else { return nil }
+        let prefs = Preferences.shared
+        let before = prefs.remoteFolders
+        prefs.remoteFolders.removeAll { realPath($0) == root.path }
+        guard prefs.remoteFolders != before else { return nil }
+        log.info("remote: the iPhone app took a folder out of the list")
+        return WebLibrary.roots(of: await folderIndex()).map(\.name)
+    }
+
+    /// Moves what Delete on the iPhone named to the Trash: songs of the folders, then files of the Synced folder, which
+    /// keep their tombstones so the sync doesn't bring them back.
+    nonisolated private static func trash(_ paths: [String], synced: [String], roots: [WebTrash.Root]) -> WebTrash.Result {
+        let extensions = SongName.mediaExtensions.subtracting(["mid", "midi"])
+        var result = WebTrash.trash(paths, in: roots, extensions: extensions)
+        var seen: Set<String> = []
+        for path in synced where seen.insert(path).inserted {
+            guard extensions.contains((path as NSString).pathExtension.lowercased()), let url = WebSync.resolve(path) else {
+                result.refused.append(path)
+                continue
+            }
+            let exists = FileManager.default.fileExists(atPath: url.path)
+            do {
+                try WebSync.delete(path)
+                if exists { result.synced.append(path) } else { result.missing.append(path) }
+            } catch {
+                result.refused.append(path)
+            }
+        }
+        return result
+    }
+
     @discardableResult
     private func reindex(_ folders: [String]) -> Task<FolderIndex, Never> {
         if let indexing, indexing.folders == folders { return indexing.task }
         let task = Task.detached(priority: .utility) { FolderIndex.build(folders, id: { WebRemote.id($0) }) }
         indexing = (folders, task)
+        let generation = indexGeneration
         Task { @MainActor in
             let value = await task.value
             if indexing?.task == task { indexing = nil }
-            guard folders == UserDefaults.standard.stringArray(forKey: "remoteFolders") ?? [] else { return }
+            guard generation == indexGeneration, folders == UserDefaults.standard.stringArray(forKey: "remoteFolders") ?? [] else { return }
             index = (folders, Date(), value)
             if value.full { log.info("remote: the folders hold over \(FolderIndex.limit) songs, the rest aren't listed") }
         }

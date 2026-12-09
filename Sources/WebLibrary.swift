@@ -88,6 +88,9 @@ actor WebLibrary {
         let pending: Int
         /// The folders hold more songs than the index takes.
         let full: Bool
+        /// The name of the folder that is also Settings > Remote > Synced folder, whose songs the iPhone has as its own,
+        /// or empty when none of the folders is.
+        let synced: String
     }
 
     /// What is read from a file once, and kept until its size or date changes.
@@ -184,8 +187,16 @@ actor WebLibrary {
             ))
         }
         if fresh.isEmpty, worker == nil { Task { await analyse() } }
+        let syncedPath = WebSync.folder.map { realPath($0.path) }
+        let synced = index.roots.first { index.folders[$0].path == syncedPath }.map { roots[$0] ?? index.folders[$0].name } ?? ""
         return Listing(mac: WebRemote.computerName, id: WebRemote.macID, folders: index.roots.map { roots[$0] ?? index.folders[$0].name },
-                       songs: songs, pending: pending, full: index.full)
+                       songs: songs, pending: pending, full: index.full, synced: synced)
+    }
+
+    /// The folders of Settings > Remote by their names in the listing, which the iPhone's paths start with.
+    static func roots(of index: FolderIndex) -> [WebTrash.Root] {
+        let names = rootNames(index)
+        return index.roots.map { WebTrash.Root(name: names[$0] ?? index.folders[$0].name, path: index.folders[$0].path) }
     }
 
     /// The names of the folders of Settings > Remote, numbered when two share a name.

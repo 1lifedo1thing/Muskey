@@ -344,7 +344,7 @@ download-dsym:
 	done; \
 	echo "Downloaded dSYMs for $(VERSION) to $$out"
 
-.PHONY: all install clean setversion build appcast upload release sentry record-dsyms download-dsym stems-model winds-model dettato-model aligner-model
+.PHONY: all install clean setversion build appcast upload release sentry record-dsyms download-dsym stems-model winds-model dettato-model aligner-model trash-test
 
 # The Core ML models behind the stems. Each prints the size and the SHA-256 of its zip, which go into ModelDownload.
 # stems-model: BS-Roformer-SW, from its checkpoint and YAML config.
@@ -383,3 +383,9 @@ $(ALIGNER_VENV)/bin/python:
 aligner-model: $(ALIGNER_VENV)/bin/python
 	@test -n "$(AUDIO)" || (echo "usage: make aligner-model AUDIO=vocals-16k.wav" && exit 1)
 	$(ALIGNER_VENV)/bin/python Scripts/aligner-model/convert.py "$(abspath $(AUDIO))" $(BUILD)/aligner-model
+
+# Checks the moves to the Trash that the iPhone app asks for, on folders made in a temporary folder.
+trash-test:
+	mkdir -p $(BUILD)
+	swiftc -O -target $(TARGET) Sources/WebTrash.swift Scripts/webtrash-tests/main.swift -o $(BUILD)/webtrash-tests
+	$(BUILD)/webtrash-tests
