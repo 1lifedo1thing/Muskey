@@ -921,6 +921,8 @@ final class AppModel {
     let artwork = ArtworkStore()
 
     var face: Face = .player
+    /// The recording screen is up (Record on the songs face). The Live Activity of a recording lasts as long.
+    var recordingScreen = false
     var discFace: DiscFace = .record
     var dockOpen = false
     var lyrics: LyricsState = .none
