@@ -91,24 +91,22 @@ enum AlbumAddSelfTest {
         """#
     }
 
-    /// `--add-album <link> --add-album-to <folder>`: adds the album of a link into `folder` as Add Album does, checked
-    /// only against the songs already in that folder, prints each step and what it wrote, and quits without starting
-    /// the app.
+    /// `--add-album <link> --add-album-to <folder>`: adds the album of a link into `folder` the way `muskey --add -o`
+    /// does, checked only against the songs already in that folder, prints each step as the tool shows it and what it
+    /// wrote, and quits without starting the app.
     static func add(_ link: String, into folder: String) -> Never {
         Task { @MainActor in
             let adder = AlbumAdder.shared
-            adder.destination = { URL(fileURLWithPath: folder) }
-            adder.librarySongs = { [] }
             var lastLine = ""
             adder.onChange = { job in
                 let s = job.status
-                let line = "\(s.completed) of \(s.total)" + (s.title.map { " · \(s.artist ?? "") / \($0)" } ?? "")
+                let line = CLIService.response(job).step ?? ""
                 guard line != lastLine else { return }
                 lastLine = line
                 print(String(format: "%@  %3.0f%%", line, (s.progress ?? 0) * 100))
             }
             let started = Date()
-            let job = adder.add(link)
+            let job = adder.add(link, into: URL(fileURLWithPath: folder, isDirectory: true))
             while !job.status.done { try? await Task.sleep(for: .milliseconds(300)) }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

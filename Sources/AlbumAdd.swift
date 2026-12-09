@@ -332,13 +332,21 @@ final class AlbumJob: @unchecked Sendable {
     let link: String
     /// Started from the iPhone with Hide HUD for phone actions on: the Mac shows no pill for it.
     let quiet: Bool
+    /// The folder that `muskey --add -o` names, which the album goes into instead of the synced folder. Its songs are
+    /// checked only against the songs already in that folder.
+    let into: URL?
     fileprivate(set) var status: AlbumStatus
     /// The album's folder, for Show in Finder.
     fileprivate(set) var folder: URL?
+    /// False while the album waits for the one before it.
+    fileprivate(set) var started = false
+    /// Ctrl-C in `muskey --add`: no new song starts downloading, and nothing is written.
+    fileprivate(set) var cancelled = false
 
-    init(link: String, quiet: Bool) {
+    init(link: String, quiet: Bool, into: URL? = nil) {
         self.link = link
         self.quiet = quiet
+        self.into = into
         status = AlbumStatus(id: id, link: link)
     }
 }
@@ -369,11 +377,14 @@ final class AlbumJob: @unchecked Sendable {
 
     func job(_ id: String) -> AlbumJob? { jobs[id] }
 
-    /// Adds the album of a link after the albums that are being added already. A link that is being added gives the
-    /// job that adds it.
-    func add(_ link: String, quiet: Bool = false) -> AlbumJob {
-        if let running = jobs.values.first(where: { $0.link == link && !$0.status.done }) { return running }
-        let job = AlbumJob(link: link, quiet: quiet)
+    /// An album is being added, so the next one waits for it.
+    var busy: Bool { jobs.values.contains { $0.started && !$0.status.done } }
+
+    /// Adds the album of a link after the albums that are being added already, into the synced folder or into
+    /// `folder`. A link that is being added into the same place gives the job that adds it.
+    func add(_ link: String, quiet: Bool = false, into folder: URL? = nil) -> AlbumJob {
+        if let running = jobs.values.first(where: { $0.link == link && $0.into == folder && !$0.status.done && !$0.cancelled }) { return running }
+        let job = AlbumJob(link: link, quiet: quiet, into: folder)
         // An album that was added is asked about for a while after, by a phone that was in the background.
         jobs = jobs.filter { Date().timeIntervalSince(finished[$0.key] ?? Date()) < 3600 }
         jobs[job.id] = job
@@ -387,6 +398,14 @@ final class AlbumJob: @unchecked Sendable {
     }
 
     private var finished: [String: Date] = [:]
+
+    /// Stops adding an album: the songs that download finish, no other song starts, and nothing is written into the
+    /// album's folder.
+    func cancel(_ id: String) {
+        guard let job = jobs[id], !job.status.done else { return }
+        job.cancelled = true
+        log.info("adding an album was stopped")
+    }
 
     private func update(_ job: AlbumJob, _ change: (inout AlbumStatus) -> Void) {
         change(&job.status)
@@ -405,6 +424,9 @@ final class AlbumJob: @unchecked Sendable {
 
     private func run(_ job: AlbumJob) async {
         let started = Date()
+        job.started = true
+        update(job) { _ in }
+        guard !job.cancelled else { return end(job, error: "Stopped") }
         guard let downloader = Downloader.find() else { return end(job, error: "Adding an album needs yt-dlp. Install it from the HUD with Open URL") }
         let plan: AlbumPlan
         do {
@@ -412,7 +434,8 @@ final class AlbumJob: @unchecked Sendable {
         } catch {
             return end(job, error: error.localizedDescription)
         }
-        let root = destination()
+        guard !job.cancelled else { return end(job, error: "Stopped") }
+        let root = job.into ?? destination()
         let folder: URL
         if let root {
             folder = root.appending(path: AlbumNames.folder(albumArtist: plan.artist, album: plan.title))
@@ -424,7 +447,7 @@ final class AlbumJob: @unchecked Sendable {
             $0.title = plan.title
             $0.artist = plan.artist
             $0.total = plan.songs.count
-            $0.synced = root != nil
+            $0.synced = root != nil && job.into == nil
             $0.folder = root != nil ? AlbumNames.folder(albumArtist: plan.artist, album: plan.title) : folder.lastPathComponent
             $0.progress = 0
         }
@@ -432,7 +455,7 @@ final class AlbumJob: @unchecked Sendable {
 
         // Songs that the library has, and songs of the same artist in the folder that the album goes into.
         let artistFolder = (root ?? downloads).appending(path: AlbumNames.safeName(plan.artist))
-        var known = await librarySongs()
+        var known = job.into == nil ? await librarySongs() : []
         if root != nil { known += await AlbumDownload.songs(in: artistFolder) } else { known += await AlbumDownload.songs(in: folder) }
         var pending: [Int] = []
         for (index, song) in plan.songs.enumerated() {
@@ -450,7 +473,7 @@ final class AlbumJob: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: work) }
 
-        let state = AlbumRun(pending: pending, skipped: skipped, total: plan.songs.count)
+        let state = AlbumRun(pending: pending, skipped: skipped, total: plan.songs.count, job: job)
         state.onProgress = { [weak self, unowned state] in
             self?.update(job) {
                 $0.completed = state.completed
@@ -464,10 +487,12 @@ final class AlbumJob: @unchecked Sendable {
             }
         }
         for worker in workers { await worker.value }
+        guard !job.cancelled else { return end(job, error: "Stopped") }
 
         // The year that the pages give, the same for every song, once they are all known.
         let downloaded = state.downloaded
         var failed = state.failed
+        var failedSongs = state.failedSongs
         let year = AlbumNames.year(downloaded.values.map { $0.info?.year })
         let art = await cover
         let discs = Set(plan.songs.map(\.tags.disc)).count
@@ -482,12 +507,14 @@ final class AlbumJob: @unchecked Sendable {
                 added += 1
             } else {
                 failed += 1
+                failedSongs.insert(index)
             }
         }
         update(job) {
             $0.added = added
             $0.failed = failed
             $0.completed = skipped + added + failed
+            $0.failedSongs = failedSongs.isEmpty ? nil : failedSongs.sorted().map { plan.songs[$0].tags.title }
         }
         log.info("\(String(format: "added an album in %.1f s: %d songs added, %d in the library already, %d failed, cover %@", Date().timeIntervalSince(started), added, skipped, failed, art.map { "\($0.count) bytes" } ?? "missing"), privacy: .public)")
         if failed > 0 {
@@ -510,29 +537,34 @@ final class AlbumJob: @unchecked Sendable {
     private let skipped: Int
     private let total: Int
     private(set) var downloaded: [Int: (file: URL, info: AlbumDownload.Info?)] = [:]
-    private(set) var failed = 0
+    /// The songs that couldn't be downloaded, by their index in the album.
+    private(set) var failedSongs: Set<Int> = []
+    var failed: Int { failedSongs.count }
     /// The part of each song that downloaded so far.
     private var parts: [Int: Double] = [:]
     private var updated = false
     var onProgress: () -> Void = {}
 
-    init(pending: [Int], skipped: Int, total: Int) {
+    private let job: AlbumJob
+
+    init(pending: [Int], skipped: Int, total: Int, job: AlbumJob) {
         queue = pending[...]
         self.skipped = skipped
         self.total = total
+        self.job = job
     }
 
     var completed: Int { skipped + downloaded.count + failed }
     var progress: Double { min(0.99, (Double(completed) + parts.values.reduce(0, +)) / Double(max(1, total))) }
 
-    func next() -> Int? { queue.popFirst() }
+    func next() -> Int? { job.cancelled ? nil : queue.popFirst() }
 
     func download(_ index: Int, of plan: AlbumPlan, into work: URL, downloader: URL) async {
         var song = plan.songs[index]
         if song.link == nil { song.link = await AlbumReader.search(song, downloader: downloader) }
         guard let link = song.link else {
             log.error("no video has the length of song \(index + 1) of the album")
-            failed += 1
+            failedSongs.insert(index)
             return onProgress()
         }
         for attempt in 0 ..< 2 {
@@ -555,7 +587,7 @@ final class AlbumJob: @unchecked Sendable {
         }
         log.error("song \(index + 1) of the album couldn't be downloaded")
         parts[index] = nil
-        failed += 1
+        failedSongs.insert(index)
         onProgress()
     }
 }

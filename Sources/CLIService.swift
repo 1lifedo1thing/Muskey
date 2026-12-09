@@ -315,8 +315,15 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
             if let id = request.job, let job = jobs[id] {
                 job.cancel()
                 log.info("cli: job \(id, privacy: .public) stopped")
+            } else if let id = request.job {
+                AlbumAdder.shared.cancel(id)
             }
             return CLIResponse(done: true)
+        case .add:
+            return addAlbums(request)
+        case .album:
+            guard let id = request.job, let job = AlbumAdder.shared.job(id) else { return CLIResponse(error: "Muskey has no such album", done: true) }
+            return Self.response(job)
         case .play:
             let job = CLIJob()
             jobs[job.id] = job
@@ -330,6 +337,33 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
             writer.write(request, job: job)
             return job.response
         }
+    }
+
+    /// `muskey --add`: Add Album for each link, the same as ⌘↩ in Open URL, into the synced folder or into the folder of
+    /// `-o`. Every link is checked before any album starts, so a link that isn't an album downloads nothing.
+    private func addAlbums(_ request: CLIRequest) -> CLIResponse {
+        let links = request.inputs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard !links.isEmpty else { return CLIResponse(error: "--add needs a link to an album or a playlist", done: true) }
+        if let other = links.first(where: { AlbumNames.kind(of: $0) == nil }) {
+            return CLIResponse(error: "\(other) is not a link to an album or a playlist", done: true)
+        }
+        let folder = request.folder.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        log.info("cli: add \(links.count, privacy: .public) albums\(folder == nil ? "" : " into a folder", privacy: .public)")
+        return CLIResponse(jobs: links.map { AlbumAdder.shared.add($0, into: folder).id })
+    }
+
+    /// How an album of `muskey --add` goes: its step, and once it is done, its folder.
+    static func response(_ job: AlbumJob) -> CLIResponse {
+        let s = job.status
+        // A job that is about to start has started = false too, and it waits for nothing.
+        let step = if !job.started, AlbumAdder.shared.busy {
+            "Waiting for the album before it"
+        } else if let title = s.title {
+            "Adding \(title) \(s.completed) of \(s.total)"
+        } else {
+            "Reading the album"
+        }
+        return CLIResponse(error: s.error, job: job.id, step: step, progress: s.progress, done: s.done, output: job.folder?.path, album: s)
     }
 
     /// The request in the log, without the paths of the files.

@@ -2973,7 +2973,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if openActivity == nil, saveActivity == nil, case .albumFailed = albumActivity, let job = albumShown {
                 albumActivity = nil
                 // The songs that were added are in the library now, so only the missing ones download again.
-                return albumChanged(MainActor.assumeIsolated { AlbumAdder.shared.add(job.link) })
+                return albumChanged(MainActor.assumeIsolated { AlbumAdder.shared.add(job.link, into: job.into) })
             }
             filePlayer.retry()
         }
@@ -6932,6 +6932,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func albumChanged(_ job: AlbumJob) {
         // An album that the iPhone adds with Hide HUD for phone actions on shows nothing on the Mac.
         guard !job.quiet else { return }
+        // An album that waits for the one before it leaves the pill to that one, as `muskey --add` queues several.
+        if !job.started, let shown = albumShown, shown !== job, !shown.status.done { return }
+        // Ctrl-C in `muskey --add` stopped it, so nothing failed.
+        if job.cancelled, job.status.done {
+            if albumShown === job { albumActivity = nil }
+            return
+        }
         albumShown = job
         let s = job.status
         let name = s.title ?? "album"
@@ -6940,7 +6947,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if s.error != nil {
             albumActivity = .albumFailed(name: name)
         } else {
-            albumActivity = .albumAdded(name: name, inDownloads: !s.synced)
+            // An album that `muskey --add -o` wrote into a folder of its own is neither synced nor in Downloads.
+            albumActivity = .albumAdded(name: name, inDownloads: !s.synced && job.into == nil)
             // The pill of an album that was added goes away after a while, as the pill of a save does.
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
                 if case .albumAdded = self?.albumActivity, self?.albumShown === job { self?.albumActivity = nil }

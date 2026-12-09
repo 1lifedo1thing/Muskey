@@ -283,6 +283,7 @@ The `muskey` tool lives in `Contents/Helpers`, and Settings > Remote links it in
 - With `-o`, the app starts a job that writes into `~/Library/Caches/Muskey/CLI/<job>/`. Jobs run one at a time, with a stems separation of their own, so a job never takes over the separation of the song in the HUD. The tool asks how the job goes four times a second, prints its step, and moves the file into place. Ctrl-C stops the job.
 - A job takes the key of the song from the HUD (a remembered key, a key heard since launch, or Noiseblend's), then from the notes kept for the song, and only then reads it from 30 seconds of the file. Notes that the notes window kept are cut to `--from` and `--to` without a new separation.
 - A job needs an input, so the tool never records the song that another app plays.
+- With `--add`, the app checks that every link is an album or a playlist, then starts an Add Album job for each one, the same as ⌘↩ in Open URL and `POST /api/album`. The jobs run one after another. The tool asks about each one with the `album` request, prints its step and then its folder, and exits with 1 when a song failed and 2 when a link can't be added. With `-o`, the tool makes the folder and the album goes there, checked only against the songs already in that folder. Ctrl-C stops the album: the songs that download finish, and nothing is written.
 
 #### Spotify links
 

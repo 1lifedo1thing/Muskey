@@ -47,6 +47,10 @@ struct CLIRequest: Codable {
         case cancel
         /// The app's version, which also tells that it answers.
         case version
+        /// Adds the albums or playlists of the links to the library, one after another, as Add Album does.
+        case add
+        /// How an album that is being added goes, by its job.
+        case album
     }
 
     var command: Command
@@ -77,6 +81,8 @@ struct CLIRequest: Codable {
     /// The HUD stays hidden on the Mac while the request runs, unless it was already up (Settings > Remote > Hide HUD
     /// for phone actions, for the web remote).
     var headless: Bool?
+    /// The folder that `--add -o` writes the albums into, instead of the synced folder.
+    var folder: String?
 }
 
 extension CLIRequest {
@@ -108,6 +114,10 @@ struct CLIResponse: Codable {
     var output: String?
     var link: String?
     var version: String?
+    /// The jobs of `add`, one for each link, in the order that they run.
+    var jobs: [String]?
+    /// The album of an `album` request. The job's output is the album's folder.
+    var album: AlbumStatus?
 }
 
 /// Sends a request to the running app and waits for its answer. Nil when the app isn't running.

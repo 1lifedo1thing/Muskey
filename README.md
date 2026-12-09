@@ -33,11 +33,14 @@
     > Drop an audio or video file on Muskey, or a link to a song on YouTube or any other site that [yt-dlp](https://github.com/yt-dlp/yt-dlp) supports, and Muskey plays it with everything above.
 - Command line tool
     > Install `muskey` from Settings > Remote to play a song in another key, tempo or set of instruments from a terminal, or to write the changed song or its notes to a file. Add `--link` to get a private link to the file for your phone, over the local network or Tailscale.
+    >
+    > Add `--add` with a link to an album or a playlist on YouTube, YouTube Music or Spotify, and Muskey adds its songs to the synced folder with their tags and cover.
 
     ```sh
     muskey song.mp3 --key Am --stems vocals,piano
     muskey song.mp3 --key Em --mute vocals -o karaoke.m4a --link
     muskey song.mp3 --notes guitar --capo 2 -o sheet.html
+    muskey --add "https://music.youtube.com/browse/MPREb_…"
     ```
 - Web remote
     > Turn on **Web remote** in Settings > Remote and scan its QR code with your phone to play songs on the Mac from Recents, a link, a file of the phone or the folders you pick, change their key, tempo or instruments, hear them on the phone, and read their notes as tab, sheet music or a piano roll.

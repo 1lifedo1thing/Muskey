@@ -31,6 +31,11 @@ Notes:
       --capo FRET        Capo for the tab, from 0 to 11
       --view VIEW        tab, sheet or roll
 
+Library:
+  -a, --add              Add the album or playlist of each link to the synced folder instead of playing it.
+                         Songs that the library has are skipped. Without a synced folder, the album goes to
+                         Downloads. With -o, the album is written to that folder.
+
 Output:
   -o, --output PATH      Write a file instead of playing in Muskey. The extension picks what is written:
                            .m4a .mp3 .wav           the changed song
@@ -59,6 +64,8 @@ Examples:
   muskey song.mp3 --key Em --mute vocals -o karaoke.m4a
   muskey song.mp3 --notes bass --from 1:12 --to 1:40 -o bass.pdf
   muskey song.mp3 --notes guitar --capo 2 -o sheet.html --link
+  muskey --add "https://music.youtube.com/browse/MPREb_…"
+  muskey --add "https://open.spotify.com/album/…" -o ~/Music/New
 """
 
 let standardError = FileHandle.standardError
@@ -80,6 +87,8 @@ struct Options {
     var output: String?
     var quiet = false
     var json = false
+    /// `--add`: the inputs are links to albums or playlists, which Muskey adds to the library.
+    var add = false
 }
 
 /// Reads the arguments the way most command line tools do: `-k Am`, `-kAm`, `--key Am` and `--key=Am`, flags
@@ -95,7 +104,7 @@ func parse(_ arguments: [String]) -> Options {
     ]
     let flags: [String: String] = [
         "-l": "link", "--link": "link", "-q": "quiet", "--quiet": "quiet", "--json": "json", "-h": "help", "--help": "help",
-        "-V": "version", "--version": "version",
+        "-V": "version", "--version": "version", "-a": "add", "--add": "add",
     ]
 
     func value(for name: String, attached: String?) -> String {
@@ -135,6 +144,7 @@ func parse(_ arguments: [String]) -> Options {
         case "link": options.request.link = true
         case "quiet": options.quiet = true
         case "json": options.json = true
+        case "add": options.add = true
         case "help":
             print(help)
             exit(0)
@@ -265,6 +275,7 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "logs", CommandL
 }
 
 var options = parse(Array(CommandLine.arguments.dropFirst()))
+if options.add { addAlbums(options) }
 var request = options.request
 
 // Paths are made absolute here, since the app runs in another folder, and real, as the app keys its caches by them:

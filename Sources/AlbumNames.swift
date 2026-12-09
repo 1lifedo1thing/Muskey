@@ -18,29 +18,6 @@ struct AlbumTags: Codable, Equatable, Sendable {
     var year: Int?
 }
 
-/// What `/api/album` answers about an album that is being added, and about one that was.
-struct AlbumStatus: Codable, Equatable, Sendable {
-    var id: String
-    var link: String
-    var title: String?
-    var artist: String?
-    var done = false
-    var error: String?
-    /// Songs that are done: added, left out because the library has them, or failed.
-    var completed = 0
-    var total = 0
-    /// The part done, from 0 to 1, once the songs are known.
-    var progress: Double?
-    var added = 0
-    var skipped = 0
-    var failed = 0
-    /// The album went into the synced folder, which carries it to the iPhone. False when no folder syncs, and the
-    /// album went into the Downloads folder.
-    var synced = false
-    /// The album's folder: its path inside the synced folder, like `Daft Punk/Homework`, or its name in Downloads.
-    var folder: String?
-}
-
 /// Names, numbers, file names and covers for Add Album, which downloads every song of an album from a link into the
 /// synced folder. The Mac and the iPhone name the files the same way, so an album added on either lands at the same
 /// paths, the way the albums already in the folder are laid out: `Artist/Album/01 Title.m4a`.
