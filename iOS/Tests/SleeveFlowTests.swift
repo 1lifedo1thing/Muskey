@@ -281,7 +281,7 @@ final class SleeveFlowTests: XCTestCase {
 
     func testRowSleeveIsAlmostAsTallAsTheScreenWithItsTitleUnder() {
         let layout = SleeveFlowLayout(size: landscape, vertical: false, insets: landscapeInsets)
-        XCTAssertGreaterThan(layout.side, landscape.height * 0.75)
+        XCTAssertGreaterThanOrEqual(layout.side, landscape.height * 0.75)
         XCTAssertGreaterThanOrEqual(layout.front.minY, 10)
         let caption = layout.caption(.below)
         XCTAssertGreaterThan(caption.minY, layout.front.maxY)

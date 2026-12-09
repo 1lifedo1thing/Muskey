@@ -409,7 +409,8 @@ final class SongsFaceTests: XCTestCase {
         XCTAssertTrue(app.buttons["Hide Album"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["Delete Album"].exists)
         shot("album-sheet-more")
-        title.tap()
+        // On a smaller phone the menu covers the title, so the tap that closes it lands near the top left corner.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.12)).tap()
         XCTAssertTrue(app.buttons["Hide Album"].waitForNonExistence(timeout: 3))
         let song = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'album.'")).firstMatch
         XCTAssertTrue(song.waitForExistence(timeout: 3))
