@@ -373,13 +373,17 @@ dettato-model: $(DETTATO_VENV)/bin/python
 	$(DETTATO_VENV)/bin/python Scripts/dettato-model/convert.py "$(abspath $(AUDIO))" $(BUILD)/dettato-model
 
 
-# aligner-model: the speech model that reads sung words for timing lyrics, Meta's omniASR CTC model of 300 million
-# weights. AUDIO is a 16 kHz mono WAV of sung vocals, at least 30 seconds long, which the conversion is checked on.
-# Upload the zip as Aligner-omniASR-CTC-300M.zip. fairseq2 pins its own torch, so this venv doesn't share the others'.
+# aligner-model: the speech model that reads sung words for timing lyrics, the second version of Meta's omniASR CTC
+# model of 300 million weights. AUDIO is a 16 kHz mono WAV of sung vocals, at least 30 seconds long, which the
+# conversion is checked on. The zip is named the way it is hosted, Aligner-omniASR-CTC-300M-v2.zip, next to the first
+# version's Aligner-omniASR-CTC-300M.zip, which earlier versions of Muskey download. fairseq2 pins its own torch, so
+# this venv doesn't share the others'.
+# omnilingual-asr 0.2.0 declares Python 3.12.0 at most, which pip reads as leaving out every later 3.12 release, and
+# asks for pyarrow 20 or newer, which this venv keeps below. pip can't resolve both in one call, so pyarrow comes second.
 ALIGNER_VENV := $(BUILD)/aligner-venv
 $(ALIGNER_VENV)/bin/python:
-	$(MODEL_PYTHON) -m venv $(ALIGNER_VENV) && $(ALIGNER_VENV)/bin/pip install -q omnilingual-asr==0.2.0 torch==2.8.0 torchaudio==2.8.0 \
-		"pyarrow<20" coremltools==9.0 soundfile
+	$(MODEL_PYTHON) -m venv $(ALIGNER_VENV) && $(ALIGNER_VENV)/bin/pip install -q --ignore-requires-python omnilingual-asr==0.2.0 \
+		torch==2.8.0 torchaudio==2.8.0 coremltools==9.0 soundfile && $(ALIGNER_VENV)/bin/pip install -q "pyarrow<20"
 aligner-model: $(ALIGNER_VENV)/bin/python
 	@test -n "$(AUDIO)" || (echo "usage: make aligner-model AUDIO=vocals-16k.wav" && exit 1)
 	$(ALIGNER_VENV)/bin/python Scripts/aligner-model/convert.py "$(abspath $(AUDIO))" $(BUILD)/aligner-model

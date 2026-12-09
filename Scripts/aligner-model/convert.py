@@ -1,9 +1,9 @@
-# Converts the CTC model that fits lyrics onto the vocals (facebook/omniASR-CTC-300M, Apache-2.0) for the app, checks it
+# Converts the CTC model that fits lyrics onto the vocals (facebook/omniASR-CTC-300M-v2, Apache-2.0) for the app, checks it
 # against PyTorch on a window of real vocals, and zips it for hosting. Run it through
 # `make aligner-model AUDIO=vocals.wav` (16 kHz mono, at least 30 seconds, with singing in it).
 #
 # The model reads 30 seconds of audio that has zero mean and unit variance, and writes for each 20 ms the
-# log-probability of every character it knows, 1499 rows of 9812. labels.json lists the characters in the order of the
+# log-probability of every character it knows, 1499 rows of 10288. labels.json lists the characters in the order of the
 # columns. The first one, <s>, is the CTC blank.
 #
 # The weights are kept as 8-bit numbers, which halves the download. The check at the end prints how far that and the
@@ -26,7 +26,7 @@ from fairseq2.data.tokenizers.hub import load_tokenizer
 from fairseq2.models.hub import load_model
 from fairseq2.nn.batch_layout import BatchLayout
 
-CARD, TOKENIZER = "omniASR_CTC_300M", "omniASR_tokenizer_v1"
+CARD, TOKENIZER = "omniASR_CTC_300M_v2", "omniASR_tokenizer_written_v2"
 WINDOW = 480000
 audio_path, out = sys.argv[1], pathlib.Path(sys.argv[2])
 folder = out / "Aligner"
@@ -40,7 +40,7 @@ labels = [tokenizer._model.index_to_token(i) for i in range(tokenizer.vocab_info
 (folder / "labels.json").write_text(json.dumps(labels, ensure_ascii=False))
 # The licence asks that a copy of it and a note of what was changed go with the weights.
 (folder / "NOTICE.txt").write_text(
-    "omniASR-CTC-300M, Copyright 2025 (c) Meta Platforms, Inc. and affiliates.\n"
+    "omniASR-CTC-300M-v2, Copyright 2025 (c) Meta Platforms, Inc. and affiliates.\n"
     "Licensed under the Apache License, Version 2.0: https://www.apache.org/licenses/LICENSE-2.0\n"
     "From https://github.com/facebookresearch/omnilingual-asr\n\n"
     "Changes: converted to Core ML for windows of 30 seconds, with half-precision arithmetic, 8-bit weights and a\n"
@@ -73,7 +73,7 @@ with torch.no_grad():
                        compute_precision=ct.precision.FLOAT16, convert_to="mlprogram")
     quantizer = cto.OpLinearQuantizerConfig(mode="linear_symmetric", dtype="int8", granularity="per_channel", weight_threshold=2048)
     model = cto.linear_quantize_weights(model, cto.OptimizationConfig(global_config=quantizer))
-model.short_description = "Reads sung words for timing lyrics (facebook/omniASR-CTC-300M, Apache-2.0)"
+model.short_description = "Reads sung words for timing lyrics (facebook/omniASR-CTC-300M-v2, Apache-2.0)"
 model.save(str(folder / "Aligner.mlpackage"))
 
 
@@ -93,7 +93,7 @@ for name, units in (("CPU", ct.ComputeUnit.CPU_ONLY), ("GPU", ct.ComputeUnit.CPU
           f"{np.abs(got - reference)[likely].max():.3f}, spells: {spell(got)}")
 
 window.tofile(out / "check-window.f32")
-archive = out / "Aligner.zip"
+archive = out / "Aligner-omniASR-CTC-300M-v2.zip"
 archive.unlink(missing_ok=True)
 subprocess.run(["ditto", "-c", "-k", "--keepParent", str(folder), str(archive)], check=True)
 print(f"{archive}: {archive.stat().st_size} bytes, sha256 {hashlib.sha256(archive.read_bytes()).hexdigest()}")
