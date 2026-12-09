@@ -1661,9 +1661,109 @@
         }));
     }
 
-    /** A level at or under this is the bleed of the other instruments that separation leaves under a stem, and draws
-     * as silence in an instrument's lane. */
-    const BLEED = 18;
+    /**
+     * The heights of the bars from the levels that the Mac sends, as the iPhone app and the Mac's HUD work them out in
+     * WaveLevels.swift: the loudness around each moment, mostly over a second and partly over a tenth of one, spread
+     * between the quiet and the loud ends of the song, partly by decibels and partly by the share of the song that is
+     * quieter. An instrument's lane is on the song's scale, stretched over more decibels, and the bleed of the other
+     * instruments under it draws as silence. A height is from 0 to 1, 0 for silence and -1 for a moment not heard yet.
+     */
+    const WaveLevels = (() => {
+        const SILENCE = -60, FLOOR = 0.06, LANE_RANGE = 36, BLEED = 45;
+        /** A level from the Mac, the square root of an RMS and 0 for a moment not heard yet, as a mean square or -1. */
+        const meanSquare = (byte) => (byte ? (0.7 * ((byte - 1) / 254) ** 2) ** 2 : -1);
+
+        function loudness(levels, rate) {
+            const n = levels.length;
+            const squares = Array.from(levels, meanSquare);
+            const sums = new Float64Array(n + 1), counts = new Int32Array(n + 1);
+            for (let i = 0; i < n; i++) {
+                const heard = squares[i] >= 0;
+                sums[i + 1] = sums[i] + (heard ? squares[i] : 0);
+                counts[i + 1] = counts[i] + (heard ? 1 : 0);
+            }
+            const decibels = (i, width) => {
+                const from = Math.max(0, i - Math.floor(width / 2)), to = Math.min(n, i - Math.floor(width / 2) + width);
+                const heard = counts[to] - counts[from];
+                return heard ? 10 * Math.log10(Math.max((sums[to] - sums[from]) / heard, 1e-12)) : -120;
+            };
+            const slow = Math.max(1, Math.round(rate)), fast = Math.max(1, Math.round(rate * 0.1));
+            const out = new Float32Array(n);
+            for (let i = 0; i < n; i++) {
+                if (squares[i] < 0) {
+                    out[i] = NaN;
+                    continue;
+                }
+                const short = decibels(i, fast);
+                out[i] = short <= SILENCE ? -120 : 0.7 * decibels(i, slow) + 0.3 * short;
+            }
+            return out;
+        }
+
+        function scaleOf(loud) {
+            const sorted = Float32Array.from(loud.filter((value) => value > SILENCE)).sort();
+            if (!sorted.length) return null;
+            const at = (share) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))];
+            const high = at(0.99);
+            return { sorted, high, low: Math.min(at(0.05), high - 12), weight: 0.5 * Math.min(1, Math.max(0, (at(0.9) - at(0.1)) / 3)) };
+        }
+
+        /** The share of the song's moments that are as loud as `value` or quieter. */
+        function share(scale, value) {
+            let lower = 0, upper = scale.sorted.length;
+            while (lower < upper) {
+                const middle = (lower + upper) >> 1;
+                if (scale.sorted[middle] <= value) lower = middle + 1;
+                else upper = middle;
+            }
+            return lower / scale.sorted.length;
+        }
+
+        function heights(loud, scale, lane) {
+            const out = new Float32Array(loud.length);
+            if (!scale) {
+                for (let i = 0; i < loud.length; i++) out[i] = Number.isNaN(loud[i]) ? -1 : 0;
+                return out;
+            }
+            const low = lane ? scale.low + (scale.high - LANE_RANGE - scale.low) / 2 : scale.low;
+            const gate = lane ? Math.max(SILENCE, scale.high - BLEED) : SILENCE;
+            const span = Math.max(0.001, scale.high - low);
+            for (let i = 0; i < loud.length; i++) {
+                const value = loud[i];
+                if (Number.isNaN(value)) out[i] = -1;
+                else if (value <= gate) out[i] = 0;
+                else {
+                    const straight = Math.min(1, Math.max(0, (value - low) / span));
+                    out[i] = FLOOR + (1 - FLOOR) * ((1 - scale.weight) * straight + scale.weight * share(scale, value));
+                }
+            }
+            return out;
+        }
+
+        /** The song's heights, and the scale that its lanes share. */
+        function song(levels, rate) {
+            const loud = loudness(levels, rate);
+            const scale = scaleOf(loud);
+            return { heights: heights(loud, scale, false), scale };
+        }
+
+        const lane = (levels, rate, scale) => heights(loudness(levels, rate), scale, true);
+        return { song, lane };
+    })();
+
+    /** The heights of the song's bars, worked out once for the waveform that is loaded. */
+    function songHeights() {
+        if (!wave) return null;
+        wave.shown ??= WaveLevels.song(wave.levels, wave.rate);
+        return wave.shown;
+    }
+
+    /** The heights of an instrument's lane, or of a few instruments played together, on the song's scale. */
+    function laneHeights(row) {
+        row.shown ??= WaveLevels.lane(row.levels, wave.rate, songHeights()?.scale ?? null);
+        return row.shown;
+    }
+
     /** The mixed rows of more than three instruments, by their names, for the waveform that is loaded. */
     const mixes = new Map();
 
@@ -1675,11 +1775,11 @@
     function waveRows() {
         const lanes = wave?.lanes ?? [];
         const playing = lanes.filter((lane) => !muted.has(lane.name) && volumeOf(lane.name) > 0.01);
-        if (!playing.length || playing.length === lanes.length) return [{ key: "song", levels: wave?.levels, lane: false }];
-        if (playing.length <= 3) return playing.map((lane) => ({ key: lane.name, name: lane.name, levels: lane.levels, lane: true }));
+        if (!playing.length || playing.length === lanes.length) return [{ key: "song", levels: songHeights()?.heights }];
+        if (playing.length <= 3) return playing.map((lane) => ({ key: lane.name, name: lane.name, levels: laneHeights(lane) }));
         const key = playing.map((lane) => lane.name).join(",");
-        if (!mixes.has(key)) mixes.set(key, mixLevels(playing));
-        return [{ key: `mix ${key}`, levels: mixes.get(key), lane: false }];
+        if (!mixes.has(key)) mixes.set(key, { levels: mixLevels(playing) });
+        return [{ key: `mix ${key}`, levels: laneHeights(mixes.get(key)) }];
     }
 
     /** The levels of instruments played together. A level is the square root of an RMS, and the RMS of sounds played
@@ -1853,15 +1953,15 @@
             context.fillStyle = honey;
             context.fillRect(a, 0, Math.max(1, b - a), height);
         }
-        const levels = wave?.levels;
+        const levels = songHeights()?.heights;
         for (let k = 0; k < count; k++) {
-            let level = 0;
+            let level = -1;
             if (levels?.length) {
                 const a = Math.floor((k / count) * levels.length), b = Math.max(a + 1, Math.floor(((k + 1) / count) * levels.length));
                 for (let j = a; j < b && j < levels.length; j++) level = Math.max(level, levels[j]);
             }
-            if (!level) continue;
-            const bar = Math.max(ratio, ((level - 1) / 254) * height);
+            if (level < 0) continue;
+            const bar = Math.max(ratio, level * height);
             context.fillStyle = k <= played ? honey : ink;
             context.globalAlpha = k <= played ? 0.8 : 0.2;
             context.fillRect(Math.round(k * step + (step - barWidth) / 2), (height - bar) / 2, barWidth, bar);
@@ -2049,16 +2149,14 @@
     }
 
     /** The height of a row's bar for the part of the song between `a` and `b` (shares of its length), or 0 for a moment
-     * that wasn't heard yet or an instrument that is silent there. A bar shows the loudest moment under it, on the song's
-     * scale, and an instrument's lane leaves out the bleed of the others under it. */
+     * that wasn't heard yet or an instrument that is silent there. A bar shows the highest of the heights under it. */
     function barHeight(row, a, b, height, ratio) {
         const levels = row?.levels;
         if (!levels?.length) return 0;
         const from = Math.floor(a * levels.length), to = Math.min(levels.length, Math.max(from + 1, Math.floor(b * levels.length)));
-        let loudest = 0;
-        for (let j = from; j < to; j++) loudest = Math.max(loudest, levels[j]);
-        if (!loudest || (row.lane && loudest <= BLEED)) return 0;
-        return Math.max(2 * ratio, ((loudest - 1) / 254) * height);
+        let level = 0;
+        for (let j = from; j < to; j++) level = Math.max(level, levels[j]);
+        return level > 0 ? Math.max(2 * ratio, level * height) : 0;
     }
 
     function drawEnds(width, xOf) {

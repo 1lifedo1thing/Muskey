@@ -114,10 +114,14 @@ final class WaveModel {
 
     // MARK: Data
 
+    /// Bins of the song and of each lane: about 60 ms each for a song of four minutes, so that a close-up still shows
+    /// the beats.
+    static let bins = 4000
+
     func load(player: Player) async {
         self.player = player
         reset()
-        levels = await player.engine.waveform(bins: 1600)
+        levels = await player.engine.waveform(bins: Self.bins)
     }
 
     /// The instruments that the waveform shows, in the order of the instruments row: those that still play while some
@@ -139,7 +143,7 @@ final class WaveModel {
             if let cached = laneCache[key] {
                 levels = cached
             } else {
-                levels = await player.engine.waveform(of: group, bins: 800)
+                levels = await player.engine.waveform(of: group, bins: Self.bins)
                 if !levels.isEmpty { laneCache[key] = levels }
             }
             next.append(Lane(stems: group, levels: levels))

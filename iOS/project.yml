@@ -71,6 +71,9 @@ targets:
         group: Mac
       - path: ../Sources/TestFlags.swift
         group: Mac
+      # The waveform's bars, drawn the same way as on the Mac and in the web remote.
+      - path: ../Sources/WaveLevels.swift
+        group: Mac
       - path: LiveActivity/LyricsActivityViews.swift
       - path: LiveActivity/RecordingActivityViews.swift
       - path: LiveActivity/RecordingColors.xcassets

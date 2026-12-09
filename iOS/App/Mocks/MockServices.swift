@@ -205,27 +205,58 @@ final class MockEngine: AudioEngine {
     func setLoop(_ range: ClosedRange<TimeInterval>?) { loop = range; onChange?() }
 
     func waveform(bins: Int) async -> [Float] {
-        (0 ..< bins).map { i in Self.level(at: Double(i) / Double(max(1, bins - 1))) }
-    }
-
-    /// The made-up waveform at a share of the song.
-    private static func level(at x: Double) -> Float {
-        let env = min(1, x * 8) * min(1, (1 - x) * 10)
-        return Float(max(0, env) * (0.45 + 0.35 * abs(sin(x * 41)) + 0.2 * abs(sin(x * 7.3))))
+        let squares = (0 ..< bins).map { i in Self.meanSquare(of: Stem.allCases, at: (Double(i) + 0.5) / Double(bins)) }
+        return WaveLevels.song(squares, rate: Double(bins) / max(1, duration)).levels
     }
 
     func waveform(of instruments: [Stem], bins: Int) async -> [Float] {
-        (0 ..< bins).map { i in
-            let x = Double(i) / Double(max(1, bins - 1))
-            // Each instrument's made-up bars, added as the powers of sounds that don't line up are. One instrument is about
-            // a third of the song's height, so that all of them together come close to the song without clipping.
-            let power = instruments.reduce(0.0) { sum, stem in
-                let phase = Double(stem.rawValue) * 1.7
-                let level = 0.55 * min(1, x * 8) * min(1, (1 - x) * 10) * (0.2 + 0.6 * abs(sin(x * (13 + phase * 3) + phase)))
-                return sum + level * level
-            }
-            return Float(min(1, power.squareRoot()))
+        let rate = Double(bins) / max(1, duration)
+        let song = WaveLevels.song((0 ..< bins).map { Self.meanSquare(of: Stem.allCases, at: (Double($0) + 0.5) / Double(bins)) }, rate: rate)
+        let squares = (0 ..< bins).map { i in Self.meanSquare(of: instruments, at: (Double(i) + 0.5) / Double(bins)) }
+        return WaveLevels.lane(squares, rate: rate, song: song.scale)
+    }
+
+    /// How loud the made-up song is at a share of it, from 0 to 1, for the stand-in meter.
+    private static func level(at x: Double) -> Float {
+        Float(min(1, meanSquare(of: Stem.allCases, at: x).squareRoot() / 0.3))
+    }
+
+    /// The made-up song, so that the waveform shows parts as a real one does: a quiet intro, two verses and choruses, a
+    /// breakdown without drums and bass, a last chorus and an outro. Each instrument plays at an RMS for each part, the
+    /// drums on the beat and the vocals in phrases, and instruments played together add up as the powers of sounds that
+    /// don't line up do.
+    private static func meanSquare(of instruments: [Stem], at x: Double) -> Float {
+        // Intro, verse, chorus, breakdown, outro.
+        let part = switch x {
+        case ..<0.06: 0
+        case ..<0.25: 1
+        case ..<0.38: 2
+        case ..<0.55: 1
+        case ..<0.68: 2
+        case ..<0.78: 3
+        case ..<0.93: 2
+        default: 4
         }
+        let seconds = x * 197
+        let fade = min(1, x / 0.01) * min(1, (1 - x) / 0.02)
+        return Float(instruments.reduce(0.0) { sum, stem in
+            let parts: [Double] = switch stem {
+            case .vocals: [0, 0.1, 0.15, 0.06, 0]
+            case .drums: [0, 0.09, 0.16, 0, 0]
+            case .bass: [0, 0.07, 0.12, 0, 0.02]
+            case .guitar: [0.04, 0.06, 0.1, 0.03, 0.04]
+            case .piano: [0.03, 0.03, 0.05, 0.08, 0.05]
+            case .other: [0.02, 0.03, 0.07, 0.05, 0.02]
+            case .winds: [0, 0, 0.04, 0.03, 0]
+            }
+            let texture = switch stem {
+            case .drums: 0.55 + 0.45 * pow(max(0, cos(seconds * .pi * 2 * 100 / 60)), 6)
+            case .vocals: sin(seconds * 0.9) > -0.6 ? 0.8 + 0.2 * abs(sin(seconds * 5.3)) : 0.05
+            default: 0.85 + 0.15 * sin(seconds * 0.37 + Double(stem.rawValue))
+            }
+            let rms = parts[part] * texture * fade
+            return sum + rms * rms
+        })
     }
 
     func rewindToStart() {

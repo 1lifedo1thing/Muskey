@@ -68,7 +68,10 @@ final class LiveEngine: AudioEngine {
     let output: Output
     private var engine: AVAudioEngine?
     private var outputVolume: Float = 1
-    private(set) var song: SongBuffer?
+    private(set) var song: SongBuffer? {
+        // The scale of the waveform is kept by the song's identity, which a later song can take over.
+        didSet { if song !== oldValue { waveScale = nil } }
+    }
     private(set) var reader: StreamReader?
     private(set) var stems: StemsController?
     private var stemsFailure: String?
@@ -592,8 +595,13 @@ final class LiveEngine: AudioEngine {
     func waveform(bins: Int) async -> [Float] {
         guard bins > 0, let song = await songToDraw() else { return [] }
         await song.waitUntilFinished()
-        return await Task.detached { Self.peaks(song, bins: bins) }.value
+        let (levels, scale) = await Task.detached { Self.waveLevels(song, bins: bins) }.value
+        if self.song === song { waveScale = (ObjectIdentifier(song), scale) }
+        return levels
     }
+
+    /// The scale of the song's waveform, which the instruments' lanes share, and the song it belongs to.
+    private var waveScale: (song: ObjectIdentifier, scale: WaveLevels.Scale?)?
 
     /// The player asks for the waveform as soon as it shows a song, before the engine opens it, and while a stream plays
     /// the song is the file that the stream switches to later.
@@ -605,27 +613,24 @@ final class LiveEngine: AudioEngine {
         return nil
     }
 
-    nonisolated static func peaks(_ song: SongBuffer, bins: Int) -> [Float] {
+    /// The bars of the whole song, from the loudness of each part of it (see WaveLevels), and the scale they share
+    /// with the instruments' lanes.
+    nonisolated static func waveLevels(_ song: SongBuffer, bins: Int) -> (levels: [Float], scale: WaveLevels.Scale?) {
         let frames = song.decoded
-        guard frames > 0 else { return [] }
-        let peak = max(song.peak, 1e-6)
-        return (0 ..< bins).map { b in
-            let from = frames * b / bins, count = max(1, frames * (b + 1) / bins - from)
-            guard from + count <= frames else { return 0 }
-            var l: Float = 0, r: Float = 0
-            vDSP_maxmgv(song.left + from, 1, &l, vDSP_Length(count))
-            vDSP_maxmgv(song.right + from, 1, &r, vDSP_Length(count))
-            return min(1, max(l, r) / peak)
-        }
+        guard frames > 0 else { return ([], nil) }
+        let squares = WaveLevels.meanSquares([song.left, song.right].map { UnsafePointer($0) }, frames: frames, bins: bins)
+        return WaveLevels.song(squares, rate: Double(bins) * engineRate / Double(frames))
     }
 
     func waveform(of instruments: [Stem], bins: Int) async -> [Float] {
         guard let song, let stems, bins > 0, !instruments.isEmpty else { return [] }
         await song.waitUntilFinished()
+        let known = waveScale.flatMap { $0.song == ObjectIdentifier(song) ? $0.scale : nil }
         return await Task.detached {
             // On the song's scale, so the instruments' lanes compare with the song and with each other.
-            let peak = max(song.peak, 1e-6)
-            return stems.peaks(of: instruments, bins: bins).map { min(1, $0 / peak) }
+            let scale = known ?? Self.waveLevels(song, bins: bins).scale
+            let rate = Double(bins) * engineRate / Double(max(1, stems.frames))
+            return WaveLevels.lane(stems.meanSquares(of: instruments, bins: bins), rate: rate, song: scale)
         }.value
     }
 

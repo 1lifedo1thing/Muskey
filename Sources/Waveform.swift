@@ -42,20 +42,6 @@ struct SongWaveform: Codable, Equatable {
 
     var complete: Bool { heard >= 0.97 }
 
-    /// The levels that each stem's bars stretch between. A stem stretches over its own loud parts, but never over less
-    /// than half of the loudest stem's, so a stem that is barely in the song stays low instead of filling its lane.
-    /// The bleed of other instruments that separation leaves under a stem stays under the quiet end and reads as
-    /// silence.
-    func stemRanges() -> [Stem: (low: Float, high: Float)] {
-        guard let stems else { return [:] }
-        let own = stems.compactMap { raw, data in Stem(rawValue: raw).map { ($0, Self.range(of: data)) } }
-        let loudest = own.map(\.1.1).max() ?? 255
-        return Dictionary(uniqueKeysWithValues: own.map { stem, range in
-            let low = max(range.0, Self.bleed)
-            return (stem, (low, max(range.1, loudest * 0.5, low + 24)))
-        })
-    }
-
     /// The level under which a stem counts as silent: separation leaves a little of the other instruments in each stem.
     static let bleed: Float = 18
 
@@ -74,58 +60,72 @@ struct SongWaveform: Codable, Equatable {
         }
     }
 
-    /// `count` bars between `from` and `to` seconds, from 0 to 1, or -1 where nothing was heard. A bar is the average
-    /// level under it, stretched between the quiet and the loud parts of the song: songs are mastered loud, and
-    /// their loudest moments under each bar would make an even block.
-    func bars(_ count: Int, from: Double = 0, to: Double? = nil, stem: Stem? = nil, range: (low: Float, high: Float)? = nil) -> [Float] {
-        let data = stem.flatMap { stems?[$0.rawValue] } ?? levels
-        guard count > 0, !data.isEmpty else { return [] }
+    /// `count` bars between `from` and `to` seconds, from 0 to 1, or -1 where nothing was heard. A bar is the highest
+    /// level under it, from the loudness of each moment as WaveLevels spreads it: the song on its own scale, and a stem
+    /// on the song's scale, so that the lanes compare with each other and with the song.
+    func bars(_ count: Int, from: Double = 0, to: Double? = nil, stem: Stem? = nil) -> [Float] {
+        let shown = WaveShown.levels(of: self, stem: stem)
+        guard count > 0, !shown.isEmpty else { return [] }
         let to = to ?? duration
-        let (low, high) = range ?? (stem == nil ? Self.range(of: data) : stemRanges()[stem!] ?? Self.range(of: data))
-        // A stem goes down to nothing where it is silent, and the whole song keeps a little height everywhere.
-        let floor: Float = stem == nil ? 0.06 : 0
-        return data.withUnsafeBytes { raw -> [Float] in
-            let bytes = raw.bindMemory(to: UInt8.self)
-            return (0 ..< count).map { i in
-                let a = Int(((from + (to - from) * Double(i) / Double(count)) * Self.rate).rounded(.down))
-                let b = max(a + 1, Int(((from + (to - from) * Double(i + 1) / Double(count)) * Self.rate).rounded(.down)))
-                guard a < bytes.count, b > 0 else { return -1 }
-                var sum = 0, heard = 0, loudest: UInt8 = 0
-                for j in max(0, a) ..< min(b, bytes.count) where bytes[j] > 0 {
-                    sum += Int(bytes[j])
-                    heard += 1
-                    loudest = max(loudest, bytes[j])
-                }
-                guard heard > 0 else { return -1 }
-                // Mostly the average, with a little of the loudest moment, so a short hit still shows.
-                let level = 0.8 * Float(sum) / Float(heard) + 0.2 * Float(loudest)
-                let stretched = min(1, max(0, (level - low) / max(1, high - low)))
-                return floor + (1 - floor) * pow(stretched, 1.25)
-            }
+        return (0 ..< count).map { i in
+            let a = Int(((from + (to - from) * Double(i) / Double(count)) * Self.rate).rounded(.down))
+            let b = max(a + 1, Int(((from + (to - from) * Double(i + 1) / Double(count)) * Self.rate).rounded(.down)))
+            guard a < shown.count, b > 0 else { return -1 }
+            var level: Float = -1
+            for j in max(0, a) ..< min(b, shown.count) { level = max(level, shown[j]) }
+            return level
         }
     }
 
-    /// The quiet and the loud ends of the heard levels: the 3rd and the 99.5th percentile.
-    private static func range(of data: Data) -> (Float, Float) {
-        var histogram = [Int](repeating: 0, count: 256)
-        var heard = 0
-        for byte in data where byte > 0 {
-            histogram[Int(byte)] += 1
-            heard += 1
+    /// The mean square of each slot of a row of levels, or -1 for a moment that wasn't heard yet.
+    static func meanSquares(_ row: Data) -> [Float] {
+        row.map { byte in
+            guard byte > 0 else { return -1 }
+            let rms = 0.7 * pow(Float(byte - 1) / 254, 2)
+            return rms * rms
         }
-        guard heard > 0 else { return (1, 255) }
-        func percentile(_ p: Double) -> Float {
-            let target = Int(Double(heard) * p)
-            var seen = 0
-            for (level, n) in histogram.enumerated() {
-                seen += n
-                if seen > target { return Float(level) }
-            }
-            return 255
+    }
+}
+
+/// The level of each slot of the waveforms drawn last, as their bars show them. A close-up asks for its bars on every
+/// frame, and the loudness of a whole song takes a sort of all its slots, so it is worked out once for each row heard.
+enum WaveShown {
+    private struct Kept {
+        let song: Data
+        let row: Data
+        let lane: Bool
+        let levels: [Float]
+        let scale: WaveLevels.Scale?
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var kept: [Kept] = []
+
+    static func levels(of waveform: SongWaveform, stem: Stem?) -> [Float] {
+        guard let stem, let row = waveform.stems?[stem.rawValue], !row.isEmpty else { return song(waveform.levels).levels }
+        if let hit = find(song: waveform.levels, row: row, lane: true) { return hit.levels }
+        let levels = WaveLevels.lane(SongWaveform.meanSquares(row), rate: SongWaveform.rate, song: song(waveform.levels).scale)
+        keep(Kept(song: waveform.levels, row: row, lane: true, levels: levels, scale: nil))
+        return levels
+    }
+
+    private static func song(_ data: Data) -> (levels: [Float], scale: WaveLevels.Scale?) {
+        if let hit = find(song: data, row: data, lane: false) { return (hit.levels, hit.scale) }
+        let song = WaveLevels.song(SongWaveform.meanSquares(data), rate: SongWaveform.rate)
+        keep(Kept(song: data, row: data, lane: false, levels: song.levels, scale: song.scale))
+        return song
+    }
+
+    private static func find(song: Data, row: Data, lane: Bool) -> Kept? {
+        lock.withLock { kept.first { $0.lane == lane && $0.song == song && $0.row == row } }
+    }
+
+    /// Keeps the rows of a few songs: the one that plays, with its lanes, and the one that played before.
+    private static func keep(_ entry: Kept) {
+        lock.withLock {
+            kept.insert(entry, at: 0)
+            if kept.count > 12 { kept.removeLast() }
         }
-        let low = percentile(0.03), high = percentile(0.995)
-        // A song that is almost one level throughout keeps some height instead of a stretch of noise.
-        return (min(low, high - 24), high)
     }
 }
 

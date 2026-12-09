@@ -124,8 +124,7 @@ struct WaveformView: View {
         // The bars of the whole song only change when more of it is heard, so they are worked out once per change and
         // not on every frame.
         let overview = waveform.bars(count)
-        let ranges = lanesOn ? waveform.stemRanges() : [:]
-        let laneBars = zoomed ? [] : shownLanes.map { ($0, waveform.bars(count, stem: $0, range: ranges[$0])) }
+        let laneBars = zoomed ? [] : shownLanes.map { ($0, waveform.bars(count, stem: $0)) }
         VStack(spacing: 6) {
             TimelineView(.animation(minimumInterval: actions.seekWait == nil ? step : 1.0 / 30, paused: (!ticking && actions.seekWait == nil) || renderingPreview)) { context in
                 let seconds = dragged.map { $0 * duration } ?? actions.scrub.map { $0 * duration } ?? shownSeconds(at: context.date)
@@ -136,7 +135,7 @@ struct WaveformView: View {
                     if zoomed {
                         let from = closeUpStart(seconds, at: context.date)
                         VStack(spacing: 4) {
-                            closeUp(seconds: seconds, from: from, count: count, ranges: ranges, pulse: pulse)
+                            closeUp(seconds: seconds, from: from, count: count, pulse: pulse)
                             strip(overview, fraction: fraction, height: Self.overviewHeight)
                                 .overlay { window(from: from) }
                         }
@@ -491,9 +490,9 @@ struct WaveformView: View {
 
     /// The moments around the playhead, which scroll past it while it stays in the middle: the whole song as bars, or
     /// each picked stem in its lane.
-    private func closeUp(seconds: Double, from: Double, count: Int, ranges: [Stem: (low: Float, high: Float)], pulse: Double = 1) -> some View {
+    private func closeUp(seconds: Double, from: Double, count: Int, pulse: Double = 1) -> some View {
         let rows: [(Stem?, [Float])] = shownLanes.isEmpty ? [(nil, waveform.bars(count, from: from, to: from + span))]
-            : shownLanes.map { ($0, waveform.bars(count, from: from, to: from + span, stem: $0, range: ranges[$0])) }
+            : shownLanes.map { ($0, waveform.bars(count, from: from, to: from + span, stem: $0)) }
         return Canvas { context, size in
             let bars = WaveformBars.starts(loop: loop, bpm: bpm, closeUp: from ... from + span)
             if let beat = WaveformBars.beat(loop: loop, bpm: bpm) {
