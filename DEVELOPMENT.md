@@ -184,7 +184,7 @@ Muskey matches the heard words to the lyrics in order, so a chorus that repeats 
 
 For a song that Muskey Player plays, Muskey can time the lyrics before they are sung. It needs the lyrics timing model from Settings > Instruments and vocals, and the stems of the whole song in the cache.
 
-The model is Meta's [omniASR CTC model](https://github.com/facebookresearch/omnilingual-asr) of 300 million weights (Apache-2.0), converted to Core ML. It reads the vocals 30 seconds at a time and gives, for every 20 ms, how likely each character is. It writes the characters of over 1600 languages, so Muskey doesn't need a dictionary or the language of the lyrics.
+The model is the second version of Meta's [omniASR CTC model](https://github.com/facebookresearch/omnilingual-asr) of 300 million weights (Apache-2.0), converted to Core ML. It reads the vocals 30 seconds at a time and gives, for every 20 ms, how likely each character is. It writes the characters of over 1600 languages, so Muskey doesn't need a dictionary or the language of the lyrics.
 
 Muskey lays the letters of the lyrics over those frames in order, along the path that the model finds most likely. A line that nobody sings can be left out, at a price for each of its letters. The lyrics are fitted twice, with a high and a lower price, and a line counts as found when both fits start it within 0.3 seconds of each other.
 
@@ -213,7 +213,7 @@ Muskey keeps the result of a fit in `lyrics.json` for the song, the lyrics and t
 
 The model is loaded for each fit and unloaded after it, and one fit runs at a time. A song that is slowed down isn't fitted, since Muskey plays it behind the player.
 
-Muskey downloads the model (289 MB) from lowtechguys.com into `~/Library/Application Support/Muskey/Models/Aligner`. The command `make aligner-model` makes it from Meta's weights and checks it against PyTorch on the CPU, the GPU and the Neural Engine. Muskey runs it on the GPU, where it stays the closest to the original.
+Muskey downloads the model (289 MB) from lowtechguys.com into `~/Library/Application Support/Muskey/Models/Aligner`. The command `make aligner-model` makes it from Meta's weights and checks it against PyTorch on the CPU, the GPU and the Neural Engine. Muskey runs it on the GPU, where it stays the closest to the original. A model that an earlier version of Muskey installed keeps working, and Settings offers Update for it, which downloads the current model and replaces it. Each install writes the name of the file it came from into `source.txt` next to the model, so an install without that file, or with another name in it, counts as an earlier one.
 
 ### Saving songs
 

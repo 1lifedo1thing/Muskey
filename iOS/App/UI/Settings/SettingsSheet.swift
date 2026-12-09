@@ -370,7 +370,8 @@ private struct SettingsHiddenRow: View {
     }
 }
 
-/// A model with its size, and Download, its progress, or Remove.
+/// A model with its size, and Download, its progress, or Remove. A model installed from an earlier hosted file shows
+/// Update in place of Remove, and keeps working until the update replaces it.
 private struct SettingsModelRow: View {
     let kind: ModelKind
     let state: SongsState
@@ -425,6 +426,10 @@ private struct SettingsModelRow: View {
                 Pill(text: "Download failed", tint: Theme.redTint, textColor: Theme.redText)
                 SongsCapsuleButton(title: "Retry", tint: Theme.fill, textColor: Theme.ink) { download(store) }
                 SongsDismissButton { state.failedModels.remove(kind) }
+            } else if store.outdated(kind) {
+                SongsCapsuleButton(title: "Update", systemImage: "arrow.down", tint: Theme.honeyTint, textColor: Theme.honeyText) {
+                    download(store)
+                }
             } else if store.url(of: kind) != nil {
                 SongsCapsuleButton(title: "Remove", tint: Theme.redTint, textColor: Theme.redText) {
                     Haptics.tap()

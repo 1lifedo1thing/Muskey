@@ -429,6 +429,14 @@ final class LyricsTests: XCTestCase {
         XCTAssertNotNil(store.url(of: .lyricsTiming))
         XCTAssertTrue(AlignerModel.installed)
 
+        // An install that doesn't name the hosted file it came from was made by an earlier version, and still works.
+        XCTAssertTrue(store.outdated(.lyricsTiming))
+        XCTAssertTrue(AlignerModel.outdated)
+        try HostedModel.aligner.mark(LiveModelStore.location(of: .lyricsTiming))
+        XCTAssertFalse(store.outdated(.lyricsTiming))
+        XCTAssertFalse(AlignerModel.outdated)
+        XCTAssertFalse(store.outdated(.notes))
+
         var changes = 0
         store.onChange = { changes += 1 }
         store.remove(.notes)

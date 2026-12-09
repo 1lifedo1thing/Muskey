@@ -58,11 +58,12 @@ final class ModelDownload: NSObject, ObservableObject {
     )
 
     /// The model that reads sung words for timing lyrics, as a zipped Core ML package and the list of its characters.
-    /// `make aligner-model` converts it from facebook/omniASR-CTC-300M.
+    /// `make aligner-model` converts it from facebook/omniASR-CTC-300M-v2. A first version that an earlier Muskey
+    /// installed shows as outdated and keeps working until the update replaces it.
     static let aligner = ModelDownload(
         name: "lyrics timing model",
         hosted: .aligner,
-        installed: { AlignerModel.installed }, remove: {
+        installed: { AlignerModel.installed }, outdated: { AlignerModel.outdated }, remove: {
             AlignerModel.unload()
             try? FileManager.default.removeItem(at: AlignerModel.folder)
         }, install: { zip in try ModelDownload.installAligner(from: zip) }
@@ -70,12 +71,15 @@ final class ModelDownload: NSObject, ObservableObject {
 
     @Published private(set) var state = State.idle
     @Published private(set) var installed: Bool
+    /// The installed model came from an earlier hosted file, and the current one can replace it.
+    @Published private(set) var outdated: Bool
 
     let name: String
     let url: URL
     let size: Int
     private let sha256: String
     private let isInstalled: () -> Bool
+    private let isOutdated: () -> Bool
     private let removal: () -> Void
     private let installation: @Sendable (URL) throws -> Void
 
@@ -83,20 +87,25 @@ final class ModelDownload: NSObject, ObservableObject {
     private var progress: NSKeyValueObservation?
     var log = EchoLog(category: "ModelDownload")
 
-    private init(name: String, hosted: HostedModel, installed: @escaping () -> Bool, remove: @escaping () -> Void,
-                 install: @escaping @Sendable (URL) throws -> Void)
+    private init(name: String, hosted: HostedModel, installed: @escaping () -> Bool, outdated: @escaping () -> Bool = { false },
+                 remove: @escaping () -> Void, install: @escaping @Sendable (URL) throws -> Void)
     {
         self.name = name
         url = hosted.url
         sha256 = hosted.sha256
         size = hosted.size
         isInstalled = installed
+        isOutdated = outdated
         removal = remove
         installation = install
         self.installed = installed()
+        self.outdated = outdated()
     }
 
-    func refresh() { installed = isInstalled() }
+    func refresh() {
+        installed = isInstalled()
+        outdated = isOutdated()
+    }
 
     func start() {
         guard task == nil else { return }
@@ -278,6 +287,7 @@ final class ModelDownload: NSObject, ObservableObject {
         for file in ["labels.json", "NOTICE.txt"] {
             try FileManager.default.moveItem(at: unpacked.appending(path: file), to: ready.appending(path: file))
         }
+        try HostedModel.aligner.mark(ready)
         try place(ready, at: AlignerModel.folder)
     }
 

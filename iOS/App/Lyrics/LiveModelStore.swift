@@ -54,6 +54,12 @@ final class LiveModelStore: NSObject, ModelStore {
         model.requiredFiles.allSatisfy { FileManager.default.fileExists(atPath: location(of: model).appending(path: $0).path) }
     }
 
+    /// A model installed from an earlier hosted file than the one this version downloads. Only the lyrics timing
+    /// model has had a second file so far, so only its installs record which file they came from.
+    nonisolated static func isOutdated(_ model: ModelKind) -> Bool {
+        model == .lyricsTiming && isInstalled(model) && !model.hosted.isSource(of: location(of: model))
+    }
+
     /// Called by the app delegate when iOS wakes the app for the events of the background session.
     static var backgroundEventsDone: (() -> Void)?
     static let sessionIdentifier = "com.lowtechguys.Muskey.models"
@@ -100,8 +106,12 @@ final class LiveModelStore: NSObject, ModelStore {
 
     func url(of model: ModelKind) -> URL? { Self.isInstalled(model) ? Self.location(of: model) : nil }
 
+    func outdated(_ model: ModelKind) -> Bool { Self.isOutdated(model) }
+
+    /// Downloads and installs the model, or the current one in place of an outdated install, which keeps working until
+    /// the new one replaces it.
     func download(_ model: ModelKind) async throws {
-        if Self.isInstalled(model) { return }
+        if Self.isInstalled(model), !Self.isOutdated(model) { return }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             waiting[model, default: []].append(continuation)
             guard tasks[model] == nil else { return }
@@ -198,6 +208,7 @@ final class LiveModelStore: NSObject, ModelStore {
             for name in ["labels.json", "NOTICE.txt"] where FileManager.default.fileExists(atPath: unpacked.appending(path: "Aligner/\(name)").path) {
                 try FileManager.default.moveItem(at: unpacked.appending(path: "Aligner/\(name)"), to: ready.appending(path: name))
             }
+            try model.hosted.mark(ready)
             result = ready
         case .notes:
             for part in 1 ... 4 {

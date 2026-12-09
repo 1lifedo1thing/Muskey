@@ -1578,7 +1578,8 @@ private struct MiniMenuBar: View {
     }
 }
 
-/// A model that Muskey downloads on demand: whether it is on the Mac, the download with its progress, and Remove.
+/// A model that Muskey downloads on demand: whether it is on the Mac, the download with its progress, and Remove. A
+/// model installed from an earlier hosted file offers Update, and keeps working until the update replaces it.
 private struct ModelRow: View {
     let title: String
     @ObservedObject var download: ModelDownload
@@ -1600,14 +1601,20 @@ private struct ModelRow: View {
                     Button("Retry") { download.start() }
                 case .idle where download.installed:
                     Pill(text: "Installed", color: .green)
+                    if download.outdated {
+                        Button("Update (\(size))") { download.start() }
+                    }
                     Button("Remove") { download.remove() }
                 case .idle:
                     Pill(text: "Not installed", color: .secondary)
-                    Button(download.size >= 1_000_000_000 ? String(format: "Download (%.1f GB)", Double(download.size) / 1e9)
-                        : "Download (\(Int((Double(download.size) / 1e6).rounded())) MB)") { download.start() }
+                    Button("Download (\(size))") { download.start() }
                 }
             }
         }
+    }
+
+    private var size: String {
+        download.size >= 1_000_000_000 ? String(format: "%.1f GB", Double(download.size) / 1e9) : "\(Int((Double(download.size) / 1e6).rounded())) MB"
     }
 }
 

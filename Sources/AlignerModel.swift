@@ -20,10 +20,13 @@ extension LyricsReading {
     }
 }
 
-/// The speech model that reads sung words for timing lyrics: Meta's omniASR CTC model of 300 million weights
-/// (Apache-2.0), which writes the characters of over 1600 languages, as a Core ML package next to the list of its
-/// characters. `make aligner-model` converts it and checks it against the original on each kind of processor. It
-/// runs on the GPU, where its letters stay the closest to the original's.
+/// The speech model that reads sung words for timing lyrics: the second version of Meta's omniASR CTC model of 300
+/// million weights (Apache-2.0), which writes the characters of over 1600 languages, as a Core ML package next to the
+/// list of its characters. `make aligner-model` converts it and checks it against the original on each kind of
+/// processor. It runs on the GPU, where its letters stay the closest to the original's.
+///
+/// A first version installed by an earlier Muskey works the same way, with a list of characters that has no capitals
+/// and less punctuation, and keeps timing lyrics until the second one replaces it.
 enum AlignerModel {
     static let rate = 16000.0
     /// The model reads 30 seconds at a time.
@@ -47,6 +50,9 @@ enum AlignerModel {
     static var installed: Bool {
         ["Aligner.mlmodelc", "labels.json"].allSatisfy { FileManager.default.fileExists(atPath: folder.appending(path: $0).path) }
     }
+
+    /// The installed model came from an earlier hosted file than the one this version downloads.
+    static var outdated: Bool { installed && !HostedModel.aligner.isSource(of: folder) }
 
     private nonisolated(unsafe) static var loaded: Reader?
     private static let loading = NSLock()

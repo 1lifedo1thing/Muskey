@@ -301,7 +301,7 @@ enum ModelKind: String, CaseIterable, Codable, Sendable, Identifiable {
     var size: Int64 {
         switch self {
         case .instruments: 328_096_464
-        case .lyricsTiming: 288_929_379
+        case .lyricsTiming: 289_322_828
         case .winds: 82_776_494
         case .notes: 33_437_377
         }
@@ -313,6 +313,8 @@ enum ModelKind: String, CaseIterable, Codable, Sendable, Identifiable {
 protocol ModelStore: AnyObject {
     /// Folder or file of a downloaded model, nil when it isn't downloaded.
     func url(of model: ModelKind) -> URL?
+    /// The downloaded model came from an earlier hosted file. It still works, and a download replaces it.
+    func outdated(_ model: ModelKind) -> Bool
     /// Progress 0…1 of the models that download now.
     var downloading: [ModelKind: Double] { get }
     func download(_ model: ModelKind) async throws

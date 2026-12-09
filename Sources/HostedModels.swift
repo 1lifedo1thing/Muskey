@@ -27,7 +27,22 @@ struct HostedModel: Sendable {
                                      sha256: "947abc9d1caf6932dcd7ed051745644d79497183ffd95ed6195b122f67276756", size: 33_437_377)
 
     /// The model that reads sung words for timing lyrics, as a zipped Core ML package and the list of its characters.
-    /// `make aligner-model` converts it from facebook/omniASR-CTC-300M.
-    static let aligner = HostedModel(url: URL(string: "https://files.lowtechguys.com/muskey/models/Aligner-omniASR-CTC-300M.zip")!,
-                                     sha256: "ac127fe80626bc4bb4cf8f0bcae3052845b5789d9665c7e53b22443851612ef4", size: 288_929_379)
+    /// `make aligner-model` converts it from facebook/omniASR-CTC-300M-v2. Earlier versions of Muskey download the
+    /// first version, Aligner-omniASR-CTC-300M.zip, which stays hosted for them.
+    static let aligner = HostedModel(url: URL(string: "https://files.lowtechguys.com/muskey/models/Aligner-omniASR-CTC-300M-v2.zip")!,
+                                     sha256: "0afa9dee4aeaed4359ae7234cd9033dd7794d3d07aaad8e84c0455538b308394", size: 289_322_828)
+
+    /// The file that an install writes next to the model, with the name of the hosted file that the model came from.
+    /// A model installed from an earlier file, or before installs wrote this, can then be offered as an update.
+    static let sourceFile = "source.txt"
+
+    /// Records next to an installed model that it came from this file.
+    func mark(_ folder: URL) throws {
+        try Data(url.lastPathComponent.utf8).write(to: folder.appending(path: Self.sourceFile))
+    }
+
+    /// Whether the model in `folder` came from this file.
+    func isSource(of folder: URL) -> Bool {
+        (try? String(contentsOf: folder.appending(path: Self.sourceFile), encoding: .utf8)) == url.lastPathComponent
+    }
 }

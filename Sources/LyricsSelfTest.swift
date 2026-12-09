@@ -34,6 +34,18 @@ enum LyricsSelfTest {
         let unknown = LyricsCoverage.complete([0 ... 195], duration: nil)
         report(whole && !gap && !unknown, "coverage whole   \(whole), with a gap \(gap), no duration \(unknown)")
 
+        // A lyrics timing model that an earlier version installed has no record of its hosted file, or names an
+        // earlier one, and Settings offers an update for it. One installed from the current file doesn't.
+        let model = FileManager.default.temporaryDirectory.appending(path: "muskey-selftest-aligner-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
+        let unmarked = HostedModel.aligner.isSource(of: model)
+        try? Data("Aligner-omniASR-CTC-300M.zip".utf8).write(to: model.appending(path: HostedModel.sourceFile))
+        let earlier = HostedModel.aligner.isSource(of: model)
+        try? HostedModel.aligner.mark(model)
+        let current = HostedModel.aligner.isSource(of: model)
+        try? FileManager.default.removeItem(at: model)
+        report(!unmarked && !earlier && current, "model source     unmarked \(unmarked), earlier file \(earlier), current file \(current) (want false, false, true)")
+
         // 41 seconds of the whole mix: 16 seconds of silence (a part transcribed earlier), then a tone. Only the
         // three clips with the tone reach Whisper, and the 40 seconds cut into clips count as heard.
         let recorder = Recorder()

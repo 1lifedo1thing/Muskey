@@ -554,8 +554,14 @@ final class MockModels: ModelStore {
         }
         return held
     }()
+    /// `--outdated-models=lyricsTiming` shows those models as installed from an earlier file, for screenshots.
+    private var old: Set<ModelKind> = {
+        guard let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--outdated-models=") }) else { return [] }
+        return Set(arg.dropFirst(18).split(separator: ",").compactMap { ModelKind(rawValue: String($0)) })
+    }()
     var onChange: (() -> Void)?
     func url(of model: ModelKind) -> URL? { present.contains(model) ? URL(fileURLWithPath: "/mock/\(model.rawValue)") : nil }
+    func outdated(_ model: ModelKind) -> Bool { present.contains(model) && old.contains(model) }
     func download(_ model: ModelKind) async throws {
         for i in 0 ... 10 {
             downloading[model] = Double(i) / 10
@@ -569,6 +575,7 @@ final class MockModels: ModelStore {
         }
         downloading[model] = nil
         present.insert(model)
+        old.remove(model)
         onChange?()
     }
 
