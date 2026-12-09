@@ -720,10 +720,11 @@ final class SongsQueueTests: SongsFaceTestCase {
         launch("library")
         let first = reveal(app.buttons["queue.Northbound"])
         let last = app.buttons["queue.Glass Orchard"]
-        // A row dropped on the middle of the last row lands before or after it at random, so the drop is near the
-        // bottom of the last row.
+        // The list lifts the row a while after the long press starts, later still on a busy Mac, and the part of the
+        // drag before the lift doesn't move the row. So the press is long, and the drop is near the bottom of the
+        // last row, well past its middle.
         let center = CGVector(dx: 0.5, dy: 0.5)
-        first.coordinate(withNormalizedOffset: center).press(forDuration: 0.8,
+        first.coordinate(withNormalizedOffset: center).press(forDuration: 1.5,
             thenDragTo: last.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)),
             withVelocity: .slow, thenHoldForDuration: 0.4)
         waitForProbe("queue=Wireless,Glass Orchard,Northbound|")
