@@ -34,17 +34,23 @@ enum StemsPack {
     static func isPacked(_ url: URL) -> Bool { starts(url, with: magic) }
     static func isStems(_ url: URL) -> Bool { starts(url, with: stemsMagic) }
 
-    /// The channels and frames that a stems file's header gives.
-    private static func layout(_ header: UnsafeRawBufferPointer) -> (planes: Int, frames: Int) {
-        (Int(header.loadUnaligned(fromByteOffset: 24, as: UInt32.self)), Int(header.loadUnaligned(fromByteOffset: 16, as: UInt64.self)))
+    /// The channels and frames that a stems file's header gives, or nil for numbers that no song has, as in a header
+    /// that arrived garbled, which would overflow the sizes counted from them.
+    private static func layout(_ header: UnsafeRawBufferPointer) -> (planes: Int, frames: Int)? {
+        let planes = Int(header.loadUnaligned(fromByteOffset: 24, as: UInt32.self))
+        guard let frames = Int(exactly: header.loadUnaligned(fromByteOffset: 16, as: UInt64.self)),
+              planes > 0, planes <= 64, frames > 0, frames <= Int(UInt32.max)
+        else { return nil }
+        return (planes, frames)
     }
 
     /// Packs the stems file at `source` into `target`.
     static func pack(_ source: URL, to target: URL, bitrate: Int = bitrate) throws {
         let data = try Data(contentsOf: source, options: .alwaysMapped)
         guard data.count >= stemsHeaderSize, Array(data.prefix(8)) == stemsMagic else { throw Failure(message: "Not a stems file") }
-        let (planes, frames) = data.withUnsafeBytes { layout(UnsafeRawBufferPointer(rebasing: $0[0 ..< stemsHeaderSize])) }
-        guard planes > 0, planes % 2 == 0, frames > 0, data.count == stemsHeaderSize + planes * frames * 2 else {
+        guard case let (planes, frames)? = data.withUnsafeBytes({ layout(UnsafeRawBufferPointer(rebasing: $0[0 ..< stemsHeaderSize])) }),
+              planes % 2 == 0, data.count == stemsHeaderSize + planes * frames * 2
+        else {
             throw Failure(message: "The stems are cut short")
         }
         let stems = planes / 2
@@ -87,9 +93,8 @@ enum StemsPack {
             throw Failure(message: "The packed stems are cut short")
         }
         let header = data.subdata(in: start ..< start + stemsHeaderSize)
-        let (planes, frames) = header.withUnsafeBytes { layout($0) }
         let stems = data.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: start + stemsHeaderSize, as: UInt32.self))) }
-        guard planes > 0, frames > 0, stems * 2 == planes, Array(header.prefix(8)) == stemsMagic else {
+        guard case let (planes, frames)? = header.withUnsafeBytes({ layout($0) }), stems * 2 == planes, Array(header.prefix(8)) == stemsMagic else {
             throw Failure(message: "The packed stems have no header")
         }
 
@@ -100,8 +105,8 @@ enum StemsPack {
         var at = start + stemsHeaderSize + 4
         for stem in 0 ..< stems {
             guard at + 8 <= data.count else { throw Failure(message: "The packed stems are cut short") }
-            let length = Int(data.withUnsafeBytes { UInt64(littleEndian: $0.loadUnaligned(fromByteOffset: at, as: UInt64.self)) })
-            guard length > 0, at + 8 + length <= data.count else { throw Failure(message: "The packed stems are cut short") }
+            let length = Int(exactly: data.withUnsafeBytes { UInt64(littleEndian: $0.loadUnaligned(fromByteOffset: at, as: UInt64.self)) }) ?? -1
+            guard length > 0, length <= data.count - at - 8 else { throw Failure(message: "The packed stems are cut short") }
             let file = folder.appendingPathComponent("\(stem).m4a")
             try data.subdata(in: at + 8 ..< at + 8 + length).write(to: file)
             files.append(file)
