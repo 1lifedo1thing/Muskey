@@ -510,7 +510,12 @@ private struct SkipGlyph: View {
             .opacity(gone ? 0 : 1)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-            .onAppear { withAnimation(.easeOut(duration: 0.4).delay(0.3)) { gone = true } }
+            // A delayed animation started in onAppear changed the opacity at once, so the glyph never showed. The fade
+            // waits in a task instead.
+            .task {
+                try? await Task.sleep(for: .milliseconds(300))
+                withAnimation(.easeOut(duration: 0.4)) { gone = true }
+            }
     }
 }
 
