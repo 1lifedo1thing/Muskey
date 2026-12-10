@@ -513,9 +513,12 @@ private struct PairingCode: View {
     }
 }
 
-/// The folder that the iPhone app syncs with its Muskey folder, drawn like a row of the music folders.
+/// The folder that the iPhone app syncs with its Muskey folder, drawn like a row of the music folders. A folder that
+/// the sync can't reach shows a red pill: the sync with the iPhone stops until it is back.
 private struct SyncedFolder: View {
     @ObservedObject var prefs: Preferences
+    /// Why the sync can't reach the folder now, or nil while it can.
+    @State private var problem: String?
 
     var body: some View {
         if let path = prefs.remoteSyncFolder {
@@ -532,6 +535,7 @@ private struct SyncedFolder: View {
                         .truncationMode(.middle)
                 }
                 Spacer(minLength: 8)
+                if let problem { Pill(text: problem, color: .red) }
                 Button {
                     prefs.remoteSyncFolder = nil
                 } label: {
@@ -543,6 +547,11 @@ private struct SyncedFolder: View {
                 }
                 .buttonStyle(.plain)
                 .help("Stop syncing the folder")
+            }
+            // Off the main thread, since a folder on a network disk can take seconds to answer. Listing it also asks
+            // macOS for access to a protected folder while someone is at the Mac, instead of during a sync.
+            .task(id: path) {
+                problem = await Task.detached(priority: .utility) { Self.problem(path) }.value
             }
         } else {
             Text("No folder").foregroundStyle(.secondary)
@@ -563,6 +572,12 @@ private struct SyncedFolder: View {
         panel.message = "Folder that syncs with Muskey on iPhone"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         prefs.remoteSyncFolder = url.path
+    }
+
+    nonisolated private static func problem(_ path: String) -> String? {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue else { return "Not found" }
+        return (try? FileManager.default.contentsOfDirectory(atPath: path)) == nil ? "No access" : nil
     }
 }
 
@@ -1596,6 +1611,12 @@ private struct ModelRow: View {
                 case .installing:
                     ProgressView().controlSize(.small)
                     Pill(text: "Installing", color: .secondary)
+                case .failed where download.installed:
+                    // The update failed, and the model that was installed before still works.
+                    Pill(text: "Installed", color: .green)
+                    Pill(text: "Update failed", color: .red)
+                    Button("Retry") { download.start() }
+                    Button("Remove") { download.remove() }
                 case .failed:
                     Pill(text: "Download failed", color: .red)
                     Button("Retry") { download.start() }

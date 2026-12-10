@@ -154,6 +154,8 @@ final class ModelDownload: NSObject, ObservableObject {
     func remove() {
         removal()
         refresh()
+        // Remove after a failed update shows the model as not installed, not as a download that failed.
+        if state == .failed { state = .idle }
     }
 
     private func fail(_ reason: String) {
