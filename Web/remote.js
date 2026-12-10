@@ -457,10 +457,12 @@
             return songsEmpty(error.message);
         }
         const list = $("songs");
+        drawAnalyze();
         if (!songs.length) return songsEmpty("Play a song in Muskey to list it here");
         list.replaceChildren(...songs.map((item) => {
             const row = document.createElement("button");
             row.className = "row song-row";
+            row.dataset.id = item.id;
             const texts = document.createElement("div");
             texts.className = "grow";
             const title = document.createElement("div");
@@ -472,14 +474,104 @@
             texts.append(title, artist);
             const pills = document.createElement("div");
             pills.className = "pills";
-            const key = parseKey(item.key);
-            if (key) pills.append(pill(keyName(key)));
+            drawSongKey(pills, item);
             const chevron = icon("chevron.right");
             chevron.classList.add("chevron");
             row.append(cover(item.cover ? `/api/cover/${item.id}` : null), texts, pills, chevron);
             row.onclick = () => playSong(item, row);
             return row;
         }));
+    }
+
+    // MARK: Analyze
+
+    /** Analyze in the heading of Recent songs: the run that asks the Mac for keys one song at a time. */
+    let analyzeRun = null;
+    /** Songs that a run asked about, which aren't asked again while the page is open, even without a key. */
+    const keysAsked = new Set();
+    const keyMissing = (item) => !parseKey(item.key) && !keysAsked.has(item.id);
+
+    /** The key pill of a recent song, a faint dot while it has none, or a spinner while Analyze reads it. */
+    function drawSongKey(pills, item, fresh = false) {
+        const key = parseKey(item.key);
+        if (key) {
+            pills.replaceChildren(pill(keyName(key), fresh ? "fresh" : ""));
+            return;
+        }
+        if (keysAsked.has(item.id) && analyzeRun?.reading !== item.id) return pills.replaceChildren();
+        const mark = document.createElement("span");
+        mark.className = analyzeRun?.reading === item.id ? "key-reading" : "key-waiting";
+        mark.setAttribute("role", "img");
+        mark.setAttribute("aria-label", "Key not found yet");
+        pills.replaceChildren(mark);
+    }
+
+    function redrawSongKey(item, fresh = false) {
+        const pills = $("songs").querySelector(`[data-id="${CSS.escape(item.id)}"] .pills`);
+        if (pills) drawSongKey(pills, item, fresh);
+    }
+
+    /** Analyze shows while a recent song has no key, and turns into "3 of 12" with a ✕ while it runs. */
+    function drawAnalyze() {
+        const button = $("songs-analyze");
+        if (analyzeRun) {
+            const fill = document.createElement("span");
+            fill.className = "fill";
+            fill.style.width = `${(analyzeRun.done / Math.max(analyzeRun.total, 1)) * 100}%`;
+            const text = document.createElement("span");
+            text.className = "text";
+            text.textContent = `${analyzeRun.done} of ${analyzeRun.total}`;
+            button.replaceChildren(fill, text, icon("xmark"));
+            button.setAttribute("aria-label", "Stop analysis");
+            button.hidden = false;
+            return;
+        }
+        button.replaceChildren("Analyze");
+        button.setAttribute("aria-label", "Analyze keys");
+        button.hidden = !songs.some(keyMissing);
+    }
+
+    $("songs-analyze").onclick = () => {
+        if (analyzeRun) {
+            analyzeRun.stopped = true;
+            const reading = songs.find((item) => item.id === analyzeRun.reading);
+            analyzeRun = null;
+            if (reading) redrawSongKey(reading);
+            return drawAnalyze();
+        }
+        analyzeSongs();
+    };
+
+    /** Asks the Mac for the key of each recent song without one, one at a time; the Mac listens to a song it has no key for. */
+    async function analyzeSongs() {
+        const run = { total: songs.filter(keyMissing).length, done: 0, reading: null, stopped: false };
+        analyzeRun = run;
+        drawAnalyze();
+        for (;;) {
+            const item = songs.find(keyMissing);
+            if (!item || run.stopped) break;
+            // Recents can list more songs while the run goes on.
+            run.total = run.done + songs.filter(keyMissing).length;
+            run.reading = item.id;
+            redrawSongKey(item);
+            drawAnalyze();
+            try {
+                const found = await api("/api/key", { song: item.id }, 60000);
+                item.key = found.key ?? item.key;
+                item.bpm = item.bpm ?? found.bpm;
+            } catch (error) {
+                // A Mac that went away ends the run; a song that is no longer there is left without a key.
+                if (error.message === UNREACHABLE) break;
+            }
+            keysAsked.add(item.id);
+            if (run.stopped) return redrawSongKey(item, true);
+            run.reading = null;
+            run.done += 1;
+            redrawSongKey(item, true);
+            drawAnalyze();
+        }
+        if (analyzeRun === run) analyzeRun = null;
+        drawAnalyze();
     }
 
     /** Recents without songs: a line that says why. */

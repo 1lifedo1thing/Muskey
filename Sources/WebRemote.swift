@@ -746,11 +746,12 @@ struct WebNotes: Encodable {
             guard let path else { return .text("Send the song", status: 404) }
             return json(WebJob(await MainActor.run { CLIService.shared.work(work, path: path) }))
         case "api/key" where request.method == "POST" && parts.count == 2:
-            // Analyze on the iPhone: the key and tempo of a song of the folders, by its id in the listing.
+            // Analyze on the iPhone and the web remote: the key and tempo of a song of the folders or of Recents, by its id
+            // in the listing.
             guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let song = body["song"] else {
                 return .text("No song", status: 400)
             }
-            guard let path = await shared.libraryFile(song) else { return .text("No such song", status: 404) }
+            guard let path = await shared.file(of: song) else { return .text("No such song", status: 404) }
             let found = await WebLibrary.shared.key(of: path) { songs in await MainActor.run { shared.known(songs) } }
             return json(WebKey(key: found.key, bpm: found.bpm))
         case "api/job" where reads:
@@ -1112,9 +1113,13 @@ struct WebNotes: Encodable {
     }
 
     private func songs() async -> [(song: WebSong, item: QueueItem)] {
-        await recents().filter { $0.folder != $0.url }.map { item in
-            (WebSong(id: Self.id(item.url), title: item.title, artist: item.artist, key: item.key?.code, bpm: item.bpm, duration: item.duration,
-                     cover: item.artwork != nil), item)
+        let items = await recents().filter { $0.folder != $0.url }
+        // Songs that played too briefly for a key get the one that Analyze found since.
+        let found = await WebLibrary.shared.analysedKeys(items.filter { $0.key == nil }.compactMap { $0.file?.path })
+        return items.map { item in
+            let analysed = item.key == nil ? item.file.flatMap { found[$0.path] } : nil
+            return (WebSong(id: Self.id(item.url), title: item.title, artist: item.artist, key: item.key?.code ?? analysed?.key,
+                            bpm: item.bpm ?? analysed?.bpm, duration: item.duration, cover: item.artwork != nil), item)
         }
     }
 

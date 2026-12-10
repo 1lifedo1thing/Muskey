@@ -278,8 +278,25 @@ actor WebLibrary {
         save()
     }
 
-    /// The key and tempo of one song of the folders, for Analyze on the iPhone: the ones that Muskey heard or a short
-    /// listen found before, or else a short listen now, ahead of the listens that run in the background.
+    /// Keys that Analyze found for songs outside the folders, such as Recents songs that played too briefly for a key,
+    /// until Muskey quits.
+    private var listened: [String: (key: String?, bpm: Double?)] = [:]
+
+    /// The keys that Analyze found for these files, so Recents lists them.
+    func analysedKeys(_ paths: [String]) -> [String: (key: String?, bpm: Double?)] {
+        var keys: [String: (key: String?, bpm: Double?)] = [:]
+        for path in paths {
+            if let found = listened[path] {
+                keys[path] = found
+            } else if let tag = tags[path], tag.analysed, tag.key != nil {
+                keys[path] = (tag.key, tag.bpm)
+            }
+        }
+        return keys
+    }
+
+    /// The key and tempo of one song, for Analyze on the iPhone and the web remote: the ones that Muskey heard or a
+    /// short listen found before, or else a short listen now, ahead of the listens that run in the background.
     func key(of path: String, known: @Sendable ([[String?]]) async -> [KnownSong?]) async -> (key: String?, bpm: Double?) {
         load()
         let url = URL(fileURLWithPath: path)
@@ -287,7 +304,9 @@ actor WebLibrary {
         let names: [String?] = [tag?.title ?? SongName.title(url.deletingPathExtension().lastPathComponent), tag?.artist, tag?.album]
         if let heard = await known([names]).first ?? nil, let key = heard.key { return (key, heard.bpm ?? tag?.bpm) }
         if let tag, tag.analysed { return (tag.key, tag.bpm) }
+        if let found = listened[path] { return found }
         let found = await QueueItem.analyse(url, duration: (tag?.duration ?? 0) > 0 ? tag?.duration : nil)
+        listened[path] = (found.key?.code, found.bpm)
         // The tags may have been read again while the listen ran, or not at all yet: the background listen keeps it then.
         if var current = tags[path], current.hash == tag?.hash {
             current.key = found.key?.code
