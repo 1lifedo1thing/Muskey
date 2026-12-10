@@ -95,8 +95,12 @@ enum MockServices {
                  title: title, artist: artist, album: album, trackNumber: n, discNumber: 1, duration: 180 + Double(n * 17 % 60), size: 6_400_000,
                  key: key, bpm: bpm)
         }
+        // `--long-titles` gives the first song a title and an artist too long for one line, which scroll.
+        let long = ProcessInfo.processInfo.arguments.contains("--long-titles")
         return [
-            song(1, "Paper Lanterns", "Ada Vale", "Low Tide", "E", 96),
+            long
+                ? song(1, "Paper Lanterns on the Water (Live at the Harbour Hall, Remastered)", "Ada Vale and the Night Ferry Orchestra", "Low Tide", "E", 96)
+                : song(1, "Paper Lanterns", "Ada Vale", "Low Tide", "E", 96),
             song(2, "Salt and Cedar", "Ada Vale", "Low Tide", "C#m", 104),
             song(3, "Northbound", "Ada Vale", "Low Tide", "A", 120),
             song(4, "Glass Orchard", "Ada Vale", "Low Tide", "F#m", 88),

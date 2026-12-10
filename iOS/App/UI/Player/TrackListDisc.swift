@@ -180,14 +180,18 @@ struct TrackListDisc: View {
         let total = list.songs.reduce(0) { $0 + max(0, $1.duration) }
         return HStack(alignment: .lastTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(list.name)
-                    .font(Theme.font(17, .heavy))
-                    .foregroundStyle(Theme.ink)
-                    .accessibilityIdentifier("tracksName")
+                Marquee {
+                    Text(list.name)
+                        .font(Theme.font(17, .heavy))
+                        .foregroundStyle(Theme.ink)
+                }
+                .accessibilityIdentifier("tracksName")
                 if let artist = list.artist {
-                    Text(artist)
-                        .font(Theme.font(13, .semibold))
-                        .foregroundStyle(Theme.muted.opacity(0.85))
+                    Marquee {
+                        Text(artist)
+                            .font(Theme.font(13, .semibold))
+                            .foregroundStyle(Theme.muted.opacity(0.85))
+                    }
                 }
             }
             .lineLimit(1)
@@ -214,13 +218,17 @@ struct TrackListDisc: View {
                     .frame(width: numbers, alignment: .leading)
                 VStack(alignment: .leading, spacing: 1) {
                     // One size for every row, so a title never wraps differently when it becomes the one that plays.
-                    Text(song.title)
-                        .font(Theme.font(15, current ? .heavy : .semibold))
-                        .foregroundStyle(current ? Theme.honeyText : Theme.ink.opacity(0.86))
+                    Marquee {
+                        Text(song.title)
+                            .font(Theme.font(15, current ? .heavy : .semibold))
+                            .foregroundStyle(current ? Theme.honeyText : Theme.ink.opacity(0.86))
+                    }
                     if artist {
-                        Text(song.artist)
-                            .font(Theme.font(12, .medium))
-                            .foregroundStyle(Theme.muted.opacity(CoverVeil.mutedOpacity))
+                        Marquee {
+                            Text(song.artist)
+                                .font(Theme.font(12, .medium))
+                                .foregroundStyle(Theme.muted.opacity(CoverVeil.mutedOpacity))
+                        }
                     }
                 }
                 .lineLimit(1)

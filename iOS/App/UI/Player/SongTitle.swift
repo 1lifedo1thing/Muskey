@@ -58,15 +58,20 @@ struct SongTitle: View {
     private func names(title: String, artist: String?) -> some View {
         let large = place == .below
         let lyrics = large && model.discFace == .lyrics
+        // A title or an artist too long for the width scrolls, so it can be read whole.
         return VStack(spacing: 2) {
-            Text(title)
-                .font(Theme.font(lyrics ? lyricsSize : large ? largeSize : barSize, large ? .heavy : .bold))
-                .tracking(large ? -0.26 : 0)
-                .foregroundStyle(Theme.ink)
+            Marquee {
+                Text(title)
+                    .font(Theme.font(lyrics ? lyricsSize : large ? largeSize : barSize, large ? .heavy : .bold))
+                    .tracking(large ? -0.26 : 0)
+                    .foregroundStyle(Theme.ink)
+            }
             if let artist, !artist.isEmpty {
-                Text(artist)
-                    .font(Theme.font(lyrics ? lyricsArtist : large ? largeArtist : barArtist, large ? .semibold : .medium))
-                    .foregroundStyle(Theme.muted.opacity(0.8))
+                Marquee {
+                    Text(artist)
+                        .font(Theme.font(lyrics ? lyricsArtist : large ? largeArtist : barArtist, large ? .semibold : .medium))
+                        .foregroundStyle(Theme.muted.opacity(0.8))
+                }
             }
         }
         .lineLimit(1)

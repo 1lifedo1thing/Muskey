@@ -345,10 +345,11 @@ private struct CoverTitle: View {
                 .lineLimit(3)
                 .multilineTextAlignment(.center)
             if let artist, !artist.isEmpty {
-                Text(artist)
-                    .font(Theme.font(min(16, size * 0.06), .semibold))
-                    .lineLimit(1)
-                    .opacity(0.8)
+                Marquee {
+                    Text(artist)
+                        .font(Theme.font(min(16, size * 0.06), .semibold))
+                }
+                .opacity(0.8)
             }
         }
         .foregroundStyle(.white)

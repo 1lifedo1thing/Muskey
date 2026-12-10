@@ -228,18 +228,24 @@ private struct SongsLinkEntryRow: View {
                         SongsLinkCover(address: entry.cover)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.title)
+                        let title = Text(entry.title)
                             .font(Theme.font(16, .semibold))
                             .foregroundStyle(failed ? Theme.failedText : Theme.ink)
-                            .lineLimit(number == nil ? 2 : 1)
+                        // A song of an album has one line, where a title too long for the width scrolls.
+                        if number == nil {
+                            title.lineLimit(2)
+                        } else {
+                            Marquee { title }
+                        }
                         if failed {
                             Pill(text: SongsFailure.downloadFailed.text, tint: Theme.redTint, textColor: Theme.redText)
                                 .accessibilityIdentifier("link-failure")
                         } else if let artist = entry.artist, !artist.isEmpty {
-                            Text(artist)
-                                .font(Theme.font(14))
-                                .foregroundStyle(Theme.muted.opacity(0.8))
-                                .lineLimit(1)
+                            Marquee {
+                                Text(artist)
+                                    .font(Theme.font(14))
+                                    .foregroundStyle(Theme.muted.opacity(0.8))
+                            }
                         }
                     }
                     Spacer(minLength: 6)
@@ -301,10 +307,11 @@ private struct SongsLinkListHeader: View {
                         Pill(text: album.failure, tint: Theme.redTint, textColor: Theme.redText)
                             .accessibilityIdentifier("link-album-failure")
                     } else if let artist = details.artist, !artist.isEmpty {
-                        Text(artist)
-                            .font(Theme.font(14))
-                            .foregroundStyle(Theme.muted.opacity(0.8))
-                            .lineLimit(1)
+                        Marquee {
+                            Text(artist)
+                                .font(Theme.font(14))
+                                .foregroundStyle(Theme.muted.opacity(0.8))
+                        }
                     }
                     Pill(text: count).accessibilityIdentifier("link-count")
                 }

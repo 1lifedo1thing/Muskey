@@ -356,10 +356,11 @@ struct SongsOpenAlbumHeader: View {
             state.playArtist(album.artist)
         } label: {
             HStack(spacing: 6) {
-                Text(album.artist)
-                    .font(Theme.font(13, .semibold))
-                    .foregroundStyle(Theme.muted.opacity(0.8))
-                    .lineLimit(1)
+                Marquee {
+                    Text(album.artist)
+                        .font(Theme.font(13, .semibold))
+                        .foregroundStyle(Theme.muted.opacity(0.8))
+                }
                 Image(systemName: "play.fill")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(Theme.ink)

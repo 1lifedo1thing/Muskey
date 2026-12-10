@@ -111,10 +111,11 @@ struct SongsRow: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    Text(song.title)
-                        .font(Theme.font(16, .semibold))
-                        .foregroundStyle(Theme.ink)
-                        .lineLimit(1)
+                    Marquee {
+                        Text(song.title)
+                            .font(Theme.font(16, .semibold))
+                            .foregroundStyle(Theme.ink)
+                    }
                     badge
                 }
                 .opacity(dim)
@@ -123,11 +124,12 @@ struct SongsRow: View {
                     Pill(text: failure.text, tint: Theme.redTint, textColor: Theme.redText)
                         .accessibilityIdentifier("row-failure")
                 } else if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(Theme.font(14))
-                        .foregroundStyle(Theme.muted.opacity(0.8))
-                        .lineLimit(1)
-                        .opacity(dim)
+                    Marquee {
+                        Text(subtitle)
+                            .font(Theme.font(14))
+                            .foregroundStyle(Theme.muted.opacity(0.8))
+                    }
+                    .opacity(dim)
                 }
             }
             Spacer(minLength: 6)

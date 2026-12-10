@@ -1177,16 +1177,22 @@ private struct SleeveFlowTitle: View, Equatable {
         let glow = below ? Theme.background : Color.black
         VStack(alignment: alignment, spacing: below ? 1 : 3) {
             // The album's name is set in the plain system face, at its heaviest weight and semi-condensed, like the type on a sleeve.
-            Text(title)
+            let name = Text(title)
                 .font(.system(size: below ? 26 : 34, weight: .black).width(Self.semiCondensed))
                 .foregroundStyle(below ? Theme.ink : .white)
-                .lineLimit(below ? 1 : 2)
+            // On one line under the cover, a name too long for the width scrolls. Over the cover it takes two lines.
+            if below {
+                Marquee { name }
+            } else {
+                name.lineLimit(2)
+            }
             let artist = SleeveArtistStyle.current
-            Text(artist.text(subtitle))
-                .font(artist.font(below ? 17 : 20))
-                .tracking(artist.tracking)
-                .foregroundStyle(below ? Theme.muted : .white.opacity(0.85))
-                .lineLimit(1)
+            Marquee {
+                Text(artist.text(subtitle))
+                    .font(artist.font(below ? 17 : 20))
+                    .tracking(artist.tracking)
+                    .foregroundStyle(below ? Theme.muted : .white.opacity(0.85))
+            }
         }
         .multilineTextAlignment(text)
         .minimumScaleFactor(0.8)
