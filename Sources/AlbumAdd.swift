@@ -344,8 +344,8 @@ final class AlbumJob: @unchecked Sendable {
     fileprivate(set) var folder: URL?
     /// False while the album waits for the one before it.
     fileprivate(set) var started = false
-    /// Ctrl-C in `muskey --add`, or a cancel from the iPhone: the songs that download stop, no new song starts
-    /// downloading, and nothing more is written.
+    /// Ctrl-C in `muskey --add`: the songs that download stop, no new song starts downloading, and nothing more is
+    /// written.
     fileprivate(set) var cancelled = false
     /// Set with `cancelled`, for the threads that watch yt-dlp.
     let stop = StopFlag()
