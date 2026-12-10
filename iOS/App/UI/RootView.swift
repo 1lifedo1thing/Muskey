@@ -51,6 +51,17 @@ struct RootView: View {
             }
         }
         .padMode($pad)
+        // Record on the songs face opens the recording screen over both faces, in either layout of an iPad's window,
+        // and stays open while the window changes from one to the other.
+        .fullScreenCover(isPresented: Binding(get: { model.recordingScreen && model.studio != nil },
+                                              set: { if !$0 { model.recordingScreen = false } })) {
+            if let studio = model.studio {
+                RecordingScreen(studio: studio)
+                    .environment(model)
+                    .testAnimationsOff()
+            }
+        }
+        .task { await RecordingHooks.apply(model) }
     }
 
     /// The player and the songs on the two sides of a page that turns.
@@ -120,16 +131,6 @@ struct RootView: View {
             // A turn held for a screenshot shows both faces.
             if Self.frozenProgress == nil { settled = model.face }
         }
-        // Record on the songs face opens the recording screen over both faces.
-        .fullScreenCover(isPresented: Binding(get: { model.recordingScreen && model.studio != nil },
-                                              set: { if !$0 { model.recordingScreen = false } })) {
-            if let studio = model.studio {
-                RecordingScreen(studio: studio)
-                    .environment(model)
-                    .testAnimationsOff()
-            }
-        }
-        .task { await RecordingHooks.apply(model) }
         .task { await TurnMeter.loop(model) }
     }
 

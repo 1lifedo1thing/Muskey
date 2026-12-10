@@ -87,6 +87,17 @@ final class PadLayoutTests: XCTestCase {
         XCTAssertFalse(element("folder.iPhone").takesTouch)
     }
 
+    func testRecordingScreenStaysOpenAcrossATurn() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app = XCUIApplication.mock(["--scenario=songs", "--studio=paused", "--recording-screen"])
+        app.launch()
+        let clock = element("rec-clock")
+        XCTAssertTrue(clock.appears(within: 8), "the recording screen opens beside the columns' layout")
+        XCUIDevice.shared.orientation = .portrait
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertTrue(clock.exists, "the recording screen stays open while the page layout comes back")
+    }
+
     // MARK: Keys
 
     func testSpaceAndArrowsPlayAndSeek() {
@@ -109,6 +120,15 @@ final class PadLayoutTests: XCTestCase {
         let value = element("waveform").value as? String ?? ""
         let parts = (value.split(separator: " ").first ?? "").split(separator: ":").compactMap { Double($0) }
         return parts.count == 2 ? parts[0] * 60 + parts[1] : -1
+    }
+
+    func testLyricsKeyFillsTheScreenWithTheLyrics() {
+        launch(.portrait)
+        app.typeKey("l", modifierFlags: [])
+        XCTAssertTrue(element("closeLyrics").appears(within: 4), "L zooms into the full screen lyrics")
+        app.typeKey("l", modifierFlags: [])
+        XCTAssertTrue(element("closeLyrics").disappears(within: 4), "L again zooms back out")
+        XCTAssertTrue(element("lyrics").takesTouch)
     }
 
     func testSpaceInTheSearchBarTypesASpace() {
