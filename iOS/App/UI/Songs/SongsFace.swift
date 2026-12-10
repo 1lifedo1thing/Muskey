@@ -74,7 +74,9 @@ private struct SongsFaceContent: View {
                 SongsFolderView(folder: folder, state: state)
             }
         }
-        .songsEdgeSwipes(left: state.path.isEmpty, enabled: model.player.song != nil)
+        // The left edge is left to the system's back swipe while a folder is open. Without a loaded song, the record
+        // would be empty, so neither edge turns the page.
+        .edgePageTurns(left: state.path.isEmpty, enabled: model.player.song != nil)
         .overlay(alignment: .topLeading) { SongsTestProbe(state: state) }
         .overlay { SongsControlsCatcher(state: state) }
         .overlay(alignment: .bottom) { SongsToastView(state: state) }

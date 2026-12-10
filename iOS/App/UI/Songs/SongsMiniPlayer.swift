@@ -8,7 +8,8 @@ struct SongsMiniPlayer: View {
     @Environment(\.turnPage) private var turnPage
 
     static let size: CGFloat = 60
-    /// The record with its glass rim.
+    /// The record's width, which the glass controls beside it line up with. It floats on its shadow, with no glass
+    /// behind it.
     static let outer: CGFloat = size + 10
     /// Room under the last rows of a list, so nothing stays hidden under the record.
     static let room: CGFloat = size + 30
@@ -21,19 +22,17 @@ struct SongsMiniPlayer: View {
 
     var body: some View {
         ZStack {
-            // Taken out rather than only faded while a row's swipe buttons show: a glass button keeps its place in
-            // VoiceOver and stays hittable at opacity 0.
+            // Taken out rather than only faded while a row's swipe buttons show, so it leaves VoiceOver and can't be
+            // tapped while hidden.
             if let song = model.player.song, state.openSwipes.isEmpty {
                 Button {
                     Haptics.tap()
                     turnPage(.down)
                 } label: {
-                    SongsRecord(song: song, size: Self.size, spinning: model.player.isPlaying)
-                        .padding(5)
+                    SongsRecord(song: song, size: Self.outer, spinning: model.player.isPlaying)
                         .contentShape(.circle)
                 }
                 .buttonStyle(SongsPressStyle())
-                .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("Now Playing")
                 .accessibilityValue(song.title)
                 .accessibilityIdentifier("miniPlayer")

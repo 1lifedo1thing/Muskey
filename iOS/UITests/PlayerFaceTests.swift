@@ -146,6 +146,17 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         waitFor { !self.element("record").isHittable }
     }
 
+    func testSwipeFromTheEdgesTurnsToTheSongs() {
+        for start in [0.003, 0.997] {
+            launch()
+            XCTAssertTrue(poll(3) { self.element("record").takesTouch })
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: start, dy: 0.5))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: start < 0.5 ? 0.6 : 0.4, dy: 0.5))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+            waitFor { !self.element("record").isHittable }
+        }
+    }
+
     func testSwipeOnRecordShowsLyricsAndBack() {
         launch()
         element("record").swipeLeft()

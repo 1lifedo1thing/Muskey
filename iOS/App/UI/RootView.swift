@@ -193,3 +193,89 @@ private struct PageSide: ViewModifier, Animatable {
         return look
     }
 }
+
+extension View {
+    /// A swipe in from the left or right edge of the screen turns the page, and the other face comes in from that edge.
+    /// Without `left`, the left edge stays free for the system's back swipe. With a `band`, only a swipe that starts
+    /// within that many points of the edge turns the page, so controls that come close to the edge keep their swipes.
+    func edgePageTurns(left: Bool = true, enabled: Bool, band: CGFloat? = nil) -> some View {
+        modifier(EdgePageTurns(left: left, enabled: enabled, band: band))
+    }
+}
+
+private struct EdgePageTurns: ViewModifier {
+    let left: Bool
+    let enabled: Bool
+    let band: CGFloat?
+    @Environment(\.turnPage) private var turnPage
+
+    func body(content: Content) -> some View {
+        content
+            .gesture(ScreenEdgePan(edge: .right, enabled: enabled, band: band) { turnPage(.left) })
+            .gesture(ScreenEdgePan(edge: .left, enabled: enabled && left, band: band) { turnPage(.right) })
+    }
+}
+
+/// UIKit's swipe from an edge of the screen, which starts only at the edge and lets a list scroll under it. The page
+/// turns as soon as the finger has moved a little, or on a quick flick.
+private struct ScreenEdgePan: UIGestureRecognizerRepresentable {
+    let edge: UIRectEdge
+    var enabled = true
+    var band: CGFloat?
+    let turn: () -> Void
+
+    static let distance: CGFloat = 36
+    static let speed: CGFloat = 450
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(edge: edge, band: band) }
+
+    func makeUIGestureRecognizer(context: Context) -> UIScreenEdgePanGestureRecognizer {
+        let recognizer = UIScreenEdgePanGestureRecognizer()
+        recognizer.edges = edge
+        recognizer.delegate = context.coordinator
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIScreenEdgePanGestureRecognizer, context: Context) {
+        recognizer.isEnabled = enabled
+        context.coordinator.band = band
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIScreenEdgePanGestureRecognizer, context: Context) {
+        switch recognizer.state {
+        case .began:
+            context.coordinator.turned = false
+        case .changed, .ended:
+            guard !context.coordinator.turned else { return }
+            // Positive for a finger that moves away from its edge.
+            let away: CGFloat = edge == .left ? 1 : -1
+            let moved = recognizer.translation(in: recognizer.view).x * away
+            let speed = recognizer.velocity(in: recognizer.view).x * away
+            if moved > Self.distance || (moved > 8 && speed > Self.speed) {
+                context.coordinator.turned = true
+                turn()
+            }
+        default:
+            break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        let edge: UIRectEdge
+        var band: CGFloat?
+        var turned = false
+
+        init(edge: UIRectEdge, band: CGFloat?) {
+            self.edge = edge
+            self.band = band
+        }
+
+        func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let band, let window = recognizer.view?.window else { return true }
+            let x = touch.location(in: window).x
+            return edge == .left ? x <= band : x >= window.bounds.width - band
+        }
+    }
+}
