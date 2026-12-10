@@ -103,6 +103,15 @@ final class MacCopyRuleTests: XCTestCase {
         XCTAssertFalse(MacCopyRule.copiesFirst(size: 5_000_000, limit: limit, seconds: 1, output: .iPhone, source: .local(path: "a.mp3")))
     }
 
+    func testStreamSettingCopiesNothing() {
+        XCTAssertFalse(MacCopyRule.copiesFirst(size: 5_000_000, limit: limit, seconds: 1, output: .iPhone, source: song, mode: .stream))
+        XCTAssertFalse(MacCopyRule.copiesBehind(output: .iPhone, source: song, mode: .stream))
+        XCTAssertTrue(MacCopyRule.copiesBehind(output: .iPhone, source: song, mode: .download))
+        // Heard on the Mac, or a song of another app, which has no file to copy.
+        XCTAssertFalse(MacCopyRule.copiesBehind(output: .mac, source: song, mode: .download))
+        XCTAssertFalse(MacCopyRule.copiesBehind(output: .iPhone, source: .macStream(macID: "m"), mode: .download))
+    }
+
     func testSpeeds() {
         var speeds = TransferSpeeds()
         // 0.25 s to start, then 4 MB a second on the same network before any transfer.

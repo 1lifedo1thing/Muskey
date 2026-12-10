@@ -46,6 +46,18 @@ enum MockServices {
             .flatMap({ AlbumOrder(rawValue: String($0.dropFirst(14))) }) {
             model.settings.songsAlbums = order
         }
+        // `--album-view=grid|cabinet|automatic` sets the Album view setting.
+        if let view = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--album-view=") })
+            .flatMap({ AlbumView(rawValue: String($0.dropFirst(13))) }) {
+            model.settings.albumView = view
+        }
+        // `--mac-songs=stream` sets Mac songs to Stream.
+        if let mode = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--mac-songs=") })
+            .flatMap({ MacSongs(rawValue: String($0.dropFirst(12))) }) {
+            model.settings.macSongs = mode
+        }
+        // Setup shows on a mock launch only with `--setup`, so other tests start on the songs face as before.
+        model.settings.setupShown = !ProcessInfo.processInfo.arguments.contains("--setup")
         return model
     }
 
@@ -392,6 +404,11 @@ final class MockMac: MacService {
         try await Task.sleep(for: .milliseconds(300))
         if MockServices.failing.contains("pair") { throw URLError(.cannotConnectToHost) }
         if MockServices.failing.contains("code") { throw MacPairing.Failure.notAPairingLink }
+        // With `--no-mac`, the link pairs the Studio Mac, as a first pairing does.
+        if !macs.contains(where: { $0.id == "mock" }) {
+            macs.insert(MacInfo(id: "mock", name: "Studio Mac", addresses: ["192.168.1.20"], port: 25471, key: "mock", https: false), at: 0)
+            onChange?()
+        }
         return macs[0]
     }
     func forget(_ mac: MacInfo) { macs.removeAll { $0.id == mac.id } }

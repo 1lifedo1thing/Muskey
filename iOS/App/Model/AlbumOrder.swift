@@ -1,5 +1,30 @@
 import Foundation
 
+/// How the songs face shows its albums, in every order: as a grid of sleeves, or as the vinyl cabinet, the riffle of
+/// sleeves that fills the face. Automatic shows the grid in A–Z and the vinyl cabinet in Smart and Random.
+enum AlbumView: String, CaseIterable, Identifiable, Sendable {
+    case automatic, grid, cabinet
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .grid: "Grid"
+        case .cabinet: "Vinyl cabinet"
+        }
+    }
+
+    /// The vinyl cabinet shows for albums in this order, and the grid otherwise.
+    func cabinet(for order: AlbumOrder) -> Bool {
+        switch self {
+        case .automatic: order != .alphabetical
+        case .grid: false
+        case .cabinet: true
+        }
+    }
+}
+
 /// The order of the albums in CarPlay's grids and on the songs face. A car shows only so many covers, so its grid
 /// holds a part of the library: a page of it in A–Z, or a new draw in Smart and Random. The songs face shows every
 /// album, under letters in A–Z, or in the order of the last draw.

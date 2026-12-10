@@ -1,13 +1,14 @@
 import SwiftUI
 
 /// The songs face's controls in one Liquid Glass button at the bottom right, beside the playing record. A tap grows
-/// Search, Record and Settings out of it, and in Smart and Random the album order and Shuffle above them, with the
-/// glass morphing between the shapes. Search turns into the search bar at the bottom, which rides over the keyboard.
+/// Search, Record and Settings out of it, and over the vinyl cabinet the album order (with Shuffle in Smart and Random)
+/// above them, with the glass morphing between the shapes. Search turns into the search bar at the bottom, which rides
+/// over the keyboard.
 /// The Mac, its output and pairing live in Settings, and the button gets a red dot while the Mac doesn't answer or
 /// refuses the pairing key.
 struct SongsFloatingControls: View {
     @Bindable var state: SongsState
-    /// Smart and Random fill the face with sleeves, and the controls carry the album order and Shuffle.
+    /// The vinyl cabinet fills the face with sleeves, and the controls carry the album order and Shuffle.
     let riffle: Bool
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -56,7 +57,7 @@ struct SongsFloatingControls: View {
             if open, riffle, state.path.isEmpty {
                 HStack(spacing: Self.spacing) {
                     orderMenu
-                    shuffleButton
+                    if model.settings.songsAlbums != .alphabetical { shuffleButton }
                 }
             }
             HStack(spacing: Self.spacing) {

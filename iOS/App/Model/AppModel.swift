@@ -46,6 +46,20 @@ enum SkipButtons: String, CaseIterable, Identifiable {
     }
 }
 
+/// How songs of a Mac's folders play on the iPhone, while the Mac's output is the iPhone. Download copies a song before
+/// it plays when it arrives quickly, and otherwise behind the stream, and the copy stays in the cache for a week.
+/// Stream only plays the Mac's sound, and copies nothing. Copies that are on the iPhone already play in both.
+enum MacSongs: String, CaseIterable, Identifiable {
+    case download, stream
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .download: "Download"
+        case .stream: "Stream"
+        }
+    }
+}
+
 /// Settings of the gear sheet, stored in UserDefaults.
 @MainActor @Observable
 final class AppSettings {
@@ -62,6 +76,12 @@ final class AppSettings {
     var carPlayAlbums: AlbumOrder { didSet { save("carPlayAlbums", carPlayAlbums.rawValue) } }
     /// The order of the albums on the songs face, set from the albums' heading.
     var songsAlbums: AlbumOrder { didSet { save("songsAlbums", songsAlbums.rawValue) } }
+    /// The grid or the vinyl cabinet on the songs face, or the one that suits the order.
+    var albumView: AlbumView { didSet { save("albumView", albumView.rawValue) } }
+    /// Songs of a Mac's folders are copied to the iPhone as they play, or only streamed from the Mac.
+    var macSongs: MacSongs { didSet { save("macSongs", macSongs.rawValue) } }
+    /// Setup showed once, on the first launch, or was skipped.
+    var setupShown: Bool { didSet { save("setupShown", setupShown) } }
     /// Songs, albums, artists and folders left out of the songs face and CarPlay, newest last. AppModel's `hide` and
     /// `unhide` change it, since the library filters with a copy.
     var hidden: [HiddenItem] { didSet { save("hidden", try? JSONEncoder().encode(hidden)) } }
@@ -79,6 +99,9 @@ final class AppSettings {
         syncedFolder = defaults.string(forKey: "syncedFolder")
         carPlayAlbums = AlbumOrder(rawValue: defaults.string(forKey: "carPlayAlbums") ?? "") ?? .smart
         songsAlbums = AlbumOrder(rawValue: defaults.string(forKey: "songsAlbums") ?? "") ?? .alphabetical
+        albumView = AlbumView(rawValue: defaults.string(forKey: "albumView") ?? "") ?? .automatic
+        macSongs = MacSongs(rawValue: defaults.string(forKey: "macSongs") ?? "") ?? .download
+        setupShown = defaults.bool(forKey: "setupShown")
         hidden = defaults.data(forKey: "hidden").flatMap { try? JSONDecoder().decode([HiddenItem].self, from: $0) } ?? []
     }
 
@@ -231,7 +254,7 @@ final class Library {
     /// The iPhone's Muskey folder: On My iPhone › Muskey.
     static var folder: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
 
-    static let audioExtensions: Set<String> = ["mp3", "m4a", "aac", "wav", "aif", "aiff", "flac", "caf", "alac", "mp4", "m4v", "mov", "ogg", "opus"]
+    nonisolated static let audioExtensions: Set<String> = ["mp3", "m4a", "aac", "wav", "aif", "aiff", "flac", "caf", "alac", "mp4", "m4v", "mov", "ogg", "opus"]
 
     /// Lists the audio files of the Muskey folder with their tags. The songs of the last scan show at once from an index
     /// in Caches, and only the files that are new or changed since are read again, away from the main thread.

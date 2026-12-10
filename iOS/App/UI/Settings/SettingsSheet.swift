@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The gear's sheet: Macs, Synced folder, Mac songs, Hidden, Song title, Models, My voice and Lyrics in the car.
+/// The gear's sheet: Macs, Synced folder, Mac songs, Hidden, Song title, Album view, Models, My voice, Lyrics in the
+/// car, and Help with Setup and Gestures.
 struct SettingsSheet: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
@@ -18,16 +19,21 @@ struct SettingsSheet: View {
                 macsSection
                 syncedSection
                 Section {
-                    // Mac songs up to this size are copied before they play, bigger ones stream while they copy.
-                    LabeledContent("Copy size limit") {
-                        Picker("Copy size limit", selection: $settings.sizeLimitMB) {
-                            ForEach(sizeChoices, id: \.self) { mb in Text("\(mb) MB").tag(mb) }
+                    MacSongsPicker()
+                        .listRowBackground(Theme.card)
+                    // Mac songs up to this size are copied before they play, bigger ones stream while they copy. Stream
+                    // copies none.
+                    if settings.macSongs == .download {
+                        LabeledContent("Copy size limit") {
+                            Picker("Copy size limit", selection: $settings.sizeLimitMB) {
+                                ForEach(sizeChoices, id: \.self) { mb in Text("\(mb) MB").tag(mb) }
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                            .accessibilityIdentifier("size-limit")
                         }
-                        .labelsHidden()
-                        .fixedSize()
-                        .accessibilityIdentifier("size-limit")
+                        .listRowBackground(Theme.card)
                     }
-                    .listRowBackground(Theme.card)
                 } header: {
                     SongsHeader("Mac songs")
                 }
@@ -39,6 +45,19 @@ struct SettingsSheet: View {
                         .id("title")
                 } header: {
                     SongsHeader("Song title")
+                }
+                Section {
+                    AlbumViewTiles(state: state)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .id("albums")
+                } header: {
+                    SongsHeader("Album view")
+                } footer: {
+                    Text(AlbumViewTiles.line(settings.albumView))
+                        .font(Theme.font(13))
+                        .foregroundStyle(Theme.muted.opacity(0.7))
+                        .accessibilityIdentifier("album-view-line")
                 }
                 Section {
                     LabeledContent("Page turn") {
@@ -80,6 +99,17 @@ struct SettingsSheet: View {
                         .accessibilityIdentifier("toggle.live")
                 } header: {
                     SongsHeader("Lyrics in the car")
+                }
+                Section {
+                    NavigationLink { HelpSetupPage(state: state) } label: { Text("Setup") }
+                        .listRowBackground(Theme.card)
+                        .accessibilityIdentifier("help-setup-row")
+                    NavigationLink { GesturesPage() } label: { Text("Gestures") }
+                        .listRowBackground(Theme.card)
+                        .accessibilityIdentifier("help-gestures-row")
+                        .id("help")
+                } header: {
+                    SongsHeader("Help")
                 }
             }
             .listStyle(.insetGrouped)

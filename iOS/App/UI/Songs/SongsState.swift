@@ -137,6 +137,8 @@ final class SongsState {
     var version = 0
     var showSettings = false
     var showPairing = false
+    /// Setup over the whole screen, on the first launch.
+    var showSetup = false
     var path: [FolderRef] = []
     /// The glass button at the bottom right shows its controls.
     var controlsOpen = false
@@ -160,6 +162,16 @@ final class SongsState {
         let library = model.library
         if drawnAlbums.isEmpty { drawnAlbums = AlbumOrder.draw(all, order, plays: { library.plays(of: $0) }) }
         return AlbumOrder.arrange(all, drawn: drawnAlbums)
+    }
+
+    /// The albums show as the vinyl cabinet rather than the grid, as the Album view setting picks for the order.
+    var showsCabinet: Bool { model.settings.albumView.cabinet(for: model.settings.songsAlbums) }
+
+    func setAlbumView(_ view: AlbumView) {
+        guard view != model.settings.albumView else { return }
+        // An album open in the grid would otherwise come up in a sheet over the sleeves, and the other way around.
+        expandedAlbumID = nil
+        model.settings.albumView = view
     }
 
     func setAlbumOrder(_ order: AlbumOrder) {
@@ -633,7 +645,7 @@ final class SongsState {
         queueSelection = []
         path = []
         controlsOpen = false
-        if model.settings.songsAlbums != .alphabetical { expandedAlbumID = nil }
+        if showsCabinet { expandedAlbumID = nil }
         query = link.absoluteString
     }
 

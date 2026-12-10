@@ -3,7 +3,8 @@ import Foundation
 /// How the player plays songs of a Mac. A song with a copy on the iPhone, or one small enough to arrive within three
 /// seconds, plays from the file. Every other one plays on the Mac: with the output on the iPhone, the Mac's sound
 /// streams to it while the copy arrives behind the stream, and the iPhone takes over from the copy; with the output on
-/// the Mac, the iPhone only sends the changes. While the Mac doesn't answer, a song with a copy plays from it whatever
+/// the Mac, the iPhone only sends the changes. With Mac songs set to Stream, only a copy that is on the iPhone already
+/// plays from a file, and nothing new is copied. While the Mac doesn't answer, a song with a copy plays from it whatever
 /// the output, and a song without one fails at once instead of waiting for the Mac.
 extension AppModel {
     var macLink: MacLink? { mac as? MacLink }
@@ -34,7 +35,8 @@ extension AppModel {
         if case .mac = song.source, output == .iPhone {
             let limit = Int64(settings.sizeLimitMB) * 1_000_000
             let seconds = mac.estimatedSeconds(forBytes: song.size)
-            if MacCopyRule.copiesFirst(size: song.size, limit: limit, seconds: seconds, output: output, source: song.source) {
+            if MacCopyRule.copiesFirst(size: song.size, limit: limit, seconds: seconds, output: output, source: song.source,
+                                       mode: settings.macSongs) {
                 player.setActivity(.init(title: "Copying", progress: 0))
                 let arrived = MacArrival()
                 let file = try await watched(song, arrived) {
@@ -64,7 +66,7 @@ extension AppModel {
         }
         player.setDuration(song.duration > 0 ? song.duration : macPlayback?.duration ?? 0)
         fetchLyrics(song, audio: nil)
-        if case .mac = song.source, output == .iPhone { copyBehindStream(song, on: player) }
+        if MacCopyRule.copiesBehind(output: output, source: song.source, mode: settings.macSongs) { copyBehindStream(song, on: player) }
     }
 
     /// Runs a request of a play to the song's Mac. When nothing arrived from the Mac after 3 seconds, the Mac is asked
@@ -203,7 +205,9 @@ extension AppModel {
                 } else if let stream = try? await macLink?.listen() {
                     try? await player.engine.loadStream(stream.url, headers: stream.headers)
                     player.engine.play()
-                    if case .mac = song.source { copyBehindStream(song, on: player) }
+                    if MacCopyRule.copiesBehind(output: output, source: song.source, mode: settings.macSongs) {
+                        copyBehindStream(song, on: player)
+                    }
                 }
                 player.refresh()
             }

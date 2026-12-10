@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// The albums as vinyl sleeves in A–Z, in a grid that fills the width, sorted by artist. A library of more than 24
-/// albums is split under the first letters of its artists, which the index on the right edge jumps to, with folders of
-/// songs without tags last. The first heading picks the order, as in CarPlay: Smart and Random fill the songs face
-/// with a riffle of sleeves instead. A tap on a sleeve plays the album, and a long press opens its songs under its row,
-/// which the list then scrolls to the top so they start on screen.
+/// The albums as vinyl sleeves in a grid that fills the width. In A–Z they are sorted by artist, and a library of more
+/// than 24 albums is split under the first letters of its artists, which the index on the right edge jumps to, with
+/// folders of songs without tags last. Smart and Random show one Albums section in the order of the last draw. The
+/// first heading picks the order, as in CarPlay. A tap on a sleeve plays the album, and a long press opens its songs
+/// under its row, which the list then scrolls to the top so they start on screen. The Album view setting can show the
+/// vinyl cabinet in place of the grid, in any order.
 struct SongsAlbumGrid: View {
     let state: SongsState
     /// The width of a row of the list, which the first row measures.
@@ -12,14 +13,10 @@ struct SongsAlbumGrid: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if model.settings.songsAlbums == .alphabetical {
-            grid
-        }
-    }
-
-    @ViewBuilder private var grid: some View {
         let layout = SongsSleeveLayout(width: width)
-        let groups = SongsAlbumGroup.groups(model.library.artists)
+        let groups = model.settings.songsAlbums == .alphabetical
+            ? SongsAlbumGroup.groups(model.library.artists)
+            : SongsAlbumGroup.drawn(state.orderedAlbums())
         let first = groups.first?.id
         ForEach(groups) { group in
             let rows = group.rows(of: layout.columns)
@@ -97,6 +94,11 @@ struct SongsAlbumGroup: Identifiable {
         guard let first = name.trimmingCharacters(in: .whitespaces).first else { return "#" }
         let letter = String(first).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).uppercased()
         return letter.first?.isLetter == true ? letter : "#"
+    }
+
+    /// Smart and Random: every album under one heading, in the order of the draw.
+    static func drawn(_ albums: [Album]) -> [SongsAlbumGroup] {
+        albums.isEmpty ? [] : [SongsAlbumGroup(title: "Albums", albums: albums)]
     }
 
     func rows(of columns: Int) -> [SongsSleeveRowItems] {
@@ -414,8 +416,9 @@ struct SongsControlFailure: View {
     }
 }
 
-/// The order of the albums, on the right of their first heading in A–Z: a pill that names the order and opens a menu of
-/// the three, as CarPlay's bar has it. In Smart and Random, the glass controls carry it with the shuffle button.
+/// The order of the albums, on the right of the grid's first heading: a pill that names the order and opens a menu of
+/// the three, as CarPlay's bar has it, and in Smart and Random the button that draws another order. Over the vinyl
+/// cabinet, the glass controls carry them.
 struct SongsAlbumOrderControls: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
@@ -423,6 +426,24 @@ struct SongsAlbumOrderControls: View {
     var body: some View {
         let order = model.settings.songsAlbums
         HStack(spacing: 6) {
+            if order != .alphabetical {
+                // Smart draws familiar and new albums in turns rather than a plain shuffle, so it gets a star.
+                Button {
+                    Haptics.tick()
+                    withAnimation(.snappy(duration: 0.3)) { state.drawAlbumsAgain() }
+                } label: {
+                    Image(systemName: order == .smart ? "sparkle" : "shuffle")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 34, height: 26)
+                        .background(Theme.fill, in: .capsule)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(order == .smart ? "Smart shuffle" : "Shuffle albums")
+                .accessibilityIdentifier("albums-shuffle")
+                .transition(.scale.combined(with: .opacity))
+            }
             Menu {
                 Picker("Album order", selection: Binding(get: { order }, set: { new in
                     withAnimation(.snappy(duration: 0.3)) { state.setAlbumOrder(new) }

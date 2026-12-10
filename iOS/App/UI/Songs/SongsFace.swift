@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The songs face: the Mac's song from another app, the Queue, Recents, the albums as sleeves and the folders, or in
-/// Smart and Random a riffle of sleeves over the whole face. Search, Record and the gear float in a glass button at the
-/// bottom right. A tap on a song plays it and turns the page back.
+/// The songs face: the Mac's song from another app, the Queue, Recents, the albums as a grid of sleeves and the
+/// folders, or the vinyl cabinet, a riffle of sleeves over the whole face. The Album view setting picks one, and its
+/// Automatic shows the grid in A–Z and the vinyl cabinet in Smart and Random. Search, Record and the gear float in a
+/// glass button at the bottom right. A tap on a song plays it and turns the page back.
 struct SongsFace: View {
     @Environment(AppModel.self) private var model
     @State private var state: SongsState?
@@ -32,6 +33,15 @@ struct SongsFace: View {
                 state.controlsOpen = args.contains("--controls-open")
                 state.searching = args.contains("--search-open")
             }
+            // Setup shows on the first launch of an iPhone that no Mac was paired with. One that has a Mac from an
+            // earlier version was set up already and skips it. Settings > Help has the same topics for both.
+            if !model.settings.setupShown {
+                if model.mac?.macs.isEmpty ?? true || SongsTestProbe.enabled {
+                    state.showSetup = true
+                } else {
+                    model.settings.setupShown = true
+                }
+            }
             self.state = state
         }
     }
@@ -47,9 +57,9 @@ private struct SongsFaceContent: View {
         return model.mac?.current?.id ?? ""
     }
 
-    /// Smart and Random with albums to show, which fill the face with sleeves while the search bar has no text.
+    /// The vinyl cabinet with albums to show, which fills the face with sleeves while the search bar has no text.
     private var riffle: Bool {
-        model.settings.songsAlbums != .alphabetical && model.library.artists.contains { !$0.albums.isEmpty }
+        state.showsCabinet && model.library.artists.contains { !$0.albums.isEmpty }
     }
 
     /// The album whose songs show in a sheet over the sleeves, after a long press on the front one.
@@ -90,6 +100,9 @@ private struct SongsFaceContent: View {
         }
         .sheet(isPresented: $state.showPairing) {
             PairingSheet(state: state).environment(model).testAnimationsOff()
+        }
+        .fullScreenCover(isPresented: $state.showSetup) {
+            SetupScreen(state: state).environment(model).testAnimationsOff()
         }
         .sheet(item: albumSheet(riffle)) { album in
             SongsAlbumSheet(album: album, state: state).environment(model).testAnimationsOff()
@@ -447,7 +460,7 @@ struct SongsTestProbe: View {
             case .single: "single"
             }
             let flow = state.albumFlow
-            let text = "song=\(model.player.song?.title ?? "")|context=\(context)|flow=\(flow.vertical ? "column" : "row")|caption=\(flow.vertical ? flow.textSide.rawValue : "below")|swipe=\(state.openSwipes.isEmpty ? "closed" : "open")|queue=\(model.library.queue.map(\.title).joined(separator: ","))|output=\(model.mac?.output.rawValue ?? "")|mac=\(model.mac?.current?.name ?? "")|title=\(model.settings.songTitle.rawValue)|limit=\(model.settings.sizeLimitMB)|skip=\(model.settings.skipButtons.rawValue)|lyrics=\(model.settings.lyricsScreen)|live=\(model.settings.dashboardLiveActivity)|local=\(model.library.localSongs.count)|macsongs=\(model.library.macSongs.count)|hidden=\(model.settings.hidden.count)|cover=\(flow.backReady ? "back" : flow.flippedID == nil ? "front" : "turning")"
+            let text = "song=\(model.player.song?.title ?? "")|context=\(context)|flow=\(flow.vertical ? "column" : "row")|caption=\(flow.vertical ? flow.textSide.rawValue : "below")|swipe=\(state.openSwipes.isEmpty ? "closed" : "open")|queue=\(model.library.queue.map(\.title).joined(separator: ","))|output=\(model.mac?.output.rawValue ?? "")|mac=\(model.mac?.current?.name ?? "")|title=\(model.settings.songTitle.rawValue)|limit=\(model.settings.sizeLimitMB)|skip=\(model.settings.skipButtons.rawValue)|lyrics=\(model.settings.lyricsScreen)|live=\(model.settings.dashboardLiveActivity)|local=\(model.library.localSongs.count)|macsongs=\(model.library.macSongs.count)|hidden=\(model.settings.hidden.count)|view=\(model.settings.albumView.rawValue)|playback=\(model.settings.macSongs.rawValue)|setup=\(model.settings.setupShown)|cover=\(flow.backReady ? "back" : flow.flippedID == nil ? "front" : "turning")"
             Text(verbatim: text)
                 .font(.system(size: 1))
                 .frame(width: 2, height: 2)
