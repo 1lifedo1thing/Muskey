@@ -2,8 +2,9 @@ import SwiftUI
 
 /// The lyrics in the place of the disc, with the ring hidden, floating over the cover's glow without a background, the
 /// way Apple Music shows them: the current line in honey, the others dimmer and blurred the further they are from it,
-/// and fading out at the top and the bottom. A tap plays or pauses, a long press on a line moves the song there, a
-/// swipe left or right brings the record back, and a pinch out (on the disc, which holds the pinch) fills the screen.
+/// and fading out at the top and the bottom. A tap on a line plays the song from a second before that line, a tap
+/// anywhere else plays or pauses, a swipe left or right brings the record back, and a pinch out (on the disc, which
+/// holds the pinch) fills the screen.
 struct LyricsDisc: View {
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
@@ -43,7 +44,7 @@ struct LyricsDisc: View {
     }
 }
 
-/// A tap on the lyrics plays or pauses, as a tap on the record does.
+/// A tap on the lyrics away from their lines plays or pauses, as a tap on the record does.
 @MainActor func playPause(_ player: Player) {
     guard player.song != nil else { return }
     player.togglePlay()
@@ -151,8 +152,8 @@ private struct RetryButton: View {
     }
 }
 
-/// The lines, scrolled so that the current one sits in the middle: inside the disc's circle, or larger over the full
-/// screen.
+/// The lines, scrolled so that the current one sits in the upper third: inside the disc's circle, or larger over the
+/// full screen. A tap on a line plays the song from a second before the line starts, so the music leads into it.
 private struct LyricsLines: View {
     @Environment(AppModel.self) private var model
     let lines: [LyricLine]
@@ -161,6 +162,9 @@ private struct LyricsLines: View {
     var full = false
     /// The credit pill sits at the bottom, so the lines fade out above it instead of running under it.
     var credited = false
+    /// The line tapped a moment ago, which keeps its highlight a little longer than a quick tap would.
+    @State private var tapped: Int?
+    @State private var tapFade: Task<Void, Never>?
 
     /// How much larger the current line is drawn. Every line is laid out at the same size and weight and the current
     /// one is only scaled up from its leading edge, so its words keep their places and line breaks as it becomes current.
@@ -170,30 +174,33 @@ private struct LyricsLines: View {
         let current = model.currentLyric.index
         let margin = full ? 24 : width * 0.07
         let lineWidth = (width - 2 * margin) / lift
+        // The rows touch, with the room between the lines inside them, so a tap between two lines still lands on one.
+        let gap: CGFloat = 2 + (full ? 7 : 6) / 2
         ScrollViewReader { reader in
             ScrollView(.vertical) {
-                LazyVStack(alignment: .leading, spacing: full ? 7 : 6) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(lines.indices, id: \.self) { i in
                         let isCurrent = i == current
                         let distance = current.map { i - $0 } ?? 1
-                        Text(lines[i].text)
-                            .font(Theme.font(full ? 24 : 21, .heavy))
-                            .foregroundStyle(isCurrent ? Theme.honeyText : Theme.ink.opacity(Self.opacity(distance)))
-                            .multilineTextAlignment(.leading)
-                            .frame(width: lineWidth, alignment: .leading)
-                            .scaleEffect(isCurrent ? lift : 1, anchor: .leading)
-                            .blur(radius: Self.blur(distance))
-                            .padding(.vertical, 2)
-                            .padding(.leading, margin)
-                            .contentShape(Rectangle())
-                            .onLongPressGesture(minimumDuration: 0.35) {
-                                model.player.seek(to: lines[i].time)
-                                Haptics.tick()
-                            }
-                            .id(i)
-                            .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
-                            .accessibilityAction(named: "Play from here") { model.player.seek(to: lines[i].time) }
-                            .accessibilityIdentifier("lyric-\(i)")
+                        Button {
+                            play(from: i)
+                        } label: {
+                            Text(lines[i].text)
+                                .font(Theme.font(full ? 24 : 21, .heavy))
+                                .foregroundStyle(isCurrent ? Theme.honeyText : Theme.ink.opacity(Self.opacity(distance)))
+                                .multilineTextAlignment(.leading)
+                                .frame(width: lineWidth, alignment: .leading)
+                                .scaleEffect(isCurrent ? lift : 1, anchor: .leading)
+                                .blur(radius: Self.blur(distance))
+                                .padding(.vertical, gap)
+                                .padding(.leading, margin)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(LyricLineStyle(inset: max(0, margin - 10), lit: tapped == i))
+                        .id(i)
+                        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                        .accessibilityIdentifier("lyric-\(i)")
                     }
                 }
                 .padding(.vertical, height * 0.45)
@@ -219,6 +226,20 @@ private struct LyricsLines: View {
         }
     }
 
+    /// Plays the song from a second before the line starts (never before the start of the song), so the music leads
+    /// into the line, and lights the line for a moment.
+    private func play(from i: Int) {
+        model.player.seek(to: max(0, lines[i].time - 1))
+        Haptics.tick()
+        tapped = i
+        tapFade?.cancel()
+        tapFade = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(160))
+            guard !Task.isCancelled else { return }
+            tapped = nil
+        }
+    }
+
     /// The line just before and the two after the current one are easy to read, so the next words can be seen coming;
     /// the rest are dimmer.
     private static func opacity(_ distance: Int) -> Double {
@@ -238,6 +259,26 @@ private struct LyricsLines: View {
         case 2: 1.2
         default: 2
         }
+    }
+}
+
+/// A line of the lyrics lights up with a soft fill behind it while it is pressed or was just tapped, and the fill fades
+/// out once the finger lifts.
+private struct LyricLineStyle: ButtonStyle {
+    /// How far the fill stays from each side of the row, which spans the whole width of the lyrics.
+    let inset: CGFloat
+    let lit: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let on = configuration.isPressed || lit
+        configuration.label
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Theme.fill)
+                    .padding(.horizontal, inset)
+                    .opacity(on ? 1 : 0)
+                    .animation(on ? .easeOut(duration: 0.08) : .easeOut(duration: 0.5), value: on)
+            }
     }
 }
 

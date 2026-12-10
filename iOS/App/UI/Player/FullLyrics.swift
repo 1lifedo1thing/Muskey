@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// The lyrics over the whole room of the disc, after a pinch out on the lyrics face: lines floating over the
-/// background like the lyrics on the disc, with as many of them as fit and nothing else under them. A tap plays or
-/// pauses. A pinch in, or the ✕ that takes the place of Songs in the top row, brings the disc back.
+/// background like the lyrics on the disc, with as many of them as fit and nothing else under them. A tap on a line
+/// plays the song from a second before that line, and a tap anywhere else plays or pauses. A pinch in, or the ✕ that
+/// takes the place of Songs in the top row, brings the disc back.
 struct FullLyrics: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI

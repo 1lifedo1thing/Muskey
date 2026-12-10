@@ -171,34 +171,48 @@ final class PlayerRecordTests: PlayerFaceTestCase {
 /// The lyrics under the record and on the full screen, and their buttons.
 final class PlayerLyricsTests: PlayerFaceTestCase {
 
-    func testLongPressOnLyricSeeksToIt() {
-        launch("--scenario=lyrics")
-        let line = element("lyric-1")
+    /// A tap on a line plays the song from a second before the line starts, and leaves a paused song paused.
+    func testTapOnLyricSeeksToASecondBeforeIt() {
+        launch("--scenario=lyrics", "--paused")
+        let line = element("lyric-2")
         XCTAssertTrue(line.appears(within: 4))
-        line.press(forDuration: 0.6)
-        // The second line starts at 12.5 seconds.
-        waitFor { (12 ..< 16).contains(self.elapsed()) }
+        line.tap()
+        // The third line starts at 17 seconds.
+        waitFor { self.elapsed() == 16 }
+        XCTAssertEqual(element("playButton").label, "Play")
     }
 
+    func testTapOnFullScreenLyricSeeksToASecondBeforeIt() {
+        launch("--scenario=lyrics", "--lyrics-full", "--paused", "--seek=30")
+        XCTAssertTrue(element("lyricsFull").appears(within: 4))
+        let line = element("lyric-6")
+        XCTAssertTrue(line.appears(within: 3))
+        line.tap()
+        // The seventh line starts at 35 seconds.
+        waitFor { self.elapsed() == 34 }
+    }
+
+    /// A tap away from the lines plays or pauses: before the first line is sung, the space above it has no line.
     func testTapOnLyricsPlaysAndPauses() {
         launch("--scenario=lyrics")
         let lyrics = element("lyrics")
-        XCTAssertTrue(lyrics.appears(within: 4))
+        XCTAssertTrue(element("lyric-0").appears(within: 4))
         let play = element("playButton")
         waitFor { play.label == "Pause" }
-        lyrics.tap()
+        let above = lyrics.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+        above.tap()
         waitFor { play.label == "Play" }
-        lyrics.tap()
+        above.tap()
         waitFor { play.label == "Pause" }
     }
 
     func testTapOnFullScreenLyricsPlaysAndPauses() {
         launch("--scenario=lyrics", "--lyrics-full")
         let full = element("lyricsFull")
-        XCTAssertTrue(full.appears(within: 4))
+        XCTAssertTrue(element("lyric-0").appears(within: 4))
         let play = element("playButton")
         waitFor { play.label == "Pause" }
-        full.tap()
+        full.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
         waitFor { play.label == "Play" }
     }
 
