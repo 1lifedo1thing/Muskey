@@ -18,8 +18,8 @@ struct SongTitle: View {
     @ScaledMetric(relativeTo: .footnote) private var barArtist: CGFloat = 13
     /// How far the finger moved the title.
     @State private var dragged: CGFloat = 0
-    /// The title springs back after a slide that was too short. The page turn drops every `withAnimation` inside a face
-    /// (RootView), so the spring is an animation on the title's offset, on only while it springs back.
+    /// The title springs back after a slide that was too short. The spring is an animation on the title's offset, on
+    /// only while it springs back, so that the offset follows the finger without one while it drags.
     @State private var springing = false
     @State private var width: CGFloat = 400
 

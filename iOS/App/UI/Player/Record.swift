@@ -173,8 +173,8 @@ struct RecordView: View {
         dragged = dx < 0 && !model.player.hasNext ? dx * 0.25 : dx
     }
 
-    /// The page turn drops every `withAnimation` inside a face (RootView), so the spring is an animation on the record's
-    /// offset, on only while it springs back.
+    /// The spring is an animation on the record's offset, on only while it springs back, so that the offset follows the
+    /// finger without one while it drags.
     private func springBack() {
         springs += 1
         let mine = springs
@@ -599,8 +599,8 @@ private struct SkipGlyph: View {
             .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
             .scaleEffect(gone ? 1.12 : 1)
             .opacity(gone ? 0 : 1)
-            // The page turn drops every `withAnimation` inside a face (RootView): a fade started with one in onAppear
-            // hid the glyph before it was ever drawn. The fade is an animation on the glyph instead, started by a task.
+            // A fade started with `withAnimation` in onAppear hid the glyph before it was ever drawn, since it changed
+            // in the same update that inserted it. The fade is an animation on the glyph instead, started by a task.
             .animation(.easeOut(duration: 0.4), value: gone)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
