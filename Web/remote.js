@@ -1412,7 +1412,8 @@
             const far = Math.abs(dx) > 40 || Math.abs(speed) > 400;
             if (cancelled || !state?.title || !far || (forward && state.hasNext === false)) return springBack(element);
             navigator.vibrate?.(10);
-            skipSong(forward);
+            // Only a finger still moving the way of the skip carries its speed into the flight.
+            skipSong(forward, Math.max(0, forward ? -speed : speed));
         };
         element.addEventListener("pointerup", (event) => lift(event, false));
         element.addEventListener("pointercancel", (event) => lift(event, true));
@@ -1428,22 +1429,28 @@
 
     /**
      * A skip made with a slide or a double tap, as the iPhone app makes it. The record and the title fly off the way the
-     * finger went, faster and faster, blurring until they vanish at the edge of the screen. The next song's record and
-     * title come in from the other side once the Mac changed the song, fast at first, and settle slowly without a
-     * bounce. A browser's blur spreads in every direction, which reads as out of focus, so a sideways stretch goes with
-     * it to read as speed.
+     * finger went, at the speed that the finger let them go and faster from there, blurring until they vanish at the
+     * edge of the screen. The next song's record and title come in from the other side once the Mac changed the song,
+     * fast at first, and settle without a bounce. A browser's blur spreads in every direction, which reads as out of
+     * focus, so a sideways stretch goes with it to read as speed.
+     *
+     * The ring of keys shrinks at the same time: its inner edge closes in on its outer edge until only a line is left,
+     * turning a little the way the record went, and the line fades away. The next song's ring grows back inwards from
+     * that line and turns into place like a dial.
      *
      * The skip reaches the Mac once the old record and title are gone, so the new song's title never shows on a record
-     * that is still on its way out.
+     * that is still on its way out. `speed` is how fast the finger moved the way of the skip when it lifted, in pixels
+     * per second: 0 for a double tap or a button.
      */
-    function skipSong(forward) {
+    function skipSong(forward, speed = 0) {
         const action = { action: forward ? "next" : "previous" };
         if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
             for (const part of flyingParts()) springBack(part.element);
             return transport(action);
         }
         const way = forward ? -1 : 1;
-        const mine = { way, song: `${state.title}\n${state.artist}`, sent: false, waiting: true };
+        const leaving = flyOutTime(speed);
+        const mine = { way, song: `${state.title}\n${state.artist}`, sent: false, waiting: true, ringGone: performance.now() + ringOutTime(leaving) };
         flight = mine;
         for (const part of flyingParts()) {
             const shown = Number(getComputedStyle(part.element).opacity);
@@ -1451,8 +1458,9 @@
             if (shown < 0.05) continue;
             const from = currentX(part.element);
             part.element.style.translate = "";
-            fly(part.element, flyOut(part, from, way, shown));
+            fly(part.element, flyOut(part, from, way, shown, leaving, speed));
         }
+        ringOut(way, leaving);
         setTimeout(async () => {
             // Whatever the Mac answers, the next song comes in after a while.
             setTimeout(() => land(mine), 2500);
@@ -1462,16 +1470,30 @@
             // Previous that started the same song over changes no title, so the record comes back after a short wait.
             await refreshState();
             setTimeout(() => land(mine), 350);
-        }, FLY_OUT);
+        }, leaving);
     }
 
-    /** How long the old record and title take to fly off, in milliseconds. */
-    const FLY_OUT = 200;
+    /** The distance that the timing of a fly-off is worked out for, about how far a record goes before it vanishes, and
+     * the speed that a double tap or a slow slide still sends the record off at, in pixels per second. */
+    const FLY_REACH = 320, FLY_SLOWEST = 1000;
+    /** How long the old record and title take to fly off when the finger let go at `speed`, in milliseconds. They start
+     * at that speed and end close to twice as fast, over `FLY_REACH`. */
+    function flyOutTime(speed) {
+        const start = Math.max(speed, FLY_SLOWEST);
+        const end = Math.max(start * 1.8, 2800);
+        return Math.min(200, Math.max(60, (2 * FLY_REACH * 1000) / (start + end)));
+    }
+    /** The ring takes a little longer than a fast record to shrink away, so that the shrinking can be seen. */
+    const ringOutTime = (leaving) => Math.max(leaving, 220);
     /** How fast the next ones settle: the distance left shrinks by a factor of e every 1/SETTLE seconds, as with a
      * critically damped spring that starts with that speed, which never overshoots. */
-    const SETTLE = 6.5;
+    const SETTLE = 10;
+    /** The ring turns into place a little slower than the record comes in, like a dial that a hand let go of. */
+    const RING_SETTLE = 8;
     /** Long enough to settle within a fraction of a pixel from as far as the record comes from, in milliseconds. */
-    const SETTLE_TIME = 1000;
+    const SETTLE_TIME = 900;
+    /** The ring's inner edge at rest and when only a line is left, as parts of its outer radius in the drawing. */
+    const RING_INNER = 113 / 153, RING_LINE = 150 / 153;
     /** The latest skip, until its song came in. */
     let flight = null;
     /** The animation that moves each flying element, which the next one replaces. */
@@ -1501,21 +1523,27 @@
         flying.set(element, animation);
     }
 
-    /** The old song leaves: at about the speed of a swipe at first and faster after, always over the whole distance
-     * from where the finger left it, blurring and stretching more as it speeds up, and fading out at the edge. It stays
-     * away until the next song lands. */
-    function flyOut(part, from, way, opacity) {
+    /** The old song leaves: at the speed that the finger let it go, or at a brisk speed after a double tap, and faster
+     * from there, always over the whole distance from where the finger left it. It blurs and stretches with the speed of
+     * each moment, so a flick blurs from the first frame, and fades out at the edge. It stays away until the next song
+     * lands. */
+    function flyOut(part, from, way, opacity, leaving, speed) {
+        // `start` is the first speed as a part of the average speed: along = start·u + (1 − start)·u² starts at that
+        // speed and ends at 2 − start.
+        const start = Math.min(1, (Math.max(speed, FLY_SLOWEST) * leaving) / 1000 / Math.max(1, part.distance));
         const frames = [];
         for (let i = 0; i <= 10; i++) {
-            const u = i / 10, smear = u ** 1.6;
+            const u = i / 10;
+            const along = start * u + (1 - start) * u * u;
+            const smear = ((start + 2 * (1 - start) * u) / (2 - start)) * Math.min(1, u * 6);
             frames.push({
-                translate: `${from + way * part.distance * (0.35 * u + 0.65 * u * u)}px 0`,
+                translate: `${from + way * part.distance * along}px 0`,
                 scale: `${1 + part.stretch * smear} 1`,
                 filter: `blur(${part.blur * smear}px)`,
                 opacity: opacity * (1 - u ** 2.4),
             });
         }
-        return part.element.animate(frames, { duration: FLY_OUT, fill: "forwards" });
+        return part.element.animate(frames, { duration: leaving, fill: "forwards" });
     }
 
     /** The next song comes in from the other side: about as fast as the old one left, slowing down the closer it gets,
@@ -1539,11 +1567,89 @@
         return part.element.animate(frames, { duration: SETTLE_TIME });
     }
 
-    /** The next song came, or the wait is over: the record and the title come in, once for each skip. */
+    /** How the ring of keys looks: how far it shrank towards its outer edge (0 whole, 1 only a line), how far it turned
+     * in degrees, and how much of it shows. */
+    function ringFrame(collapse, rotation, opacity) {
+        return {
+            "--ring-inner": `${((RING_INNER + (RING_LINE - RING_INNER) * collapse) * 100).toFixed(2)}%`,
+            "--ring-fade": collapse,
+            rotate: `${rotation}deg`,
+            opacity,
+        };
+    }
+
+    /** The ring as it shows now, with what is left of a skip before this one. */
+    function ringNow(element) {
+        const style = getComputedStyle(element);
+        const inner = parseFloat(style.getPropertyValue("--ring-inner")) / 100;
+        const collapse = element.classList.contains("ring-moving") && inner > 0
+            ? Math.min(1, Math.max(0, (inner - RING_INNER) / (RING_LINE - RING_INNER))) : 0;
+        return { collapse, rotation: parseFloat(style.rotate) || 0, opacity: Number(style.opacity) };
+    }
+
+    /** The animation that grows the ring back after a skip, which the next skip replaces. */
+    let ringMoving = null;
+
+    /**
+     * The old song's ring shrinks into a line and fades away. A copy of the ring does it, so that the ring itself can
+     * take the next song's keys whenever the Mac sends them, unseen until it grows back.
+     */
+    function ringOut(way, leaving) {
+        const ring = $("ring-labels");
+        const from = ringNow(ring);
+        ringMoving?.cancel();
+        ring.classList.remove("ring-moving");
+        ringMoving = ring.animate([{ opacity: 0 }], { duration: 1, fill: "forwards" });
+        $("wheel").querySelectorAll(".ring-ghost").forEach((ghost) => ghost.remove());
+        // A ring that an earlier skip sent away stays away until this one lands.
+        if (from.opacity < 0.05) return;
+        const ghost = ring.cloneNode(true);
+        ghost.removeAttribute("id");
+        ghost.classList.add("ring-ghost", "ring-moving");
+        ring.after(ghost);
+        const frames = [];
+        for (let i = 0; i <= 10; i++) {
+            const u = i / 10;
+            // The inner edge closes in, slowly at first and faster as the record speeds away, and the line that is left
+            // fades out at the end.
+            const eased = u * u * (3 - 2 * u);
+            frames.push(ringFrame(
+                from.collapse + (1 - from.collapse) * eased,
+                from.rotation + way * 40 * u * u,
+                from.opacity * (1 - Math.max(0, (u - 0.55) / 0.45) ** 1.5),
+            ));
+        }
+        ghost.animate(frames, { duration: ringOutTime(leaving), fill: "forwards" }).finished
+            .then(() => ghost.remove(), () => ghost.remove());
+    }
+
+    /** The next song's ring grows back inwards from the line at the outer edge and turns on the same way into place,
+     * once the old one is gone. */
+    function ringIn(way, delay) {
+        const ring = $("ring-labels");
+        const frames = [];
+        const steps = 16;
+        for (let i = 0; i <= steps; i++) {
+            const offset = (i / steps) ** 1.6;
+            const left = i === steps ? 0 : Math.exp((-RING_SETTLE * offset * SETTLE_TIME) / 1000);
+            frames.push({ offset, ...ringFrame(left, -way * 110 * left, Math.min(1, (1 - left) * 5)) });
+        }
+        ringMoving?.cancel();
+        ring.classList.add("ring-moving");
+        const animation = ring.animate(frames, { duration: SETTLE_TIME, delay, fill: "backwards" });
+        ringMoving = animation;
+        animation.finished.then(() => {
+            if (ringMoving === animation) ring.classList.remove("ring-moving");
+        }, () => {});
+    }
+
+    /** The next song came, or the wait is over: the record and the title come in, once for each skip, and the ring
+     * grows back once the old one is gone. */
     function land(mine) {
         if (flight !== mine || !mine.waiting) return;
         mine.waiting = false;
         for (const part of flyingParts()) fly(part.element, flyIn(part, mine.way));
+        ringIn(mine.way, Math.max(0, mine.ringGone - performance.now()));
         setTimeout(() => { if (flight === mine) flight = null; }, SETTLE_TIME);
     }
 
