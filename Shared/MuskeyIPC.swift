@@ -83,6 +83,13 @@ struct CLIRequest: Codable {
     var headless: Bool?
     /// The folder that `--add -o` writes the albums into, instead of the synced folder.
     var folder: String?
+    /// Keep Key, Keep Tempo and Keep Instruments: on or off, or nil to leave them as they are.
+    var keepKey: Bool?
+    var keepTempo: Bool?
+    var keepInstruments: Bool?
+    /// The iPhone app sets the key, the tempo and the instruments of the songs that it opens, so the Mac's kept changes
+    /// leave them alone.
+    var ownChanges: Bool?
 }
 
 extension CLIRequest {
@@ -97,7 +104,18 @@ extension CLIRequest {
             merged.stems = stems
             merged.mute = mute
         }
+        merged.keepKey = later.keepKey ?? keepKey
+        merged.keepTempo = later.keepTempo ?? keepTempo
+        merged.keepInstruments = later.keepInstruments ?? keepInstruments
         return merged
+    }
+
+    /// The request changes the keep toggles.
+    var changesKeeps: Bool { keepKey != nil || keepTempo != nil || keepInstruments != nil }
+
+    /// The request changes nothing but the keep toggles, which need no song and no listen.
+    var onlyKeeps: Bool {
+        changesKeeps && inputs.isEmpty && key == nil && stems == nil && mute == nil && speed == nil && from == nil && to == nil && notes == nil
     }
 }
 

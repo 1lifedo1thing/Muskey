@@ -73,7 +73,7 @@ enum StemsProgress: Equatable {
     case separating(Double)
 }
 
-/// Under the key row in the wide layout and above Lock Key on the card, while the stems aren't separated: separates
+/// Under the key row in the wide layout and above the Keep pill on the card, while the stems aren't separated: separates
 /// the song and shows the stems in its place.
 struct SeparateButton: View {
     let palette: Palette

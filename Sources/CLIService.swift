@@ -375,6 +375,11 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
         if let speed = request.speed { parts.append(String(format: "speed %.2f", speed)) }
         if request.from != nil || request.to != nil { parts.append("a part") }
         if let notes = request.notes { parts.append("notes \(notes)") }
+        if request.changesKeeps {
+            let kept = [request.keepKey == true ? "key" : nil, request.keepTempo == true ? "tempo" : nil, request.keepInstruments == true ? "instruments" : nil]
+            parts.append("keep \(kept.compactMap { $0 }.joined(separator: ","))")
+        }
+        if request.ownChanges == true { parts.append("changes from the iPhone") }
         return parts.joined(separator: ", ")
     }
 }

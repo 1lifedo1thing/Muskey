@@ -25,6 +25,7 @@ Song:
       --speed SPEED      Speed against the song's tempo: 0.9 or 90%
       --from TIME        Start of the part to play, loop or write: 1:12 or 72.5
       --to TIME          End of that part
+      --keep LIST        Changes that the next songs keep: key, tempo, instruments, or none
 
 Notes:
   -n, --notes STEM       Transcribe the notes of an instrument, or auto for the one that plays the most
@@ -60,6 +61,7 @@ Examples:
   muskey ~/Music/Album
   muskey "https://youtu.be/…" --stems vocals,piano --key +2
   muskey --key G                                    listen to the song that plays, then move it to G
+  muskey --keep key,tempo                           play the next songs in this key and at this tempo
   muskey spotify:track:4uLU6hMCjMI75M1A2tKUQC --key +2
   muskey song.mp3 --notes guitar
   muskey song.mp3 --key Em --mute vocals -o karaoke.m4a
@@ -101,7 +103,7 @@ func parse(_ arguments: [String]) -> Options {
     let valued: [String: String] = [
         "-k": "key", "--key": "key", "-s": "stems", "--stems": "stems", "-m": "mute", "--mute": "mute", "--speed": "speed",
         "--from": "from", "--to": "to", "-n": "notes", "--notes": "notes", "--capo": "capo", "--view": "view",
-        "-o": "output", "--output": "output", "-f": "format", "--format": "format",
+        "-o": "output", "--output": "output", "-f": "format", "--format": "format", "--keep": "keep",
     ]
     let flags: [String: String] = [
         "-l": "link", "--link": "link", "-q": "quiet", "--quiet": "quiet", "--json": "json", "-h": "help", "--help": "help",
@@ -130,6 +132,14 @@ func parse(_ arguments: [String]) -> Options {
         case "view":
             guard ["tab", "sheet", "roll"].contains(raw.lowercased()) else { fail("\(name) takes tab, sheet or roll", code: 2) }
             options.request.view = raw.lowercased()
+        case "keep":
+            let names = raw.lowercased().split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            guard !names.isEmpty, names.allSatisfy(["key", "tempo", "instruments", "none"].contains), !(names.contains("none") && names.count > 1) else {
+                fail("\(name) takes key, tempo, instruments or none", code: 2)
+            }
+            options.request.keepKey = names.contains("key")
+            options.request.keepTempo = names.contains("tempo")
+            options.request.keepInstruments = names.contains("instruments")
         case "output": options.output = raw
         case "format":
             guard let format = CLIFormat(rawValue: raw.lowercased()) else {
@@ -296,6 +306,7 @@ request.remote = ProcessInfo.processInfo.environment["SSH_CONNECTION"] != nil
 if request.stems != nil, request.mute != nil { fail("use either --stems or --mute", code: 2) }
 
 if let output = options.output {
+    if request.changesKeeps { fail("--keep can't be used with --output", code: 2) }
     request.command = .write
     guard request.format != nil || output != "-" else { fail("-o - needs --format to know what to write", code: 2) }
     request.format = request.format ?? CLIFormat(path: output)

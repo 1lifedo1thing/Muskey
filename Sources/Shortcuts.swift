@@ -46,11 +46,12 @@ struct ShortcutsSheet: View {
             Row(caps: [.key("←"), .key("→")], name: card ? "fifth" : "semitone"),
             Row(caps: [.key("↑"), .key("↓")], name: "octave"),
             Row(caps: [.key("⌫")], name: "original key"),
-            Row(caps: [.key("K")], name: "lock key"),
+            Row(caps: [.key("K")], name: "keep key"),
         ])
         let tempo = KeyGroup(name: "Tempo", symbol: "metronome", hue: 70, rows: [
             Row(caps: [.key("["), .key("]")], name: "slower or faster"),
             Row(caps: [.key("=")], name: "original tempo"),
+            Row(caps: [.key("\\")], name: "keep tempo"),
         ])
         let hud = KeyGroup(name: "HUD", symbol: "macwindow", hue: 95, rows: [
             Row(caps: [.key(hotkey)], name: sourcesFirst ? "sources" : "find key"),
@@ -85,6 +86,7 @@ struct ShortcutsSheet: View {
             Row(caps: [.key("2×"), .key(stems)], name: "original volume"),
             Row(caps: [.key("V")], name: "toggle vocals"),
             Row(caps: [.key("0")], name: "play all"),
+            Row(caps: [.key("I")], name: "keep instruments"),
         ])
         let song = KeyGroup(name: "Song", symbol: "music.note", hue: 32, rows: [
             Row(caps: [.key("⌘"), .key("S")], name: "save song"),

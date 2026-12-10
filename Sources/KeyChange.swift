@@ -9,7 +9,7 @@ enum Shift {
     static func text(_ semitones: Int) -> String { "\(short(semitones)) semitone\(abs(semitones) == 1 ? "" : "s")" }
 }
 
-/// A capsule button in the HUD's ink, for Stop Pitch Change, and a toggle with `isOn` for Lock Key, which turns
+/// A capsule button in the HUD's ink, for Stop Pitch Change, and a toggle with `isOn`, which turns
 /// to a red tint while it is on. `small` is the size that fits in the hint bar and along the bottom of the card.
 struct HUDButton: View {
     let title: LocalizedStringKey
@@ -23,8 +23,8 @@ struct HUDButton: View {
 
     /// The height of a small pill.
     static let smallHeight: CGFloat = 22
-    /// The round ? button beside Lock Key. Its outline makes a circle look taller than a pill of the same height, so
-    /// it is drawn a little smaller to appear as tall as Lock Key.
+    /// The round ? button beside the Keep pill. Its outline makes a circle look taller than a pill of the same height,
+    /// so it is drawn a little smaller to appear as tall as the pill.
     static let questionSize: CGFloat = 20
 
     private var on: Bool { isOn == true }
@@ -183,10 +183,16 @@ struct ShiftPill: View {
     }
 }
 
-/// The key that Lock Key moved a new song from, and the key that it moved it to.
+/// The key that Keep Key moved a new song from, and the key that it moved it to.
 struct KeyMove: Equatable {
     let from: DetectedKey
     let to: DetectedKey
+}
+
+/// The instruments that Keep Instruments gives every next song: the muted ones, and the volumes that aren't 100%.
+struct KeptStems: Equatable {
+    var muted: Set<Stem>
+    var volumes: [Stem: Double]
 }
 
 /// The change of key under the title, written short: `A → Cm` with the shift in a circle. While the pointer rests on
@@ -783,7 +789,7 @@ private struct StepButton: View {
 }
 
 /// The keys of the key picker. `band` is the short list on one line at the left of the hint bar of the wide layout,
-/// which has Lock Key and Stop Pitch Change at its right end. Every key is on the shortcuts, which ? shows.
+/// which has the Keep pill and Stop Pitch Change at its right end. Every key is on the shortcuts, which ? shows.
 struct KeyHints: View {
     /// The band along the bottom of the wide layout, the hints under the instruments and vocals, and karaoke's
     /// footer.
@@ -836,11 +842,11 @@ struct KeyHints: View {
             [Hint(keys: ["←", "→"], name: loopEnd == .start ? "nudge A" : "nudge B"), Hint(keys: ["⌥", "←", "→"], name: "by a beat"),
              Hint(keys: ["R"], name: "region loop"), Hint(keys: ["⌘", "+", "−"], name: "zoom")]
         case _ where waveform:
-            // The band has no room for hold R left of Lock Key, which the ⋯ menu lists as Loop Song.
+            // The band has no room for hold R left of the Keep pill, which the ⋯ menu lists as Loop Song.
             [Hint(keys: ["R"], name: "region loop")] + (style == .band ? [] : [Hint(keys: ["hold", "R"], name: "loop song")])
                 + (lanes ? [Hint(keys: ["hold", "W"], name: style == .footer ? "one waveform per instrument" : "per instrument")] : [])
                 // In a close-up, ⌘0 joins the zoom keys. The card splits these keys over two lines, which fit the whole
-                // name of ⌥W, while the band names it by its last words to keep the row left of Lock Key.
+                // name of ⌥W, while the band names it by its last words to keep the row left of the Keep pill.
                 + [Hint(keys: ["⌘", "+", "−"] + (zoomed ? ["0"] : []), name: "zoom"), Hint(keys: (seek ? ["←", "→"] : []) + ["scroll"], name: "move song")]
                 // The keys 1 to 9 show on the bars of the waveform, in keycaps of their own.
                 + (seek ? [Hint(keys: ["0"], name: loop ? "loop start" : "song start")] : [])
@@ -851,20 +857,20 @@ struct KeyHints: View {
             // Karaoke's footer, no wider than its record, leaves out L, which leaves karaoke for the keys, while the
             // seek hints need the room.
             // The band names L after the toggle, as the keys view and the Lyrics button do; karaoke's footer says that L
-            // leaves it. The band leaves L out with the chords and the vocals, which need the room.
-            ((style == .footer ? seek || chords : chords && vocals) ? [] : [Hint(keys: ["L"], name: style == .footer ? "close lyrics" : "lyrics")]) + [Hint(keys: ["↩"], name: focus ? "close karaoke" : "karaoke")]
+            // leaves it. The band leaves L out with the vocals and the chords or the 5 s keys, which need the room.
+            ((style == .footer ? seek || chords : vocals && (chords || seek)) ? [] : [Hint(keys: ["L"], name: style == .footer ? "close lyrics" : "lyrics")]) + [Hint(keys: ["↩"], name: focus ? "close karaoke" : "karaoke")]
                 + (vocals ? [Hint(keys: ["V"], name: "vocals")] : [])
-                + [Hint(keys: ["space"], name: "play or pause")]
+                // The band leaves out space, which plays and pauses in every player, for the Keep pill beside it.
+                + (style == .band ? [] : [Hint(keys: ["space"], name: "play or pause")])
                 + (focus && seek ? [Hint(keys: ["0–9"], name: "seek")] : focus && restart ? [Hint(keys: ["0"], name: "start over")] : [])
                 + (chords ? [Hint(keys: ["←", "→"], name: "transpose")] : seek ? [Hint(keys: ["←", "→"], name: "5 s")] : [])
                 + [Hint(keys: ["N", "P"], name: "skip")]
-                // The band keeps the wide glass's width: transpose, or the 5 s keys with the vocals, take the place of K,
-                // since the Lock Key button sits in the same row.
-                + (style == .band && (chords || seek && vocals) ? [] : [Hint(keys: ["K"], name: "lock key")]) + [Hint(keys: ["esc"], name: "close")]
+                // The band has the Keep pill in the same row, which shows K in its Key toggle.
+                + (style == .footer ? [Hint(keys: ["K"], name: "keep key")] : []) + [Hint(keys: ["esc"], name: "close")]
         case .band:
-            [Hint(keys: ["A–G"], name: "key"), Hint(keys: ["hold", "A–G"], name: otherMode), Hint(keys: ["⇧", "A–G"], name: "♯ or ♭"),
-             Hint(keys: ["↑", "↓"], name: "octave"), Hint(keys: ["⌫"], name: "original key"), Hint(keys: ["L"], name: "lyrics"),
-             Hint(keys: ["esc"], name: "close")]
+            // ⇧ for a sharp or flat and the octave arrows make room for the Keep pill: the shortcuts list them.
+            [Hint(keys: ["A–G"], name: "key"), Hint(keys: ["hold", "A–G"], name: otherMode), Hint(keys: ["⌫"], name: "original key"),
+             Hint(keys: ["L"], name: "lyrics"), Hint(keys: ["esc"], name: "close")]
         case .stems:
             // The lyrics list V in their own hints, so the tray under them leaves it out.
             // While an instrument plays at another volume, scrolling is known, and the hint names the way back to 100%.
@@ -969,6 +975,40 @@ struct WaveformKeysSwap<Content: View>: View {
     }
 }
 
+/// The hint bar of the wide layout: `hints` at its left and `controls` at its right. Over the waveform, its keys take
+/// the whole bar while the controls fade out, so the bar is as wide as the hints and the controls, never wider.
+struct BandKeys<Hints: View, Controls: View>: View {
+    @ObservedObject var wave: WaveState
+    /// The song can move, and the arrows move it 5 seconds.
+    var seek = false
+    /// A region loop is set, whose start 0 goes to.
+    var loop = false
+    var hintsOpacity = 1.0
+    let palette: Palette
+    @ViewBuilder let hints: Hints
+    @ViewBuilder let controls: Controls
+
+    var body: some View {
+        let on = (wave.hovered || wave.loopEnd != nil) && wave.waveform != nil
+        HStack(spacing: 16) {
+            hints.opacity(on ? 0 : hintsOpacity)
+            Spacer(minLength: 0)
+            controls
+                .opacity(on ? 0 : 1)
+                .allowsHitTesting(!on)
+        }
+        .overlay(alignment: .leading) {
+            if on {
+                KeyHints(seek: seek, waveform: true, lanes: (wave.waveform?.stems != nil || StemModel.installed) && Preferences.shared.waveformStyle == .ribbon,
+                         loopEnd: wave.loopEnd, zoomed: wave.zoom > 1, loop: loop, otherMode: "", palette: palette)
+                    .opacity(hintsOpacity)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: on)
+    }
+}
+
 struct Keycap: View {
     let text: String
     let palette: Palette
@@ -990,7 +1030,7 @@ struct Keycap: View {
     }
 }
 
-/// The menu bar item. Settings shows it always or only while a pitch change runs or Lock Key holds a key. It shows
+/// The menu bar item. Settings shows it always or only while a pitch change runs or Keep Key holds a key. It shows
 /// the key that the song plays in when Muskey knows it, and a turntable when it doesn't.
 final class StatusItem: NSObject {
     /// A turntable as a template silhouette: the record with its label cut out, and the tonearm on its right, in a
@@ -1153,6 +1193,8 @@ final class StatusItem: NSObject {
     var onFindKey: () -> Void = {}
     var onChangeKey: () -> Void = {}
     var onKeep: () -> Void = {}
+    var onKeepTempo: () -> Void = {}
+    var onKeepInstruments: () -> Void = {}
     var onStop: () -> Void = {}
     var onPlayAllStems: () -> Void = {}
     var onSettings: () -> Void = {}
@@ -1177,15 +1219,17 @@ final class StatusItem: NSObject {
     }
 
     /// `heard` is the key that the song plays in, as the HUD names it, and `kept` the key that the next songs get.
+    /// `keptTempo` and `keptInstruments` are on while the next songs get the tempo and the instruments of this one.
     /// `current` is the key that the song playing now is heard in, with the pitch change, and nil while Muskey
     /// doesn't know it. `stems` lists the stems that play while the others are muted, and is nil while every stem plays.
     /// `playing` is true while Muskey Player has a song, which the menu can stop, so the icon shows then too.
     /// `savable` is true while the song can be saved with its changes.
-    func update(shift: Int, from original: DetectedKey?, heard: DetectedKey?, kept: DetectedKey?, current: DetectedKey?, stems: [Stem]?,
-                alwaysShown: Bool, playing: Bool, savable: Bool, miniPlayer: Bool, hotkey: Shortcut, micHotkey: Shortcut, recording: String? = nil)
+    func update(shift: Int, from original: DetectedKey?, heard: DetectedKey?, kept: DetectedKey?, keptTempo: Bool, keptInstruments: Bool,
+                current: DetectedKey?, stems: [Stem]?, alwaysShown: Bool, playing: Bool, savable: Bool, miniPlayer: Bool, hotkey: Shortcut,
+                micHotkey: Shortcut, recording: String? = nil)
     {
         if let recording { return showRecording(recording, micHotkey: micHotkey) }
-        let changing = shift != 0 || kept != nil || stems != nil
+        let changing = shift != 0 || kept != nil || keptTempo || keptInstruments || stems != nil
         guard changing || alwaysShown || playing else {
             if let item { NSStatusBar.system.removeStatusItem(item) }
             item = nil
@@ -1212,9 +1256,15 @@ final class StatusItem: NSObject {
             let header = if let original, let heard, shift != 0 { "\(original.name) → \(heard.name)" } else { heard?.name ?? Shift.text(shift) }
             menu.addItem(.sectionHeader(title: header))
             menu.addItem(menuItem("Change Key…", #selector(changeKey), hotkey: hotkey))
-            let keep = menuItem("Lock Key for Next Songs", #selector(keep))
+            let keep = menuItem("Keep Key for Next Songs", #selector(keep))
             keep.state = kept == nil ? .off : .on
             menu.addItem(keep)
+            let keepTempo = menuItem("Keep Tempo for Next Songs", #selector(keepTempo))
+            keepTempo.state = keptTempo ? .on : .off
+            menu.addItem(keepTempo)
+            let keepInstruments = menuItem("Keep Instruments for Next Songs", #selector(keepInstruments))
+            keepInstruments.state = keptInstruments ? .on : .off
+            menu.addItem(keepInstruments)
             if let stems {
                 let item = menuItem("Play All Stems", #selector(playAllStems))
                 // Every stem plays when only their volumes changed.
@@ -1269,6 +1319,8 @@ final class StatusItem: NSObject {
     @objc private func findKey() { onFindKey() }
     @objc private func changeKey() { onChangeKey() }
     @objc private func keep() { onKeep() }
+    @objc private func keepTempo() { onKeepTempo() }
+    @objc private func keepInstruments() { onKeepInstruments() }
     @objc private func stop() { onStop() }
     @objc private func save() { onSave() }
     @objc private func playAllStems() { onPlayAllStems() }

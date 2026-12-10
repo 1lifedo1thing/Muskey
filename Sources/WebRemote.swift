@@ -153,6 +153,10 @@ struct WebNotes: Encodable {
         var rewindAgo: Double?
         /// The song steps back soon: stems or lyrics are prepared while it plays, and the phone asks more often.
         var rewindSoon = false
+        /// Keep Key, Keep Tempo and Keep Instruments: the next songs get the key, the tempo or the instruments of this one.
+        var keepKey = false
+        var keepTempo = false
+        var keepInstruments = false
 
         struct Loop: Encodable {
             let start: Double
@@ -221,7 +225,8 @@ struct WebNotes: Encodable {
 
         enum CodingKeys: CodingKey {
             case title, artist, app, playing, listening, key, shift, relative, bpm, speed, cover, muted, relativeKeys, song, position, duration,
-                 seekable, mac, mutedStems, stemVolumes, separating, hasNext, hasPrevious, listeners, loop, mic, recording, wave, source, sourceApp, rewinds, rewindAgo, rewindSoon
+                 seekable, mac, mutedStems, stemVolumes, separating, hasNext, hasPrevious, listeners, loop, mic, recording, wave, source, sourceApp, rewinds, rewindAgo, rewindSoon,
+                 keepKey, keepTempo, keepInstruments
         }
     }
 
@@ -232,7 +237,7 @@ struct WebNotes: Encodable {
         "waveform", "music.note.list", "arrow.clockwise", "xmark", "music.note", "ear", "minus", "plus", "gobackward.5", "goforward.5", "iphone",
         "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.down", "arrow.down.app", "square.and.arrow.up", "folder", "gearshape", "arrow.counterclockwise",
         "mic.fill", "stop.fill", "trash", "speaker.slash.fill", "aqi.medium", "text.bubble.fill", "record.circle",
-        "backward.fill", "forward.fill", "backward.end", "forward.end", "repeat.1", "hand.tap",
+        "backward.fill", "forward.fill", "backward.end", "forward.end", "repeat.1", "hand.tap", "lock.fill", "lock.open",
     ]
 
     /// The icon of a running app, 96 pixels square. Only running apps, so the page can't ask what else is installed.
@@ -572,6 +577,9 @@ struct WebNotes: Encodable {
             play.key = action.key
             play.speed = action.speed
             play.stems = action.stems
+            play.keepKey = action.keepKey
+            play.keepTempo = action.keepTempo
+            play.keepInstruments = action.keepInstruments
             let request = play
             return json(WebJob(await MainActor.run { CLIService.shared.handle(request) }))
         case "api/stream" where request.method == "GET" && parts.count == 2:
@@ -1021,6 +1029,10 @@ struct WebNotes: Encodable {
         var key: String?
         var speed: Double?
         var stems: [String]?
+        /// Keep Key, Keep Tempo and Keep Instruments, which change at once and wait for nothing.
+        var keepKey: Bool?
+        var keepTempo: Bool?
+        var keepInstruments: Bool?
     }
 
     /// What the page sends to play a song or write it with changes.
@@ -1035,6 +1047,9 @@ struct WebNotes: Encodable {
         var notes: String?
         /// m4a for the changed song, json for its notes.
         var format: String?
+        /// The iPhone app sets the key, the tempo and the instruments of the song itself, so the Mac's Keep Key, Keep
+        /// Tempo and Keep Instruments leave the song alone.
+        var ownChanges: Bool?
     }
 
     /// A job as the page reads it: the file is named by the job, never by its path.
@@ -1322,6 +1337,7 @@ struct WebNotes: Encodable {
         request.from = action.from
         request.to = action.to
         request.notes = action.notes
+        request.ownChanges = write ? nil : action.ownChanges
         if write {
             guard let format = action.format, format == "m4a" || format == "json" else { return .text("Wrong format", status: 400) }
             request.format = CLIFormat(rawValue: format)
