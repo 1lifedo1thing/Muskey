@@ -112,6 +112,12 @@
                 if (isMarqueeLine(node)) watchMarquee(node);
                 node.querySelectorAll(".song-title, .song-artist").forEach(watchMarquee);
             }
+            // A list that is drawn again drops its old rows, which stop being watched.
+            for (const node of mutation.removedNodes) {
+                if (!(node instanceof HTMLElement) || node.isConnected) continue;
+                if (isMarqueeLine(node)) marqueeSizes.unobserve(node);
+                node.querySelectorAll(".song-title, .song-artist").forEach((line) => marqueeSizes.unobserve(line));
+            }
         }
     }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
     document.querySelectorAll(".song-title, .song-artist").forEach(watchMarquee);
