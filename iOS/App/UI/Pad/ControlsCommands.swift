@@ -3,7 +3,7 @@ import SwiftUI
 /// The Controls menu: what the transport, the ring and the dock do, with keys for a hardware keyboard. An iPad lists
 /// them in its menu bar and in the overlay that holding ⌘ shows. Keys without ⌘ go to the search bar instead while
 /// it has the keyboard, so typing a space or moving the cursor never plays, pauses or skips.
-/// Only an iPad has the menu: on an iPhone, the commands kept the home indicator from hiding.
+/// Only an iPad has the menu, so the iPhone app stays as it was.
 struct ControlsCommands: Commands {
     var body: some Commands {
         if UIDevice.current.userInterfaceIdiom == .pad {
