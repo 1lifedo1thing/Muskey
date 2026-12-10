@@ -49,6 +49,14 @@ final class LiveActivityPushTests: XCTestCase {
         XCTAssertEqual(LiveActivityPush.environment(inProfile: Data("not a profile".utf8)), "sandbox")
     }
 
+    /// TestFlight and the App Store install the app without its profile, and those installs take production pushes.
+    func testNoProfileMeansProduction() throws {
+        XCTAssertEqual(LiveActivityPush.environment(profile: nil), "production")
+        let development = try PropertyListSerialization.data(fromPropertyList: ["Entitlements": ["aps-environment": "development"]],
+                                                             format: .xml, options: 0)
+        XCTAssertEqual(LiveActivityPush.environment(profile: development), "sandbox")
+    }
+
     func testRelayConfig() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("PushRelay-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }

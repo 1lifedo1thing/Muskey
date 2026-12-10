@@ -7,7 +7,8 @@ import Foundation
 struct LiveActivityPush: Sendable {
     let url: URL
     let credential: String
-    /// "sandbox" for development builds and the simulator, "production" when the profile asks for it.
+    /// "sandbox" for development builds and the simulator, "production" for TestFlight, the App Store and a profile
+    /// that asks for it.
     let environment: String
 
     static let topic = "com.lowtechguys.Muskey.push-type.liveactivity"
@@ -33,10 +34,20 @@ struct LiveActivityPush: Sendable {
     }
 
     static func apnsEnvironment(_ bundle: Bundle = .main) -> String {
-        guard let profile = bundle.url(forResource: "embedded", withExtension: "mobileprovision"),
-              let data = try? Data(contentsOf: profile)
-        else { return "sandbox" }
-        return environment(inProfile: data)
+        #if targetEnvironment(simulator)
+            return "sandbox"
+        #else
+            let profile = bundle.url(forResource: "embedded", withExtension: "mobileprovision").flatMap { try? Data(contentsOf: $0) }
+            return environment(profile: profile)
+        #endif
+    }
+
+    /// The App Store and TestFlight strip `embedded.mobileprovision` from the app and sign it for production pushes, so
+    /// an app without one uses production. Development and ad hoc builds carry their profile, which names the
+    /// environment.
+    static func environment(profile: Data?) -> String {
+        guard let profile else { return "production" }
+        return environment(inProfile: profile)
     }
 
     /// The `aps-environment` of a provisioning profile, which is a signed message with its plist in clear text.
