@@ -88,3 +88,15 @@ for so in "$FIRST/lib-dynload/"*.so; do
     echo "$framework/$full" > "$DEST/lib/python$MINOR/lib-dynload/${file%.so}.fwork"
 done
 echo "$IDENTITY" > "$SIGNED_BY"
+
+# Python.framework comes without a privacy manifest, and libpython imports APIs that need a reason, so the manifest is
+# added after Xcode embeds the framework, and the framework is signed again around it. Xcode copies a fresh framework
+# when the XCframework changes, and the manifest is then added again.
+PYTHON_FRAMEWORK="$CODESIGNING_FOLDER_PATH/Frameworks/Python.framework"
+if [ -d "$PYTHON_FRAMEWORK" ] && ! cmp -s "$ROOT/iOS/Python/Python.xcprivacy" "$PYTHON_FRAMEWORK/PrivacyInfo.xcprivacy"; then
+    cp "$ROOT/iOS/Python/Python.xcprivacy" "$PYTHON_FRAMEWORK/PrivacyInfo.xcprivacy"
+    if [ "${CODE_SIGNING_ALLOWED:-YES}" = "YES" ]; then
+        /usr/bin/codesign --force --sign "$IDENTITY" ${OTHER_CODE_SIGN_FLAGS:-} -o runtime --timestamp=none \
+            --preserve-metadata=identifier,entitlements,flags --generate-entitlement-der "$PYTHON_FRAMEWORK"
+    fi
+fi
