@@ -90,6 +90,21 @@ final class TurnMeter {
         }.joined(separator: "|")
     }
 
+    /// Library/Caches/turn-meter.txt, which starts empty at each launch with `--turn-meter`.
+    static let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("turn-meter.txt")
+    private static var fileStarted = false
+
+    private static func appendToFile(_ line: String) {
+        if !fileStarted {
+            fileStarted = true
+            try? Data().write(to: file)
+        }
+        guard let handle = try? FileHandle(forWritingTo: file) else { return }
+        defer { try? handle.close() }
+        _ = try? handle.seekToEnd()
+        try? handle.write(contentsOf: Data(line.utf8))
+    }
+
     fileprivate func tick() {
         lastTick = CACurrentMediaTime()
         guard interval != nil, ticks.count < 8 else { return }
@@ -116,8 +131,13 @@ final class TurnMeter {
         summary = String(format: "steps=%d|rate=%.0f|mean=%.1f|max=%.1f|missed=%d|first=%.0f|late=%@|head=%@|ticks=%@|%@|fps=%d",
                          steps.count, rate, mean, gaps.max() ?? 0, late.count, first, where_, start, frames,
                          eventCounts(until: CACurrentMediaTime()), fps)
-        Logger(subsystem: "com.lowtechguys.Muskey", category: "PageTurn").info("turn \(self.summary, privacy: .public)")
-        print("turn \(summary)")
+        // Notice, since the system keeps notices in its log store and drops info lines. Standard error isn't buffered,
+        // so a console sees each line as soon as the turn ends. The file in Caches can be copied off an iPhone after the
+        // run, also without a console.
+        Logger(subsystem: "com.lowtechguys.Muskey", category: "PageTurn").notice("turn \(self.summary, privacy: .public)")
+        let line = "turn \(summary)\n"
+        FileHandle.standardError.write(Data(line.utf8))
+        Self.appendToFile(line)
     }
 }
 
