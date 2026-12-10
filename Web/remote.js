@@ -424,8 +424,9 @@
     let relative = false;
     let speed = 1;
     let muted = new Set();
-    /** Keep Key, Keep Tempo and Keep Instruments on the Mac: the next songs get the key, the tempo or the instruments. */
+    /** Lock Key, Lock Tempo and Lock Instruments on the Mac: the next songs get the key, the tempo or the instruments. */
     let keeps = { keepKey: false, keepTempo: false, keepInstruments: false };
+    const KEEPS = [["keep-key", "keepKey"], ["keep-tempo", "keepTempo"], ["keep-instruments", "keepInstruments"]];
     const keepsOf = (state) => ({ keepKey: Boolean(state?.keepKey), keepTempo: Boolean(state?.keepTempo), keepInstruments: Boolean(state?.keepInstruments) });
     let sheet = null;
     /** A change made here a moment ago, which the next answers about the Mac's state don't undo. */
@@ -1016,12 +1017,12 @@
         drawSaveAndNotes();
     }
 
-    /** The Keep buttons: Keep key beside the key once the song's key is known, Keep in the Tempo and Instruments heads. */
+    /** The locks: Lock key beside the key while the key is changed or the lock is on, so it can be turned off in the
+     *  song's key, and Lock tempo and Lock instruments at the end of the Tempo and Instruments heads. */
     function drawKeeps() {
         for (const [id, name] of KEEPS) $(id).setAttribute("aria-pressed", String(keeps[name]));
-        $("keep-key").hidden = !state?.key && !keeps.keepKey;
+        $("keep-key").hidden = !(state?.key && (shift !== 0 || relative)) && !keeps.keepKey;
     }
-    const KEEPS = [["keep-key", "keepKey"], ["keep-tempo", "keepTempo"], ["keep-instruments", "keepInstruments"]];
 
     // MARK: Key
 
@@ -1196,6 +1197,7 @@
         const change = $("change-pill");
         change.hidden = !key || (shift === 0 && !relative);
         $("key-reset").hidden = shift === 0 && !relative;
+        drawKeeps();
         change.classList.toggle("honey", Boolean(key) && (shift !== 0 || relative));
         if (key && shift === 0 && !relative) change.replaceChildren(keyName(key));
         else if (key) {

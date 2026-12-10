@@ -148,7 +148,7 @@
             <div class="record-over" aria-hidden="true"><span class="skip-glyph" id="skip-glyph"><span class="icon"></span></span></div>
         </div>
         <div class="names large" id="names"><div class="song-title" id="song-title"></div><div class="song-artist" id="song-artist"></div></div>
-        <div class="change-row"><span class="pill" id="change-pill" hidden></span><button class="reset" id="key-reset" aria-label="Reset key" hidden><span class="icon" style="--symbol: url(/api/symbol/arrow.counterclockwise)"></span></button><button class="keep" id="keep-key" aria-pressed="false" hidden><span class="icon"></span>Keep key</button></div>
+        <div class="change-row"><span class="pill" id="change-pill" hidden></span><button class="reset" id="key-reset" aria-label="Reset key" hidden><span class="icon" style="--symbol: url(/api/symbol/arrow.counterclockwise)"></span></button><button class="keep" id="keep-key" aria-pressed="false" hidden><span class="icon"></span>Lock key</button></div>
         </div>
         <div id="sheet" hidden></div>
     </div>
@@ -159,7 +159,7 @@
         <div class="more" id="more">
             <div class="more-in" id="more-in">
                 <section class="sec">
-                    <div class="sec-head"><span class="label-main"><span class="sec-label">Tempo</span><button class="keep" id="keep-tempo" aria-pressed="false" aria-label="Keep tempo"><span class="icon"></span>Keep</button></span><span class="label-side"><button class="reset" id="speed-reset" aria-label="Reset tempo" hidden><span class="icon" style="--symbol: url(/api/symbol/arrow.counterclockwise)"></span></button><span class="pill" id="speed-pill" hidden></span></span></div>
+                    <div class="sec-head"><span class="sec-label">Tempo</span><span class="label-side"><button class="reset" id="speed-reset" aria-label="Reset tempo" hidden><span class="icon" style="--symbol: url(/api/symbol/arrow.counterclockwise)"></span></button><span class="pill" id="speed-pill" hidden></span><button class="keep small" id="keep-tempo" aria-pressed="false"><span class="icon"></span>Lock tempo</button></span></div>
                     <div class="wide-step" id="wide-step">
                         <button class="down" data-step="-5" aria-label="5% slower">−5</button>
                         <button class="down" data-step="-1" aria-label="1% slower">−1</button>
@@ -169,7 +169,7 @@
                     </div>
                 </section>
                 <section class="sec">
-                    <div class="sec-head"><span class="label-main"><span class="sec-label">Instruments</span><button class="keep" id="keep-instruments" aria-pressed="false" aria-label="Keep instruments"><span class="icon"></span>Keep</button></span><span class="separating" id="separating" role="progressbar" aria-label="Separating" hidden><span class="fill"></span><span class="label">Separating</span></span><button class="reset" id="play-all" aria-label="Play all instruments" hidden><span class="icon" style="--symbol: url(/api/symbol/arrow.counterclockwise)"></span></button></div>
+                    <div class="sec-head"><span class="sec-label">Instruments</span><span class="separating" id="separating" role="progressbar" aria-label="Separating" hidden><span class="fill"></span><span class="label">Separating</span></span><span class="label-side"><button class="reset" id="play-all" aria-label="Play all instruments" hidden><span class="icon" style="--symbol: url(/api/symbol/arrow.counterclockwise)"></span></button><button class="keep small" id="keep-instruments" aria-pressed="false"><span class="icon"></span>Lock instruments</button></span></div>
                     <div class="stems" id="stems" role="group" aria-label="Instruments"></div>
                 </section>
                 <section class="sec" id="recording-section" hidden>
