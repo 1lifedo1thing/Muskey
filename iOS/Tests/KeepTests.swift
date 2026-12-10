@@ -1,7 +1,7 @@
 @testable import Muskey
 import XCTest
 
-/// Keep Key, Keep Tempo and Keep Instruments: the next songs get the kept changes, which win over a song's memory
+/// Lock Key, Lock Tempo and Lock Instruments: the next songs get the kept changes, which win over a song's memory
 /// without being saved as its own, and a kept key waits until the next song's key is known.
 @MainActor
 final class KeepTests: XCTestCase {
@@ -28,6 +28,18 @@ final class KeepTests: XCTestCase {
         XCTAssertEqual(cSharpMinor.shift(to: cMinor), -1)
         XCTAssertEqual(cMinor.shift(to: try XCTUnwrap(MusicKey("G"))), 4, "C minor to E minor, the relative of G major")
         XCTAssertEqual(cMinor.shift(to: cMinor), 0)
+    }
+
+    func testLockKeyShowsWhileTheKeyIsChangedOrLocked() {
+        XCTAssertNotNil(player.shiftedKey, "the song's key is known")
+        XCTAssertFalse(player.canKeepKey, "the song plays in its own key")
+        player.setSemitones(2)
+        XCTAssertTrue(player.canKeepKey)
+        player.toggleKeepKey()
+        player.resetKey()
+        XCTAssertTrue(player.canKeepKey, "the lock is on, so it can be turned off")
+        player.toggleKeepKey()
+        XCTAssertFalse(player.canKeepKey)
     }
 
     func testWithoutKeepTheNextSongPlaysAsItsMemorySays() async throws {

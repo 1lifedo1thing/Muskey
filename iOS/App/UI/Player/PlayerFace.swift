@@ -173,7 +173,7 @@ struct KeyChangeRow: View {
             }
             // Under the record only: between Key down and Key up under the lyrics there is no room for it.
             if !large, player.canKeepKey {
-                KeepToggle(title: "Keep key", isOn: player.keepKey, waiting: player.keyPending) {
+                LockToggle(title: "Lock key", isOn: player.keepKey, waiting: player.keyPending) {
                     player.toggleKeepKey()
                     Haptics.tick()
                 }
@@ -209,12 +209,14 @@ struct KeyChangeRow: View {
     }
 }
 
-/// Keep Key, Keep Tempo and Keep Instruments: a capsule with a lock, red while the next songs get the change. `waiting`
-/// shows a spinner while a new song waits for its key to be found.
-struct KeepToggle: View {
+/// Lock Key, Lock Tempo and Lock Instruments: a capsule with a lock, red while the next songs get the change. `waiting`
+/// shows a spinner while a new song waits for its key to be found. The `small` one sits at the end of a heading in the
+/// dock, beside the smaller pills there.
+struct LockToggle: View {
     let title: String
     let isOn: Bool
     var waiting = false
+    var small = false
     let action: () -> Void
 
     var body: some View {
@@ -223,7 +225,7 @@ struct KeepToggle: View {
                 // The open lock is the wider glyph, and holds the place of the closed lock and the spinner, so the
                 // toggle keeps its width and the key row stays still when it turns on.
                 Image(systemName: "lock.open")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: small ? 8.5 : 10, weight: .bold))
                     .hidden()
                     .overlay {
                         if waiting {
@@ -232,20 +234,21 @@ struct KeepToggle: View {
                                 .tint(Theme.redText)
                         } else {
                             Image(systemName: isOn ? "lock.fill" : "lock.open")
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.system(size: small ? 8.5 : 10, weight: .bold))
                         }
                     }
                 Text(title)
-                    .font(Theme.font(13, .bold))
+                    .font(Theme.font(small ? 11 : 13, .bold))
             }
             .foregroundStyle(isOn ? Theme.redText : Theme.muted)
             .fixedSize()
-            .padding(.horizontal, 9)
-            .frame(height: 24)
+            .padding(.horizontal, small ? 7 : 9)
+            .frame(height: small ? 20 : 24)
             .background(isOn ? Theme.redTint : Theme.fill, in: .capsule)
-            .padding(.vertical, 10)
+            // A taller place to tap than the capsule shows, as the other pills have.
+            .padding(.vertical, small ? 12 : 10)
             .contentShape(Rectangle())
-            .padding(.vertical, -10)
+            .padding(.vertical, small ? -12 : -10)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)

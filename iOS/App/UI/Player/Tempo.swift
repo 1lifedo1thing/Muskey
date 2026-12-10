@@ -19,12 +19,6 @@ struct TempoSection: View {
         VStack(spacing: 8) {
             HStack {
                 SectionLabel(text: "Tempo")
-                KeepToggle(title: "Keep", isOn: player.keepTempo) {
-                    player.toggleKeepTempo()
-                    Haptics.tick()
-                }
-                .accessibilityLabel("Keep tempo")
-                .accessibilityIdentifier("keepTempo")
                 Spacer()
                 HStack(spacing: 8) {
                     if abs(speed - 1) > 0.001 {
@@ -40,11 +34,19 @@ struct TempoSection: View {
                             .font(Theme.font(13, .bold))
                             .monospacedDigit()
                             .foregroundStyle(tone ?? Theme.ink)
+                            // Whole beside the lock, which would otherwise squeeze 0.9x into an ellipsis.
+                            .fixedSize()
                             .padding(.horizontal, 9)
                             .frame(height: 24)
                             .background(speed < 0.999 ? Theme.slowerTint : speed > 1.001 ? Theme.fasterTint : Theme.fill, in: .capsule)
                             .accessibilityIdentifier("speedPill")
                     }
+                    // At the end of the row, after the pill, so the lock doesn't move when the pill shows.
+                    LockToggle(title: "Lock tempo", isOn: player.keepTempo, small: true) {
+                        player.toggleKeepTempo()
+                        Haptics.tick()
+                    }
+                    .accessibilityIdentifier("keepTempo")
                 }
                 .animation(.snappy(duration: 0.2), value: abs(speed - 1) > 0.001)
             }

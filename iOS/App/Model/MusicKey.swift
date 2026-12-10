@@ -33,7 +33,7 @@ struct MusicKey: Hashable, Codable, Sendable {
     /// The relative major or minor.
     var relative: MusicKey { minor ? MusicKey(tonic: tonic + 3, minor: false) : MusicKey(tonic: tonic - 3, minor: true) }
 
-    /// The shift from this key to `target`, from −6 to +5 semitones, as the Mac's Keep Key moves a song: to the target
+    /// The shift from this key to `target`, from −6 to +5 semitones, as the Mac's Lock Key moves a song: to the target
     /// itself in the same mode, or to its relative key in the other mode, so A major goes to E♭ major for C minor.
     func shift(to target: MusicKey) -> Int {
         let goal = target.minor == minor ? target : target.relative

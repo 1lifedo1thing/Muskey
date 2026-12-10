@@ -1,18 +1,28 @@
 import XCTest
 
-/// Keep key under the record, and Keep beside Tempo and Instruments in the dock: each turns on and off, and the next
-/// song plays with the kept key, tempo and instruments.
+/// Lock key under the record, and Lock tempo and Lock instruments in the dock: each turns on and off, and the next
+/// song plays with the locked key, tempo and instruments.
 final class PlayerKeepTests: PlayerFaceTestCase {
 
-    func testKeepKeyTurnsOnAndOff() {
+    /// Lock key shows only while the key is changed, and while it is on, so it can be turned off in the song's key.
+    func testKeepKeyShowsWhileTheKeyIsChanged() {
         launch()
+        let ring = element("ring")
+        waitFor { self.value("ring") == "E major, 0" }
+        XCTAssertFalse(element("keepKey").exists)
+        point(on: ring, slot: 1).tap()
+        waitFor { self.value("ring").hasPrefix("B major") }
         let keep = element("keepKey")
         XCTAssertTrue(keep.appears(within: 4))
+        XCTAssertEqual(keep.label, "Lock key")
         waitFor { self.value("keepKey") == "Off" }
         keep.tap()
         waitFor { self.value("keepKey") == "On" }
+        element("resetKey").tap()
+        waitFor { self.value("ring") == "E major, 0" }
+        XCTAssertEqual(value("keepKey"), "On")
         keep.tap()
-        waitFor { self.value("keepKey") == "Off" }
+        XCTAssertTrue(keep.disappears(within: 4))
     }
 
     func testKeptKeyMovesTheNextSong() {
@@ -50,7 +60,7 @@ final class PlayerKeepTests: PlayerFaceTestCase {
         XCTAssertEqual(speed(), 0.95, accuracy: 0.001)
         XCTAssertEqual(value("stem-drums"), "0%")
 
-        // With Keep Tempo off, the next song plays at its own tempo, and still without the drums.
+        // With Lock Tempo off, the next song plays at its own tempo, and still without the drums.
         element("keepTempo").tap()
         waitFor { self.value("keepTempo") == "Off" }
         element("nextSong").tap()

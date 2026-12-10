@@ -52,12 +52,6 @@ struct InstrumentsSection: View {
         VStack(spacing: 8) {
             HStack(spacing: 10) {
                 SectionLabel(text: "Instruments")
-                KeepToggle(title: "Keep", isOn: player.keepInstruments) {
-                    player.toggleKeepInstruments()
-                    Haptics.tick()
-                }
-                .accessibilityLabel("Keep instruments")
-                .accessibilityIdentifier("keepInstruments")
                 // The progress sits in the header, apart from the volume rings, which it would look like.
                 if player.instrumentsWaiting {
                     SeparatingBar(progress: player.separationProgress ?? 0)
@@ -73,6 +67,11 @@ struct InstrumentsSection: View {
                     .accessibilityIdentifier("playAllInstruments")
                     .transition(.scale.combined(with: .opacity))
                 }
+                LockToggle(title: "Lock instruments", isOn: player.keepInstruments, small: true) {
+                    player.toggleKeepInstruments()
+                    Haptics.tick()
+                }
+                .accessibilityIdentifier("keepInstruments")
             }
             .animation(.snappy(duration: 0.2), value: changed)
             .animation(.easeOut(duration: 0.2), value: player.instrumentsWaiting)

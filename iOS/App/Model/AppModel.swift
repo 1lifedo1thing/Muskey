@@ -396,16 +396,16 @@ final class Player {
     /// only the number shown, never the tempo that plays.
     private(set) var bpmScale: Double = 1
     private(set) var volumes: [Stem: Float] = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, 1) })
-    /// Keep Key: the key that every next song is moved to, from the key heard when it was turned on and from every
-    /// change of the key after that. Nil while Keep Key is off.
+    /// Lock Key: the key that every next song is moved to, from the key heard when it was turned on and from every
+    /// change of the key after that. Nil while Lock Key is off.
     private(set) var keptKey: MusicKey?
-    /// Keep Tempo: the speed that every next song plays at. Nil while Keep Tempo is off.
+    /// Lock Tempo: the speed that every next song plays at. Nil while Lock Tempo is off.
     private(set) var keptSpeed: Double?
-    /// Keep Instruments: the volumes that every next song plays with. Nil while Keep Instruments is off.
+    /// Lock Instruments: the volumes that every next song plays with. Nil while Lock Instruments is off.
     private(set) var keptVolumes: [Stem: Float]?
     /// The song that plays waits for its key, which moves it to the kept key once it is known.
     private(set) var keyPending = false
-    /// What the song that plays got from Keep Key, Keep Tempo and Keep Instruments rather than from a person. Its memory
+    /// What the song that plays got from Lock Key, Lock Tempo and Lock Instruments rather than from a person. Its memory
     /// keeps what it had for these, so a kept change is never saved as the song's own.
     @ObservationIgnored private var fromKeep: Set<KeptChange> = []
     enum KeptChange { case key, tempo, instruments }
@@ -518,10 +518,11 @@ final class Player {
     var keepKey: Bool { keptKey != nil }
     var keepTempo: Bool { keptSpeed != nil }
     var keepInstruments: Bool { keptVolumes != nil }
-    /// Keep Key needs the key that plays, which a song has once its key is known.
-    var canKeepKey: Bool { keptKey != nil || shiftedKey != nil }
+    /// Lock Key shows while the song plays in another key than its own, once that key is known, and while it is on,
+    /// so it can be turned off, also on a song that waits for its key.
+    var canKeepKey: Bool { keptKey != nil || (semitones != 0 && shiftedKey != nil) }
 
-    /// Keep Key on the key row: the next songs are moved to the key that plays now.
+    /// Lock Key on the key row: the next songs are moved to the key that plays now.
     func toggleKeepKey() {
         if keptKey != nil {
             keptKey = nil
@@ -531,10 +532,10 @@ final class Player {
         }
     }
 
-    /// Keep Tempo in the Tempo section: the next songs play at the tempo that plays now.
+    /// Lock Tempo in the Tempo section: the next songs play at the tempo that plays now.
     func toggleKeepTempo() { keptSpeed = keptSpeed == nil ? speed : nil }
 
-    /// Keep Instruments in the Instruments section: the next songs play with the instruments as they play now.
+    /// Lock Instruments in the Instruments section: the next songs play with the instruments as they play now.
     func toggleKeepInstruments() { keptVolumes = keptVolumes == nil ? volumes : nil }
 
     /// The kept key, tempo and instruments for a song that starts: they win over the song's memory, which keeps what it
@@ -735,7 +736,7 @@ final class Player {
     func setSemitones(_ value: Int) {
         semitones = max(-12, min(12, value))
         if streaming { model?.sendToMac(.semitones(semitones)) } else { engine.setSemitones(Double(semitones)) }
-        // A change of the key while Keep Key is on is the key that the next songs get.
+        // A change of the key while Lock Key is on is the key that the next songs get.
         keyPending = false
         fromKeep.remove(.key)
         if keptKey != nil, let heard = shiftedKey { keptKey = heard }
@@ -770,7 +771,7 @@ final class Player {
         remember()
     }
 
-    /// A change of the instruments while Keep Instruments is on is the one that the next songs get.
+    /// A change of the instruments while Lock Instruments is on is the one that the next songs get.
     private func instrumentsChanged() {
         fromKeep.remove(.instruments)
         if keptVolumes != nil { keptVolumes = volumes }
