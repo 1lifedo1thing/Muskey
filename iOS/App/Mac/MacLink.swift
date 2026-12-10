@@ -539,21 +539,32 @@ final class MacLink: MacService {
     /// answer.
     func listedSongs() -> [Song] {
         guard let mac = current, let listing = listings[mac.id] else { return [] }
-        return listing.songs.map { $0.song(macID: mac.id) }
+        return SongAnalysisStore.shared.apply(to: listing.songs.map { $0.song(macID: mac.id) })
     }
 
+    /// The current Mac's songs, with the keys that Analyze found for them filled in where the listing has none yet.
     func songs() async throws -> [Song] {
         guard let mac = current else { throw Failure.noMac }
         do {
             let library: MacWire.Library = try await get("/api/library", mac: mac)
             keep(library, of: mac.id)
             if library.pending > 0 { refreshSoon() }
-            return library.songs.map { $0.song(macID: mac.id) }
+            return SongAnalysisStore.shared.apply(to: library.songs.map { $0.song(macID: mac.id) })
         } catch {
             // The songs from the last answer, while the Mac can't be reached.
-            if let listing = listings[mac.id] { return listing.songs.map { $0.song(macID: mac.id) } }
+            if listings[mac.id] != nil { return listedSongs() }
             throw error
         }
+    }
+
+    func key(of song: Song) async throws -> (key: String?, bpm: Double?) {
+        guard let entry = await entry(of: song) else { throw Failure.notAMacSong }
+        struct Answer: Decodable {
+            let key: String?
+            let bpm: Double?
+        }
+        let answer: Answer = try await post("/api/key", ["song": entry.id], mac: mac(song.macID))
+        return (answer.key, answer.bpm)
     }
 
     /// Lists the current Mac's songs in the library, for the songs face and CarPlay.

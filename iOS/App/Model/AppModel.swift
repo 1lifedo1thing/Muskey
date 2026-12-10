@@ -1074,6 +1074,10 @@ final class AppModel {
     let studio: RecordingStudio?
     let notes: NotesTranscriber?
     let artwork = ArtworkStore()
+    /// Analyze in the lists of songs (KeyQueue.swift).
+    let keys = KeyQueue()
+    /// Songs whose key the listen that runs when they play reads now.
+    @ObservationIgnored var analysing: Set<String> = []
 
     var face: Face = .player
     /// A link from the Share sheet of another app, which the songs face takes into its search bar as if it was pasted.
@@ -1119,6 +1123,12 @@ final class AppModel {
         artwork.mac = mac
         player.model = self
         self.voice.model = self
+        keys.model = self
+        keys.readFile = { _, url in await analyzer?.analyze(url) ?? (nil, nil) }
+        keys.askMac = { [weak mac] song in
+            guard let mac else { throw MacLink.Failure.noMac }
+            return try await mac.key(of: song)
+        }
         // Chained, so the songs face, which listens to the same Mac, still hears about changes.
         if let mac {
             let previous = mac.onChange

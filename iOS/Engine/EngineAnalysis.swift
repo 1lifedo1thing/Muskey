@@ -91,7 +91,8 @@ struct EssentiaAnalyzer: SongAnalyzer {
     }
 }
 
-/// The keys and tempos found on the iPhone, kept between launches for the songs whose tags don't carry them.
+/// The keys and tempos found on the iPhone, kept between launches for the songs whose tags don't carry them, and the
+/// keys that Analyze found for Mac songs.
 @MainActor
 final class SongAnalysisStore {
     static let shared = SongAnalysisStore()
@@ -99,13 +100,24 @@ final class SongAnalysisStore {
     struct Entry: Codable {
         var key: String?
         var bpm: Double?
+        /// A listen found no key in the song, so Analyze doesn't read it again.
+        var none: Bool?
     }
 
     private var entries: [String: Entry]
-    private let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Analysis.json")
+    /// Mock launches keep theirs in a file of their own, which each launch starts without.
+    private let url = ProcessInfo.processInfo.arguments.contains("--mock")
+        ? FileManager.default.temporaryDirectory.appendingPathComponent("mock-analysis.json")
+        : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Analysis.json")
 
     private init() {
         entries = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String: Entry].self, from: $0) } ?? [:]
+    }
+
+    /// Forgets every entry, for a mock launch.
+    func reset() {
+        entries = [:]
+        try? FileManager.default.removeItem(at: url)
     }
 
     /// The song's id and size, so a file replaced under the same name is read again.
@@ -144,11 +156,18 @@ extension AppModel {
     func analyzeIfNeeded(_ song: Song, file: URL) {
         guard song.key == nil, let analyzer else { return }
         let store = SongAnalysisStore.shared
-        if let entry = store.entry(for: song), entry.key != nil {
-            update(song, key: entry.key, bpm: entry.bpm)
+        if let entry = store.entry(for: song), entry.key != nil || entry.none == true {
+            if entry.key != nil { update(song, key: entry.key, bpm: entry.bpm) }
             return
         }
+        // Analyze leaves the song to this listen while it runs, rather than reading it twice.
+        guard !analysing.contains(song.id) else { return }
+        analysing.insert(song.id)
         Task { @MainActor in
+            defer {
+                analysing.remove(song.id)
+                keys.pump()
+            }
             let result = await analyzer.analyze(file)
             guard result.key != nil || result.bpm != nil else { return }
             store.store(.init(key: result.key, bpm: result.bpm), for: song)

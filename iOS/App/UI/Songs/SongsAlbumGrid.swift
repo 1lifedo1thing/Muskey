@@ -323,6 +323,7 @@ struct SongsOpenAlbumHeader: View {
             } else if controls.contains(where: state.working.contains) {
                 ProgressView().controlSize(.small)
             } else {
+                SongsAnalyzeButton(songs: album.songs)
                 queueButton
                 SongsMoreMenu {
                     Button { state.hide(.album(album)) } label: { Label("Hide Album", systemImage: "eye.slash") }

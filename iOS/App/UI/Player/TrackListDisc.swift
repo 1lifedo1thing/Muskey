@@ -196,6 +196,7 @@ struct TrackListDisc: View {
             }
             .lineLimit(1)
             Spacer(minLength: 0)
+            SongsAnalyzeButton(songs: list.songs)
             if total > 0 {
                 Text(timeText(total))
                     .font(Theme.font(12, .bold))
@@ -252,17 +253,22 @@ struct TrackListDisc: View {
     }
 
     /// The key that the song plays in: with the shift that plays for the current song, and the saved shift for the
-    /// others, in honey when shifted.
-    @ViewBuilder
+    /// others, in honey when shifted. While Analyze reads it, a spinner or a dot holds its place, and it fades in.
     private func key(of song: Song, current: Bool) -> some View {
-        if let key = song.key.flatMap(MusicKey.init) {
-            let shift = current ? model.player.semitones : (model.player.memory[song]?.semitones ?? 0)
-            SongsKeyName(key: key.transposed(shift))
-                .font(Theme.font(13, .bold))
-                .foregroundStyle(shift != 0 ? Theme.honeyText : Theme.ink)
-                .lineLimit(1)
-                .fixedSize()
+        ZStack(alignment: .trailing) {
+            if let key = song.key.flatMap(MusicKey.init) {
+                let shift = current ? model.player.semitones : (model.player.memory[song]?.semitones ?? 0)
+                SongsKeyName(key: key.transposed(shift))
+                    .font(Theme.font(13, .bold))
+                    .foregroundStyle(shift != 0 ? Theme.honeyText : Theme.ink)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .transition(.opacity)
+            } else {
+                SongsKeyWaiting(id: song.id)
+            }
         }
+        .animation(.easeOut(duration: 0.35), value: song.key)
     }
 
     /// Plays the song from the same list and turns the disc back to the record.

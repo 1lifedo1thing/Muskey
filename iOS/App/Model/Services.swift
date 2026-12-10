@@ -250,6 +250,8 @@ protocol MacService: AnyObject {
     func addAlbum(link: URL, progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus
     /// Follows an album that the Mac adds, by the status that the Mac gave when it started, until it is added.
     func watchAlbum(_ started: AlbumStatus, progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus
+    /// Analyze: the key and tempo that the Mac knows for one of its songs, or that a short listen on the Mac finds now.
+    func key(of song: Song) async throws -> (key: String?, bpm: Double?)
     /// Where songs that play on the Mac are heard.
     var output: MacOutput { get set }
     /// Sends a change to the Mac while a song streams from it.

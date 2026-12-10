@@ -745,6 +745,14 @@ struct WebNotes: Encodable {
             }
             guard let path else { return .text("Send the song", status: 404) }
             return json(WebJob(await MainActor.run { CLIService.shared.work(work, path: path) }))
+        case "api/key" where request.method == "POST" && parts.count == 2:
+            // Analyze on the iPhone: the key and tempo of a song of the folders, by its id in the listing.
+            guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let song = body["song"] else {
+                return .text("No song", status: 400)
+            }
+            guard let path = await shared.libraryFile(song) else { return .text("No such song", status: 404) }
+            let found = await WebLibrary.shared.key(of: path) { songs in await MainActor.run { shared.known(songs) } }
+            return json(WebKey(key: found.key, bpm: found.bpm))
         case "api/job" where reads:
             guard let id else { return .notFound }
             return json(WebJob(await MainActor.run { CLIService.shared.handle(CLIRequest(command: .job, job: id)) }))
@@ -1066,6 +1074,12 @@ struct WebNotes: Encodable {
         let to: Double?
         let lines: [String]?
         let write: Bool?
+    }
+
+    /// `POST /api/key`: the key and tempo of a song, nil when a listen found none.
+    struct WebKey: Encodable {
+        let key: String?
+        let bpm: Double?
     }
 
     struct WebJob: Encodable {

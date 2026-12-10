@@ -15,6 +15,9 @@ enum MockServices {
                              models: MockModels(), recorder: MockRecorder(), studio: MockRecordingStudio(), notes: MockNotes(),
                              settings: AppSettings(defaults: defaults),
                              memory: SongMemoryStore(url: memoryFile), links: MockPhoneLinks.make())
+        // Every mock launch starts without the keys that Analyze found in another one.
+        SongAnalysisStore.shared.reset()
+        model.keys.readFile = { song, _ in await foundKey(song) }
         model.library.recentIDs = []
         model.library.albumPlays = [:]
         model.library.queueIDs = []
@@ -92,7 +95,25 @@ enum MockServices {
         return engine
     }
 
-    static let songs: [Song] = {
+    /// `--keys-missing` takes the keys off the mock songs, which Analyze then finds: the keys that the songs have
+    /// without the flag, one at a time, as Essentia on the iPhone and a listen on the Mac would.
+    static let keysMissing = ProcessInfo.processInfo.arguments.contains("--keys-missing")
+
+    /// The key that Analyze finds for a mock song, a little later.
+    static func foundKey(_ song: Song) async -> (key: String?, bpm: Double?) {
+        try? await Task.sleep(for: .milliseconds(800))
+        let found = allSongs.first { $0.id == song.id }
+        return (found?.key, found?.bpm)
+    }
+
+    static let songs: [Song] = keysMissing ? allSongs.map { song in
+        var song = song
+        song.key = nil
+        song.bpm = nil
+        return song
+    } : allSongs
+
+    static let allSongs: [Song] = {
         func song(_ n: Int, _ title: String, _ artist: String, _ album: String, _ key: String, _ bpm: Double, local: Bool = true) -> Song {
             Song(id: (local ? "local:" : "mac:mock:") + "\(artist)/\(album)/\(n) \(title).m4a",
                  source: local ? .local(path: "\(artist)/\(album)/\(n) \(title).m4a") : .mac(macID: "mock", songID: "Music/\(artist)/\(album)/\(n) \(title).m4a"),
@@ -504,6 +525,11 @@ final class MockMac: MacService {
                                                   onIPhone: false, throwing: MacLink.Failure.gone, progress: progress)
         try await Task.sleep(for: .milliseconds(300))
         return status
+    }
+
+    func key(of song: Song) async throws -> (key: String?, bpm: Double?) {
+        try await request()
+        return await MockServices.foundKey(song)
     }
 
     /// Goes on with an album that the mock Mac started before the app was quit, from the songs that it had done.

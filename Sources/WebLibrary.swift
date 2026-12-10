@@ -278,6 +278,29 @@ actor WebLibrary {
         save()
     }
 
+    /// The key and tempo of one song of the folders, for Analyze on the iPhone: the ones that Muskey heard or a short
+    /// listen found before, or else a short listen now, ahead of the listens that run in the background.
+    func key(of path: String, known: @Sendable ([[String?]]) async -> [KnownSong?]) async -> (key: String?, bpm: Double?) {
+        load()
+        let url = URL(fileURLWithPath: path)
+        let tag = tags[path]
+        let names: [String?] = [tag?.title ?? SongName.title(url.deletingPathExtension().lastPathComponent), tag?.artist, tag?.album]
+        if let heard = await known([names]).first ?? nil, let key = heard.key { return (key, heard.bpm ?? tag?.bpm) }
+        if let tag, tag.analysed { return (tag.key, tag.bpm) }
+        let found = await QueueItem.analyse(url, duration: (tag?.duration ?? 0) > 0 ? tag?.duration : nil)
+        // The tags may have been read again while the listen ran, or not at all yet: the background listen keeps it then.
+        if var current = tags[path], current.hash == tag?.hash {
+            current.key = found.key?.code
+            current.bpm = found.bpm
+            current.analysed = true
+            tags[path] = current
+            dirty = true
+            save()
+        }
+        log.info("library: key \(found.key?.code ?? "none", privacy: .public) for a song that the iPhone asked about")
+        return (found.key?.code, found.bpm)
+    }
+
     /// The tags of one file, the hash of its content, and whether it carries a cover. The title, artist and album are
     /// read as Recents reads them, so the keys that Muskey remembers by them match.
     private static func read(_ url: URL) async -> Tags? {

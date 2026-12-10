@@ -145,8 +145,13 @@ struct SongsRow: View {
                 SongsKeyPill(key: key, shift: shift)
                     .opacity(dim)
                     .accessibilityLabel(key.transposed(shift).longName)
+                    .transition(.opacity)
+            } else {
+                // Analyze reads the song's key.
+                SongsKeyWaiting(id: song.id)
             }
         }
+        .animation(.easeOut(duration: 0.35), value: song.key)
         .frame(minHeight: 44)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
