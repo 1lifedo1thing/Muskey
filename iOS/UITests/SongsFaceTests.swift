@@ -442,8 +442,10 @@ final class SongsSleeveFlowTests: SongsFaceTestCase {
         XCTAssertTrue(sleeveFlow.appears(within: 4))
         XCUIDevice.shared.orientation = .landscapeLeft
         waitForProbe("flow=row|caption=below", timeout: 8)
+        // The probe can change before the rotation's animation ends, while the window is still nearly square.
         let window = app.windows.firstMatch
-        XCTAssertGreaterThan(window.frame.width, window.frame.height)
+        let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in window.frame.width > window.frame.height }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [wide], timeout: 3), .completed, "\(window.frame.size)")
         _ = flowValue()
         shot("landscape-riffle")
         openControls()

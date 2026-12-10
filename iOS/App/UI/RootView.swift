@@ -19,6 +19,9 @@ struct TurnPageAction {
 
 extension EnvironmentValues {
     @Entry var turnPage = TurnPageAction { _ in }
+    /// The other face covers this one: the page turned away from it and settled. Animations that only show on this
+    /// face, such as a spinning record or the waveform, stop until the page turns back.
+    @Entry var pageCovered = false
 }
 
 /// The one screen: the player face, which turns over to the songs face like a page, in the style that the Page turn
@@ -31,6 +34,11 @@ struct RootView: View {
     @State private var insets = EdgeInsets()
     /// The search bar's keyboard is up. Each face's own host keeps the keyboard's part of the safe area.
     @State private var keyboardUp = false
+    /// The face that the page settled on, set once the turn's spring has settled. A face is covered while the page
+    /// shows the other face and has settled there, so the face that comes up animates from the turn's first frame
+    /// without another update of both faces when the turn starts.
+    @State private var settled: Face?
+    @State private var settle: Task<Void, Never>?
 
     var body: some View {
         let style = model.settings.pageTurn
@@ -47,10 +55,14 @@ struct RootView: View {
             ZStack {
                 // Each face is drawn over its own background in this view, so the turn moves a view of this one
                 // rather than the face's UIKit view, which stopped short of the end and jumped there a moment later.
-                FaceHost(content: face(PlayerFace(), turnPage: turnPage, shown: model.face == .player))
+                FaceHost(content: face(PlayerFace(), turnPage: turnPage, shown: model.face == .player,
+                                       covered: model.face == .songs && settled == .songs),
+                         name: "player")
                     .background(Theme.background)
                     .modifier(PageSide(progress: progress, back: false, target: model.face == .player, direction: direction, style: style, size: size))
-                FaceHost(content: face(SongsFace(), turnPage: turnPage, shown: model.face == .songs, keyboard: keyboardUp))
+                FaceHost(content: face(SongsFace(), turnPage: turnPage, shown: model.face == .songs,
+                                       covered: model.face == .player && settled == .player, keyboard: keyboardUp),
+                         name: "songs")
                     .background(Theme.background)
                     .modifier(PageSide(progress: progress, back: true, target: model.face == .songs, direction: direction, style: style, size: size))
             }
@@ -71,13 +83,27 @@ struct RootView: View {
                 }
         }
         .animation(style.animation, value: model.face)
-        .onChange(of: model.face) {
+        .overlay(alignment: .topTrailing) { TurnMeterProbe() }
+        .onChange(of: model.face) { _, face in
+            TurnMeter.shared.begin(duration: style.duration)
+            // Turned back before the last turn settled: the face that leaves is still on screen.
+            if settled == face { settled = nil }
+            settle?.cancel()
+            settle = Task {
+                try? await Task.sleep(for: .seconds(style.duration + 0.15))
+                guard !Task.isCancelled else { return }
+                settled = face
+            }
             Haptics.flip()
             // The songs face turns to landscape and the player doesn't, so a turn to the player stands the screen up.
             OrientationLock.update()
         }
         .onChange(of: model.recordingScreen) { OrientationLock.update() }
-        .onAppear { OrientationLock.update() }
+        .onAppear {
+            OrientationLock.update()
+            // A turn held for a screenshot shows both faces.
+            if Self.frozenProgress == nil { settled = model.face }
+        }
         // Record on the songs face opens the recording screen over both faces.
         .fullScreenCover(isPresented: Binding(get: { model.recordingScreen && model.studio != nil },
                                               set: { if !$0 { model.recordingScreen = false } })) {
@@ -88,6 +114,7 @@ struct RootView: View {
             }
         }
         .task { await RecordingHooks.apply(model) }
+        .task { await TurnMeter.loop(model) }
     }
 
     /// What a face needs from the root, which its own host doesn't pass on.
@@ -97,11 +124,12 @@ struct RootView: View {
     /// host, the same modifiers reach every view of the face.
     /// While the keyboard is up, its part of the safe area starts at the bottom of the screen and covers the home
     /// indicator's, so the songs face leaves the bottom inset out.
-    private func face(_ content: some View, turnPage: TurnPageAction, shown: Bool, keyboard: Bool = false) -> some View {
+    private func face(_ content: some View, turnPage: TurnPageAction, shown: Bool, covered: Bool, keyboard: Bool = false) -> some View {
         content
             .safeAreaPadding(keyboard ? EdgeInsets(top: insets.top, leading: insets.leading, bottom: 0, trailing: insets.trailing) : insets)
             .environment(model)
             .environment(\.turnPage, turnPage)
+            .environment(\.pageCovered, covered)
             .testAnimationsOff()
             .allowsHitTesting(shown)
             .accessibilityHidden(!shown)
@@ -115,9 +143,11 @@ struct RootView: View {
 /// never during a turn.
 private struct FaceHost<Content: View>: UIViewControllerRepresentable {
     let content: Content
+    /// For the turn meter's counts.
+    let name: String
 
     func makeUIViewController(context: Context) -> UIHostingController<Content> {
-        let host = UIHostingController(rootView: content)
+        let host = TurnMeter.counting ? CountedHost(rootView: content, name: name) : UIHostingController(rootView: content)
         host.safeAreaRegions = .keyboard
         host.view.backgroundColor = .clear
         return host
@@ -129,6 +159,26 @@ private struct FaceHost<Content: View>: UIViewControllerRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiViewController: UIHostingController<Content>, context: Context) -> CGSize? {
         proposal.replacingUnspecifiedDimensions()
+    }
+}
+
+/// A face's host that counts its layouts for the turn meter (`--turn-meter` only).
+private final class CountedHost<Content: View>: UIHostingController<Content> {
+    private var name = ""
+
+    convenience init(rootView: Content, name: String) {
+        self.init(rootView: rootView)
+        self.name = name
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        TurnMeter.shared.note(name + "Layout")
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        TurnMeter.shared.note(name + "Safe")
     }
 }
 
@@ -156,13 +206,17 @@ extension RootView {
 extension PageTurnStyle {
     /// Fast springs without a bounce: the page settles in a quarter of a second or so and never wobbles.
     var animation: Animation {
+        .spring(duration: duration, bounce: 0)
+    }
+
+    var duration: Double {
         let duration: Double = switch self {
         case .slide: 0.3
         case .tilt: 0.28
         case .zoom: 0.24
         case .flip: 0.34
         }
-        return .spring(duration: duration * Self.slowdown, bounce: 0)
+        return duration * Self.slowdown
     }
 
     /// Screenshots of a turn halfway through slow it down with `--slow-turn` (mock launches only).
@@ -193,6 +247,7 @@ private struct PageSide: ViewModifier, Animatable {
     func body(content: Content) -> some View {
         let look = self.look
         let shown = style == .flip ? look.flipShown : hidden < 0.5
+        let _ = back ? () : TurnMeter.shared.step(progress)
         let sideways = direction.sideways
         content
             .rotation3DEffect(.degrees(look.rotation), axis: sideways ? (x: 0, y: 1, z: 0) : (x: 1, y: 0, z: 0), perspective: look.perspective)

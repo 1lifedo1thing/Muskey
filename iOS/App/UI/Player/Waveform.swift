@@ -86,6 +86,29 @@ final class WaveModel {
     @ObservationIgnored private var laneSettle: Task<Void, Never>?
     /// The bars of each choice of instruments in the song, so turning one off and on again shows it at once.
     @ObservationIgnored private var laneCache: [String: [Float]] = [:]
+    /// The columns of the last two sets of rows that were drawn. They stay the same from frame to frame until the rows,
+    /// the width or the part of the song in view change, so a song that isn't zoomed works them out once instead of 30
+    /// times a second. Two, for the old and the new rows while the instruments change.
+    @ObservationIgnored private var columnCache: [(key: ColumnKey, grid: WaveformView.Columns)] = []
+
+    private struct ColumnKey: Equatable {
+        let rows: [[Float]]
+        let width: CGFloat
+        let from: TimeInterval
+        let span: TimeInterval
+        let duration: TimeInterval
+        let pitch: CGFloat
+    }
+
+    func columns(_ rows: [[Float]], width: CGFloat, range: (from: TimeInterval, span: TimeInterval), duration: TimeInterval,
+                 pitch: CGFloat) -> WaveformView.Columns {
+        // Arrays that share their storage compare at once, and the rows are the stored arrays themselves.
+        let key = ColumnKey(rows: rows, width: width, from: range.from, span: range.span, duration: duration, pitch: pitch)
+        if let hit = columnCache.first(where: { $0.key == key }) { return hit.grid }
+        let grid = WaveformView.columnLevels(rows, width: width, range: range, duration: duration, pitch: pitch)
+        columnCache = [(key, grid)] + columnCache.prefix(1)
+        return grid
+    }
     static let laneChange = 0.3
     /// How many times the waveform is magnified, 1 for the whole song.
     private(set) var zoom: Double = 1
@@ -460,6 +483,8 @@ struct WaveformView: View {
     @Environment(\.displayScale) private var scale
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The songs face covers the player: the waveform stops redrawing until it shows again.
+    @Environment(\.pageCovered) private var covered
     @Environment(\.self) private var environment
     let wave: WaveModel
     /// A thin strip, under the full screen lyrics.
@@ -472,7 +497,7 @@ struct WaveformView: View {
         // the Tempo and Instruments rows above it, and the next tap on an instrument landed beside it.
         let height: CGFloat = compact ? 26 : model.dockOpen || rows >= 3 ? 124 : rows == 2 ? 96 : 64
         let touched = wave.scrub != nil || wave.selection != nil || wave.movingEnd != nil || wave.animating
-        let moving = player.isPlaying || touched
+        let moving = (player.isPlaying && !covered) || touched
         // The glow behind the playhead pulses with the song's beats, which needs about 30 frames a second while the
         // song plays. With Reduce Motion the whole song moves the playhead about two points a second, so a few frames
         // a second are enough. Zoomed in, or under a finger, every frame counts.
@@ -587,12 +612,12 @@ struct WaveformView: View {
         let pitch = style.pitch(scale: scale)
         let duration = player.duration
         let rows = wave.rows
-        var grid = Self.columnLevels(rows, width: size.width, range: range, duration: duration, pitch: pitch)
+        var grid = wave.columns(rows, width: size.width, range: range, duration: duration, pitch: pitch)
         // Right after the instruments change, the new bars grow out of the old ones: with as many rows as before, each
         // column glides to its new height; with more or fewer rows, the old rows fade out under the new ones.
         var fading: (levels: [Float], rows: Int, opacity: Double)?
         if let change = wave.laneTransition(at: date) {
-            let old = Self.columnLevels(change.rows, width: size.width, range: range, duration: duration, pitch: pitch)
+            let old = wave.columns(change.rows, width: size.width, range: range, duration: duration, pitch: pitch)
             if change.rows.count == rows.count, old.levels.count == grid.levels.count {
                 let t = Float(change.progress)
                 grid.levels = zip(old.levels, grid.levels).map { a, b in a < 0 || b < 0 ? b : a + (b - a) * t }
@@ -647,8 +672,10 @@ struct WaveformView: View {
     /// The level of each column, row after row, for columns `pitch` points apart that each stand for the same moment
     /// of the song while a close-up slides: the first column starts at a multiple of a column's length of time, at
     /// `offset` points from the left edge. Columns past the end of the song are −1.
+    typealias Columns = (levels: [Float], columns: Int, offset: CGFloat)
+
     static func columnLevels(_ rows: [[Float]], width: CGFloat, range: (from: TimeInterval, span: TimeInterval),
-                             duration: TimeInterval, pitch: CGFloat) -> (levels: [Float], columns: Int, offset: CGFloat) {
+                             duration: TimeInterval, pitch: CGFloat) -> Columns {
         guard width > 0, duration > 0, range.span > 0 else { return ([-1], 1, 0) }
         let columns = Int(width / pitch) + 2
         let slot = range.span * Double(pitch / width)

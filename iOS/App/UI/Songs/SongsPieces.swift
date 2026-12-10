@@ -64,12 +64,18 @@ struct SongsRecord: View {
     var shadow = true
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The player covers the songs face: the record stops turning until it shows again.
+    @Environment(\.pageCovered) private var covered
     @State private var image: UIImage?
 
     var body: some View {
+        let turning = spinning && !reduceMotion
         ZStack {
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: !spinning || reduceMotion)) { context in
-                disc.rotationEffect(.degrees(spinning && !reduceMotion ? angle(at: context.date) : 0))
+            // Only the angle changes on each frame. The disc is a view of its own with the same size and image, so
+            // SwiftUI doesn't draw its grooves again for every new angle.
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: !turning || covered)) { context in
+                SongsDisc(size: size, image: image)
+                    .rotationEffect(.degrees(turning ? angle(at: context.date) : 0))
             }
             AngularGradient(stops: [
                 .init(color: .clear, location: 0), .init(color: .clear, location: 0.06),
@@ -94,8 +100,14 @@ struct SongsRecord: View {
     private func angle(at date: Date) -> Double {
         date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 7) / 7 * 360
     }
+}
 
-    private var disc: some View {
+/// The small record's vinyl, grooves and label, drawn like the web remote's `.record`.
+private struct SongsDisc: View, Equatable {
+    let size: CGFloat
+    let image: UIImage?
+
+    var body: some View {
         ZStack {
             Canvas { context, canvas in
                 let r = canvas.width / 2
@@ -132,6 +144,8 @@ struct SongsRecord: View {
             SongsPalette.honey
         }
     }
+
+    static func == (a: SongsDisc, b: SongsDisc) -> Bool { a.size == b.size && a.image === b.image }
 }
 
 /// The key of a song, as the HUD writes it: the tonic, its sharp or flat faded, and a small m for minor.

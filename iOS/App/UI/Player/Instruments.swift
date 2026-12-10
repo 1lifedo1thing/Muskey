@@ -311,12 +311,14 @@ private struct HundredTick: Shape {
 /// live level.
 private struct LevelGlow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.pageCovered) private var covered
     let stem: Stem
     let color: Color
     let volume: Float
     let live: Bool
 
     var body: some View {
+        let live = live && !covered
         TimelineView(.animation(minimumInterval: 1 / 30, paused: !live)) { _ in
             let level = live ? Double(model.player.engine.stemLevel(stem)) : 0.7
             // The palette doubles the glow of the other orbs.
