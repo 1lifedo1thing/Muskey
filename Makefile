@@ -111,6 +111,9 @@ SENTRY := $(VENDOR)/Sentry-$(SENTRY_VERSION)
 SENTRY_FRAMEWORK := $(BUNDLE)/Contents/Frameworks/Sentry.framework
 SENTRY_SLICE := Sentry-Dynamic.xcframework/macos-arm64_x86_64
 APP_DSYM := $(BUILD)/$(APP).app.dSYM
+# The app's binary is compiled apart from the bundle, so that a change to the web remote or the icon only copies files
+# and signs the bundle again, instead of compiling the whole app.
+APP_BIN := $(BUILD)/obj/$(APP)
 
 $(SENTRY):
 	rm -rf $@.tmp && mkdir -p $@.tmp
@@ -164,19 +167,25 @@ $(BUILD)/obj/Assets.car: muskey.icon/icon.json muskey.icon/Assets/*
 	xcrun actool muskey.icon --compile $(@D) --app-icon muskey --platform macosx --target-device mac \
 		--minimum-deployment-target $(MACOS) --output-partial-info-plist $(@D)/icon.plist >/dev/null
 
-$(BUNDLE): $(FEEDBACK_KEY_SWIFT) Sources/*.swift Shared/*.swift Sources/*.h Web/* Info.plist Muskey.entitlements $(LAME_LIB) $(BUILD)/obj/ekshim.o $(BUILD)/obj/pitch.o $(BUILD)/obj/rubberband.o \
-		$(BUILD)/obj/$(HELPER) $(BUILD)/obj/player $(BUILD)/obj/muskey Player/Info.plist $(BUILD)/obj/Assets.car $(WHISPER_LIB) $(SPARKLE) $(SENTRY)
-	rm -rf $@ $(APP_DSYM)
-	mkdir -p $@/Contents/MacOS $@/Contents/Helpers $@/Contents/Frameworks $@/Contents/Resources
+$(APP_BIN): $(FEEDBACK_KEY_SWIFT) Sources/*.swift Shared/*.swift Sources/*.h $(LAME_LIB) $(BUILD)/obj/ekshim.o $(BUILD)/obj/pitch.o $(BUILD)/obj/rubberband.o \
+		$(WHISPER_LIB) $(SPARKLE) $(SENTRY)
+	@mkdir -p $(@D)
+	rm -rf $@ $@.dSYM
 	# With -g, swiftc writes a dSYM next to the binary, which Sentry needs to name the functions in a crash or a hang.
 	swiftc -O -g -target $(TARGET) $(DEV) -parse-as-library -import-objc-header Sources/bridge.h $(WHISPER_INCLUDES) -Xcc -I$(LAME)/include \
 		-F $(SPARKLE) -F $(SENTRY) Sources/*.swift Shared/*.swift $(BUILD)/obj/ekshim.o $(BUILD)/obj/pitch.o $(BUILD)/obj/rubberband.o $(ESSENTIA_LIB) $(WHISPER_LIBS) $(LAME_LIB) $(MPG123_LIB) \
 		-lc++ -framework Accelerate -framework Metal -framework MetalKit -framework Foundation -framework Sparkle -framework Sentry \
 		-Xlinker -rpath -Xlinker @executable_path/../Frameworks \
-		-o $@/Contents/MacOS/$(APP)
-	# The dSYM leaves the bundle, and the binary drops its debug map, which holds the paths of the build folders.
-	# The local symbols stay, so a sample of a hang still names Muskey's functions.
-	mv $@/Contents/MacOS/$(APP).dSYM $(APP_DSYM)
+		-o $@
+
+$(BUNDLE): $(APP_BIN) Web/* Info.plist Muskey.entitlements \
+		$(BUILD)/obj/$(HELPER) $(BUILD)/obj/player $(BUILD)/obj/muskey Player/Info.plist $(BUILD)/obj/Assets.car $(SPARKLE) $(SENTRY)
+	rm -rf $@ $(APP_DSYM)
+	mkdir -p $@/Contents/MacOS $@/Contents/Helpers $@/Contents/Frameworks $@/Contents/Resources
+	cp $(APP_BIN) $@/Contents/MacOS/$(APP)
+	# The dSYM stays out of the bundle, and the bundle's binary drops its debug map, which holds the paths of the build
+	# folders. The local symbols stay, so a sample of a hang still names Muskey's functions.
+	ditto $(APP_BIN).dSYM $(APP_DSYM)
 	strip -S $@/Contents/MacOS/$(APP)
 	cp Info.plist $@/Contents/Info.plist
 	$(if $(DEV),$(KEEP_DEBUG_LOGS) $@/Contents/Info.plist)
