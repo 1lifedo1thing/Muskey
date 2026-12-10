@@ -59,8 +59,10 @@ for so in "$FIRST/lib-dynload/"*.so; do
     else
         cp "$so" "$binary.new"
     fi
-    # A framework that is already there and the same is left alone, so a build doesn't sign every module again.
-    if [ -f "$binary" ] && [ -f "$INSTALLED/$file" ] && cmp -s "$binary.new" "$INSTALLED/$file"; then
+    # A framework that is already there and the same is left alone, so a build doesn't sign every module again. One
+    # without its Info.plist is from a build that stopped halfway, and is made again.
+    if [ -f "$binary" ] && [ -f "$CODESIGNING_FOLDER_PATH/$framework/Info.plist" ] && [ -f "$INSTALLED/$file" ] &&
+        cmp -s "$binary.new" "$INSTALLED/$file"; then
         rm "$binary.new"
     else
         cp "$binary.new" "$INSTALLED/$file"
