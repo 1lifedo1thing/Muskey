@@ -54,7 +54,10 @@ enum AlbumAddSelfTest {
         report(matched?.count == 4 && matched?[3]?.link == "e3" && matched?[4] == nil && other == nil,
                "album match      \(matched?.count ?? 0) of 5 songs on the album, none on another")
 
-        report(AlbumNames.sameSong(("Sâc! (feat. Spike)", "Guess Who"), ("Sac!", "Guess Who, Spike")) && !AlbumNames.sameSong(("Sâc!", "Guess Who"), ("Sâc!", "Spike")),
+        let library = AlbumNames.Known([("Sâc! (feat. Spike)", "Guess Who"), ("Da Funk", nil)])
+        report(AlbumNames.sameSong(("Sâc! (feat. Spike)", "Guess Who"), ("Sac!", "Guess Who, Spike")) && !AlbumNames.sameSong(("Sâc!", "Guess Who"), ("Sâc!", "Spike"))
+            && library.contains(("Sac!", "Guess Who, Spike")) && !library.contains(("Sâc!", "Spike")) && library.contains(("Da Funk", "Daft Punk"))
+            && !library.contains(("Phoenix", nil)),
                "album library    the same song by title and first artist")
 
         report(AlbumNames.largeSpotifyCover("https://i.scdn.co/image/ab67616d00001e028ac778cc7d88779f74d33311") == "https://i.scdn.co/image/ab67616d0000b2738ac778cc7d88779f74d33311",

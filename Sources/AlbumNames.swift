@@ -171,6 +171,29 @@ enum AlbumNames {
         return LyricsFinder.sameArtist(first, second)
     }
 
+    /// The songs of a library by their match keys, so that each song of an album is looked up once, as `sameSong`
+    /// tells it, instead of being compared with every song of the library: a playlist of hundreds of songs against a
+    /// library of thousands would clean up millions of titles.
+    struct Known: Sendable {
+        private var artists: [String: [String?]] = [:]
+
+        init(_ songs: [(title: String, artist: String?)]) {
+            for song in songs {
+                let key = matchKey(song.title, artist: song.artist ?? "")
+                if !key.isEmpty { artists[key, default: []].append(song.artist) }
+            }
+        }
+
+        func contains(_ song: (title: String, artist: String?)) -> Bool {
+            let key = matchKey(song.title, artist: song.artist ?? "")
+            guard !key.isEmpty, let known = artists[key] else { return false }
+            return known.contains { artist in
+                guard let artist, !artist.isEmpty, let other = song.artist, !other.isEmpty else { return true }
+                return LyricsFinder.sameArtist(artist, other)
+            }
+        }
+    }
+
     /// A video that a search found for a song.
     struct Candidate: Equatable, Sendable {
         var title: String
@@ -315,13 +338,16 @@ enum AlbumNames {
         defer { try? fm.removeItem(at: hidden) }
         let asset = AVURLAsset(url: source)
         let video = ((try? await asset.loadTracks(withMediaType: .video)) ?? []).isEmpty == false
-        guard let export = AVAssetExportSession(asset: asset, presetName: video ? AVAssetExportPresetAppleM4A : AVAssetExportPresetPassthrough) else { return nil }
-        export.metadata = metadata(tags, cover: cover)
-        do {
-            try await export.export(to: hidden, as: .m4a)
-        } catch {
-            return nil
+        // An M4A takes AAC as it is. Other audio, like the MP3 that yt-dlp downloads without ffmpeg, can't be copied
+        // into one and is encoded instead.
+        var written = false
+        for preset in video ? [AVAssetExportPresetAppleM4A] : [AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A] where !written {
+            guard let export = AVAssetExportSession(asset: asset, presetName: preset) else { continue }
+            export.metadata = metadata(tags, cover: cover)
+            try? fm.removeItem(at: hidden)
+            written = (try? await export.export(to: hidden, as: .m4a)) != nil
         }
+        guard written else { return nil }
         let final = unique(target)
         do { try fm.moveItem(at: hidden, to: final) } catch { return nil }
         return final

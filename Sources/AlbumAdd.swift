@@ -212,7 +212,7 @@ enum AlbumDownload {
 
     /// Downloads the audio of a page into `folder` as `name` with yt-dlp: M4A when the site has it, which is kept as
     /// it is, and with ffmpeg any other audio converted to M4A. The link comes after `--`, so it can't pass options.
-    static func run(_ link: String, into folder: URL, name: String, downloader: URL,
+    static func run(_ link: String, into folder: URL, name: String, downloader: URL, stopped: @escaping @Sendable () -> Bool = { false },
                     progress: @escaping @Sendable (Double) -> Void) async -> (file: URL, info: Info?, error: String)? {
         var arguments = ["--ignore-config", "--no-warnings", "--no-playlist", "--no-mtime", "--no-part",
                          "-o", folder.appending(path: "\(name).%(ext)s").path,
@@ -226,7 +226,7 @@ enum AlbumDownload {
             arguments += ["-f", "ba[ext=m4a]/ba[ext=mp3]/b[ext=mp4]"]
         }
         arguments += ["--", link]
-        let lines = await Lines.run(downloader, arguments, seconds: 1200, quiet: 180) { line in
+        let lines = await Lines.run(downloader, arguments, seconds: 1200, quiet: 180, stopped: stopped) { line in
             guard line.hasPrefix(progressTag) else { return }
             let numbers = line.dropFirst(progressTag.count).split(separator: " ").map { Double($0) }
             let total = numbers.count == 3 ? numbers[1] ?? numbers[2] : nil
@@ -259,9 +259,9 @@ enum AlbumDownload {
 }
 
 /// Runs a program and hands each line that it prints to `line` as it comes, for its progress. A run that prints
-/// nothing for `quiet` seconds, or that takes longer than `seconds`, is ended.
+/// nothing for `quiet` seconds, or that takes longer than `seconds`, is ended, and so is a run once `stopped` is true.
 enum Lines {
-    static func run(_ program: URL, _ arguments: [String], seconds: Double, quiet: Double,
+    static func run(_ program: URL, _ arguments: [String], seconds: Double, quiet: Double, stopped: @escaping @Sendable () -> Bool = { false },
                     line: @escaping @Sendable (String) -> Void) async -> (status: Int32, output: [String], error: String) {
         await withCheckedContinuation { continuation in
             let process = Process()
@@ -309,8 +309,12 @@ enum Lines {
             }
             let started = Date()
             func watch() {
-                DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
+                DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
                     guard process.isRunning else { return }
+                    if stopped() {
+                        process.terminate()
+                        return
+                    }
                     if Date().timeIntervalSince(last.withLock { $0 }) > quiet || Date().timeIntervalSince(started) > seconds {
                         log.error("yt-dlp stopped answering, ending it")
                         process.terminate()
@@ -340,8 +344,11 @@ final class AlbumJob: @unchecked Sendable {
     fileprivate(set) var folder: URL?
     /// False while the album waits for the one before it.
     fileprivate(set) var started = false
-    /// Ctrl-C in `muskey --add`: no new song starts downloading, and nothing is written.
+    /// Ctrl-C in `muskey --add`, or a cancel from the iPhone: the songs that download stop, no new song starts
+    /// downloading, and nothing more is written.
     fileprivate(set) var cancelled = false
+    /// Set with `cancelled`, for the threads that watch yt-dlp.
+    let stop = StopFlag()
 
     init(link: String, quiet: Bool, into: URL? = nil) {
         self.link = link
@@ -399,11 +406,12 @@ final class AlbumJob: @unchecked Sendable {
 
     private var finished: [String: Date] = [:]
 
-    /// Stops adding an album: the songs that download finish, no other song starts, and nothing is written into the
+    /// Stops adding an album: the songs that download stop, no other song starts, and nothing more is written into the
     /// album's folder.
     func cancel(_ id: String) {
         guard let job = jobs[id], !job.status.done else { return }
         job.cancelled = true
+        job.stop.set()
         log.info("adding an album was stopped")
     }
 
@@ -455,13 +463,15 @@ final class AlbumJob: @unchecked Sendable {
 
         // Songs that the library has, and songs of the same artist in the folder that the album goes into.
         let artistFolder = (root ?? downloads).appending(path: AlbumNames.safeName(plan.artist))
-        var known = job.into == nil ? await librarySongs() : []
-        if root != nil { known += await AlbumDownload.songs(in: artistFolder) } else { known += await AlbumDownload.songs(in: folder) }
-        var pending: [Int] = []
-        for (index, song) in plan.songs.enumerated() {
-            if known.contains(where: { AlbumNames.sameSong(($0.title, $0.artist), (song.tags.title, song.tags.artist)) }) { continue }
-            pending.append(index)
-        }
+        var library = job.into == nil ? await librarySongs() : []
+        if root != nil { library += await AlbumDownload.songs(in: artistFolder) } else { library += await AlbumDownload.songs(in: folder) }
+        // The titles of a large library take seconds to clean up, which would stop the HUD if they ran on the main thread.
+        let titles = plan.songs.map { (title: $0.tags.title, artist: $0.tags.artist) }
+        let pending = await Task.detached(priority: .userInitiated) { [library] in
+            let known = AlbumNames.Known(library)
+            return titles.indices.filter { !known.contains(titles[$0]) }
+        }.value
+        guard !job.cancelled else { return end(job, error: "Stopped") }
         let skipped = plan.songs.count - pending.count
         update(job) {
             $0.skipped = skipped
@@ -469,7 +479,12 @@ final class AlbumJob: @unchecked Sendable {
         }
 
         async let cover = AlbumReader.cover(plan.covers)
-        let work = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Muskey/Albums/\(job.id)")
+        let works = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Muskey/Albums")
+        // One album is added at a time, so another folder here is left from an album that Muskey quit during.
+        for old in (try? FileManager.default.contentsOfDirectory(at: works, includingPropertiesForKeys: nil)) ?? [] {
+            try? FileManager.default.removeItem(at: old)
+        }
+        let work = works.appending(path: job.id)
         try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: work) }
 
@@ -498,6 +513,7 @@ final class AlbumJob: @unchecked Sendable {
         let discs = Set(plan.songs.map(\.tags.disc)).count
         var added = 0
         for index in downloaded.keys.sorted() {
+            guard !job.cancelled else { return end(job, error: "Stopped") }
             guard let (file, _) = downloaded[index] else { continue }
             var tags = plan.songs[index].tags
             tags.year = year
@@ -562,13 +578,15 @@ final class AlbumJob: @unchecked Sendable {
     func download(_ index: Int, of plan: AlbumPlan, into work: URL, downloader: URL) async {
         var song = plan.songs[index]
         if song.link == nil { song.link = await AlbumReader.search(song, downloader: downloader) }
+        guard !job.cancelled else { return }
         guard let link = song.link else {
             log.error("no video has the length of song \(index + 1) of the album")
             failedSongs.insert(index)
             return onProgress()
         }
         for attempt in 0 ..< 2 {
-            let result = await AlbumDownload.run(link, into: work, name: String(index + 1), downloader: downloader) { [weak self] part in
+            let stop = job.stop
+            let result = await AlbumDownload.run(link, into: work, name: String(index + 1), downloader: downloader, stopped: { stop.isSet }) { [weak self] part in
                 Task { @MainActor [weak self] in
                     guard let self, downloaded[index] == nil else { return }
                     parts[index] = part
@@ -580,6 +598,8 @@ final class AlbumJob: @unchecked Sendable {
                 downloaded[index] = (result.file, result.info)
                 return onProgress()
             }
+            // The song of an album that was stopped is neither failed nor tried again.
+            guard !job.cancelled else { return }
             // Sites change faster than yt-dlp's releases, so the copy that Muskey installed updates itself once.
             guard attempt == 0, !updated, downloader == Downloader.installed else { break }
             updated = true
