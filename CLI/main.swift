@@ -32,9 +32,10 @@ Notes:
       --view VIEW        tab, sheet or roll
 
 Library:
-  -a, --add              Add the album or playlist of each link to the synced folder instead of playing it.
-                         Songs that the library has are skipped. Without a synced folder, the album goes to
-                         Downloads. With -o, the album is written to that folder.
+  -a, --add              Download the album or playlist of each link instead of playing it, into the folder that
+                         Muskey on iPhone syncs with (Settings > Remote > Synced folder). Songs already in the
+                         music folders of Settings > Remote are skipped. Without a synced folder, the album goes
+                         to Downloads. With -o, it goes to that folder.
 
 Output:
   -o, --output PATH      Write a file instead of playing in Muskey. The extension picks what is written:
@@ -45,7 +46,7 @@ Output:
   -f, --format FORMAT    m4a, mp3, wav, pdf, html, musicxml, mid or txt (for -o - or a path without extension)
   -l, --link             Print a link to the file, for opening it on a phone or another Mac
   -q, --quiet            Print only errors and the path or link
-      --json             Print the result as JSON
+      --json             Print the result as JSON (one line for each album with --add)
 
   -h, --help             Print this help
   -V, --version          Print the version

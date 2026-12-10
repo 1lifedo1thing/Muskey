@@ -501,6 +501,8 @@ extension DetectedKey {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let title = names?.title.flatMap { $0.isEmpty ? nil : $0 } ?? song.title ?? song.name ?? source.deletingPathExtension().lastPathComponent
                 var name = String(title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-").prefix(150))
+                // A file name holds 255 bytes, which 150 letters of Cyrillic or Chinese pass.
+                while name.utf8.count > 200 { name.removeLast() }
                 if name.isEmpty || name.hasPrefix(".") { name = "Song" + name }
                 let out = folder.appending(path: "\(name).\(source.pathExtension.isEmpty ? "m4a" : source.pathExtension)")
                 job.step = "Preparing"

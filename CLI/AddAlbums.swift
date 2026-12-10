@@ -56,9 +56,10 @@ func addAlbums(_ options: Options) -> Never {
     }
     interrupt.resume()
 
+    let links = request.inputs
     DispatchQueue.global().async {
         var code: Int32 = 0
-        for job in jobs {
+        for (job, link) in zip(jobs, links) {
             var state = CLIResponse(job: job)
             while !state.done {
                 do {
@@ -73,7 +74,7 @@ func addAlbums(_ options: Options) -> Never {
             }
             DispatchQueue.main.sync {
                 progress.end()
-                code = max(code, report(state, options))
+                code = max(code, report(state, link: link, options))
             }
         }
         exit(code)
@@ -82,7 +83,16 @@ func addAlbums(_ options: Options) -> Never {
 }
 
 /// Prints how an album ended and gives its exit code.
-private func report(_ state: CLIResponse, _ options: Options) -> Int32 {
+private func report(_ state: CLIResponse, link: String, _ options: Options) -> Int32 {
+    // An album whose songs were all in the library already has no folder of its own.
+    let folder = state.output.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
+    // With --json, every link gets a line of JSON, also one that failed before its album was read.
+    if options.json {
+        var status = state.album ?? AlbumStatus(id: state.job ?? "", link: link)
+        status.done = true
+        status.error = status.error ?? state.error
+        print(json(status, folder: folder))
+    }
     guard let album = state.album, album.total > 0 else {
         printError("Error: \(state.error ?? "the album couldn't be added")")
         return 2
@@ -91,8 +101,6 @@ private func report(_ state: CLIResponse, _ options: Options) -> Int32 {
         printError("Error: \(error)")
         return 1
     }
-    // An album whose songs were all in the library already has no folder of its own.
-    let folder = state.output.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
     let title = album.title ?? "The album"
     func songs(_ count: Int) -> String { count == 1 ? "1 song" : "\(count) songs" }
     if !options.quiet, !options.json {
@@ -104,11 +112,7 @@ private func report(_ state: CLIResponse, _ options: Options) -> Int32 {
             printError("Added \(title): \(songs(album.added))" + (album.skipped > 0 ? ", \(album.skipped) already in the library" : ""))
         }
     }
-    if options.json {
-        print(json(album, folder: folder))
-    } else if let folder {
-        print(folder)
-    }
+    if !options.json, let folder { print(folder) }
     guard album.failed > 0 else { return 0 }
     if options.quiet || options.json { printError("Error: \(state.error ?? "\(songs(album.failed)) couldn't be downloaded")") }
     for song in album.failedSongs ?? [] { printError("  \(song)") }
