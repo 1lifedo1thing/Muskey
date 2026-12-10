@@ -27,25 +27,40 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @State private var direction = RootView.frozenDirection ?? .up
     @State private var size = CGSize(width: 402, height: 874)
+    /// The screen's safe area, measured where nothing moves and given to both faces as padding (see `FaceHost`).
+    @State private var insets = EdgeInsets()
 
     var body: some View {
         let style = model.settings.pageTurn
         // 0 while the player is up, 1 while the songs are up; the spring moves it between the two.
         let progress = Self.frozenProgress ?? (model.face == .player ? 0.0 : 1.0)
-        ZStack {
-            Theme.background.ignoresSafeArea()
-            PlayerFace()
-                .modifier(PageSide(progress: progress, back: false, target: model.face == .player, direction: direction, style: style, size: size))
-            SongsFace()
-                .modifier(PageSide(progress: progress, back: true, target: model.face == .songs, direction: direction, style: style, size: size))
-        }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-        .environment(\.turnPage, TurnPageAction { turn in
+        let turnPage = TurnPageAction { turn in
             // Without a loaded song the record would be empty, so the songs stay up.
             if model.face == .songs, model.player.song == nil { return }
             direction = turn
             model.face = model.face == .player ? .songs : .player
-        })
+        }
+        ZStack {
+            Theme.background.ignoresSafeArea()
+            ZStack {
+                // Each face is drawn over its own background in this view, so the turn moves a view of this one
+                // rather than the face's UIKit view, which stopped short of the end and jumped there a moment later.
+                FaceHost(content: face(PlayerFace(), turnPage: turnPage))
+                    .background(Theme.background)
+                    .modifier(PageSide(progress: progress, back: false, target: model.face == .player, direction: direction, style: style, size: size))
+                FaceHost(content: face(SongsFace(), turnPage: turnPage))
+                    .background(Theme.background)
+                    .modifier(PageSide(progress: progress, back: true, target: model.face == .songs, direction: direction, style: style, size: size))
+            }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+            .ignoresSafeArea()
+        }
+        // The keyboard's part is left out, since each face's own host keeps it.
+        .background {
+            Color.clear
+                .ignoresSafeArea(.keyboard)
+                .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { insets = $0 }
+        }
         .animation(style.animation, value: model.face)
         .onChange(of: model.face) {
             Haptics.flip()
@@ -64,6 +79,39 @@ struct RootView: View {
             }
         }
         .task { await RecordingHooks.apply(model) }
+    }
+
+    /// What a face needs from the root, which its own host doesn't pass on.
+    private func face(_ content: some View, turnPage: TurnPageAction) -> some View {
+        content
+            .safeAreaPadding(insets)
+            .environment(model)
+            .environment(\.turnPage, turnPage)
+            .testAnimationsOff()
+    }
+}
+
+/// A face in a hosting controller of its own, which leaves out the screen's safe area: the root gives it as padding
+/// instead. SwiftUI works out a view's safe area from where the view is drawn, even under `ignoresSafeArea`, so a face
+/// that the turn had moved saw a different safe area at each frame and laid itself out again once the turn ended. The
+/// dock and the riffle's covers jumped into place. The keyboard's part stays, since only the songs face shows one, and
+/// never during a turn.
+private struct FaceHost<Content: View>: UIViewControllerRepresentable {
+    let content: Content
+
+    func makeUIViewController(context: Context) -> UIHostingController<Content> {
+        let host = UIHostingController(rootView: content)
+        host.safeAreaRegions = .keyboard
+        host.view.backgroundColor = .clear
+        return host
+    }
+
+    func updateUIViewController(_ host: UIHostingController<Content>, context: Context) {
+        host.rootView = content
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiViewController: UIHostingController<Content>, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
     }
 }
 
