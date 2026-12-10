@@ -78,6 +78,7 @@ struct SongsFloatingControls: View {
     private var toggle: some View {
         let open = state.controlsOpen
         let reminder = state.macReminder
+        let album = state.albumReminder
         return Button {
             Haptics.tap()
             setOpen(!open)
@@ -88,7 +89,7 @@ struct SongsFloatingControls: View {
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: Self.size, height: Self.size)
                 .overlay(alignment: .topTrailing) {
-                    if reminder != nil, !open {
+                    if reminder != nil || album != nil, !open {
                         SongsReminderDot()
                             .accessibilityIdentifier("controls-badge")
                     }
@@ -99,21 +100,30 @@ struct SongsFloatingControls: View {
         .glassEffect(.regular.interactive(), in: .circle)
         .glassEffectID("toggle", in: glass)
         .accessibilityLabel(open ? "Close controls" : "Controls")
-        .accessibilityValue(open ? "" : reminder?.text ?? "")
+        .accessibilityValue(open ? "" : reminder?.text ?? album?.failure ?? "")
         .accessibilityIdentifier("songs-controls")
     }
 
+    /// Search, with a red dot while an album that was added stopped or failed: Search brings its link back.
     private var searchButton: some View {
-        Button {
+        let album = state.albumReminder
+        return Button {
             Haptics.tap()
             withAnimation(morph) { state.openSearch() }
         } label: {
             glyph("magnifyingglass")
+                .overlay(alignment: .topTrailing) {
+                    if album != nil {
+                        SongsReminderDot()
+                            .accessibilityIdentifier("search-badge")
+                    }
+                }
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .circle)
         .glassEffectID("search", in: glass)
         .accessibilityLabel("Search")
+        .accessibilityValue(album?.failure ?? "")
         .accessibilityIdentifier("songs-search")
     }
 
@@ -286,7 +296,7 @@ struct SongsFloatingControls: View {
 }
 
 /// The red dot on the gear, and on the glass button while it is closed, while the Mac doesn't answer or refuses the
-/// pairing key.
+/// pairing key. Search and the glass button have it too while an album that was added stopped or failed.
 private struct SongsReminderDot: View {
     var body: some View {
         Circle()

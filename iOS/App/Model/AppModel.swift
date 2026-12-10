@@ -165,6 +165,8 @@ final class Library {
     /// Ids in the Queue, in play order.
     var queueIDs: [String] = [] { didSet { UserDefaults.standard.set(queueIDs, forKey: "queue") } }
     var scanning = false
+    /// Bumped each time the songs change, for lists that keep what they found among them until they do.
+    private(set) var generation = 0
 
     init() {
         recentIDs = UserDefaults.standard.stringArray(forKey: "recents") ?? []
@@ -190,6 +192,7 @@ final class Library {
         // song hides the Mac's copy with it.
         let shown = localSongs + Self.withoutCopies(macSongs, of: localSongs)
         artists = Self.artists(of: hidden.isEmpty ? shown : shown.filter { !hidden.hides($0) })
+        generation += 1
     }
 
     /// The Mac songs that have no copy in the iPhone's Muskey folder. A sync copies the Mac's Synced folder to the

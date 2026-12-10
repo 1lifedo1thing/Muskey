@@ -61,6 +61,7 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.lowtechguys.Muskey.sync</string>
+		<string>com.lowtechguys.Muskey.album.*</string>
 	</array>
 	<key>NSBonjourServices</key>
 	<array>

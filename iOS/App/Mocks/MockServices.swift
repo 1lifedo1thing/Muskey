@@ -58,6 +58,10 @@ enum MockServices {
         }
         // Setup shows on a mock launch only with `--setup`, so other tests start on the songs face as before.
         model.settings.setupShown = !ProcessInfo.processInfo.arguments.contains("--setup")
+        // No test starts with the album that another one added, unless it asks for one with `--album-kept`.
+        let kept = MockLinks.keptAdd()
+        AlbumAddStore.save(kept)
+        if kept?.place.onIPhone == true { model.library.localSongs += (0 ..< 3).map(MockLinks.song) }
         return model
     }
 
@@ -489,25 +493,23 @@ final class MockMac: MacService {
 
     /// Adds the songs of the mock playlist one by one, slow enough for a UI test to see `3 of 6`. `--fail=album` fails
     /// two of them, `--fail=album-once` only on the first try, and `--album-unsynced` stands for a Mac without a synced
-    /// folder, which adds the album to its Downloads folder.
+    /// folder, which adds the album to its Downloads folder. `--album-stops` stands for a Mac that goes away during the
+    /// fourth song.
     func addAlbum(link: URL, progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
+        try await request()
         albumsAdded += 1
         let failing = MockServices.failing.contains("album") || (MockServices.failing.contains("album-once") && albumsAdded == 1)
-        let songs = MockLinks.playlist.count
-        var status = AlbumStatus(id: "mock\(albumsAdded)", link: link.absoluteString, title: "Night Drive", artist: "Coastal Radio", total: songs,
-                                 progress: 0, synced: !ProcessInfo.processInfo.arguments.contains("--album-unsynced"), folder: "Coastal Radio/Night Drive")
-        progress(status)
-        for done in 1 ... songs {
-            // `--album-holds` stops at 3 of 6, for a screenshot of the progress.
-            try await Task.sleep(for: .milliseconds(MockLinks.holdsAlbum && done == 4 ? 600_000 : 700))
-            status.completed = done
-            if failing, done > songs - 2 { status.failed += 1 } else { status.added += 1 }
-            status.progress = Double(done) / Double(songs)
-            if done < songs { progress(status) }
-        }
-        status.done = true
-        if status.failed > 0 { status.error = "\(status.failed) songs couldn't be downloaded" }
+        let status = try await MockLinks.addAlbum(id: "mock\(albumsAdded)", link: link, from: nil,
+                                                  synced: !ProcessInfo.processInfo.arguments.contains("--album-unsynced"), failing: failing,
+                                                  onIPhone: false, throwing: MacLink.Failure.gone, progress: progress)
+        try await Task.sleep(for: .milliseconds(300))
         return status
+    }
+
+    /// Goes on with an album that the mock Mac started before the app was quit, from the songs that it had done.
+    func watchAlbum(_ started: AlbumStatus, progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
+        try await MockLinks.addAlbum(id: started.id, link: URL(string: started.link)!, from: started, synced: true, failing: false,
+                                     onIPhone: false, throwing: MacLink.Failure.gone, progress: progress)
     }
 
     var output: MacOutput = .iPhone

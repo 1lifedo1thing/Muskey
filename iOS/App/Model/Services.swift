@@ -248,6 +248,8 @@ protocol MacService: AnyObject {
     /// Add Album: the Mac downloads every song of an album or a playlist into its synced folder, tagged and with the
     /// album's cover, and the folder sync brings them over. `progress` gets each status until the album is added.
     func addAlbum(link: URL, progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus
+    /// Follows an album that the Mac adds, by the status that the Mac gave when it started, until it is added.
+    func watchAlbum(_ started: AlbumStatus, progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus
     /// Where songs that play on the Mac are heard.
     var output: MacOutput { get set }
     /// Sends a change to the Mac while a song streams from it.

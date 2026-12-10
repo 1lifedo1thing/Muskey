@@ -1262,14 +1262,36 @@ final class MacLink: MacService {
     /// added, the folder sync brings its songs over.
     func addAlbum(link: URL, progress: @escaping @Sendable (AlbumStatus) -> Void) async throws -> AlbumStatus {
         guard let mac = current else { throw Failure.noMac }
-        var status: AlbumStatus = try await post("/api/album", ["link": link.absoluteString], mac: mac)
+        let status: AlbumStatus = try await post("/api/album", ["link": link.absoluteString], mac: mac)
         progress(status)
+        return try await watchAlbum(status, progress: progress)
+    }
+
+    /// Follows an album that the Mac adds, also one that it started before the app was quit. The Mac goes on adding it
+    /// while the iPhone is away, so a Mac that stops answering is asked again for a minute before the album counts as
+    /// stopped. A Mac that doesn't know the album anymore was restarted, and it throws `gone`.
+    func watchAlbum(_ started: AlbumStatus, progress: @escaping @Sendable (AlbumStatus) -> Void) async throws -> AlbumStatus {
+        guard let mac = current else { throw Failure.noMac }
+        var status = started
         let deadline = Date().addingTimeInterval(2 * 60 * 60)
+        var lost: Date?
         while !status.done {
             guard Date() < deadline else { throw Failure.mac("Adding the album took too long") }
-            try await Task.sleep(for: .seconds(1))
-            status = try await get("/api/album/\(status.id)", mac: mac)
-            progress(status)
+            try await Task.sleep(for: .seconds(lost == nil ? 1 : 5))
+            do {
+                status = try await get("/api/album/\(status.id)", mac: mac, asks: lost != nil)
+                lost = nil
+                progress(status)
+            } catch Failure.mac {
+                throw Failure.gone
+            } catch let error as Failure where error == .refused {
+                throw error
+            } catch {
+                try Task.checkCancellation()
+                let since = lost ?? Date()
+                lost = since
+                if Date().timeIntervalSince(since) > 60 { throw error }
+            }
         }
         if status.synced, status.added > 0 { try? await sync() }
         return status

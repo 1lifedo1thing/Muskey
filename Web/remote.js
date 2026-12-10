@@ -4383,11 +4383,11 @@
         const actions = document.createElement("div");
         actions.className = "link-actions";
         actions.append(all);
-        if (details.album) actions.append(albumButton(read.link, pills));
-        head.append(linkCover(details.cover, true), names, actions);
         const rows = details.entries.map((entry, index) => {
             const row = document.createElement("button");
             row.className = "row song-row link-entry";
+            row.dataset.link = entry.link;
+            row.dataset.title = entry.title;
             const number = document.createElement("span");
             number.className = "number";
             number.textContent = String(index + 1);
@@ -4395,16 +4395,51 @@
             row.onclick = () => playEntry(entry, row, details);
             return row;
         });
+        const place = document.createElement("div");
+        place.className = "link-place";
+        place.id = "link-album-place";
+        place.hidden = true;
+        if (details.album) actions.append(albumButton(read.link, pills, rows, place));
+        names.append(place);
+        head.append(linkCover(details.cover, true), names, actions);
         box.replaceChildren(head, ...rows);
+    }
+
+    /** The song of an album that is being added that a row of the list is: the one with the same page, or the one at
+     * the same place when the titles agree, as a Spotify album's songs download from pages that a search found. */
+    function albumTrack(status, row, index) {
+        const tracks = status?.tracks;
+        if (!tracks) return null;
+        const same = tracks.find((track) => track.link && track.link === row.dataset.link);
+        if (same) return same;
+        const letters = (text) => (text || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+        const track = tracks[index];
+        if (!track) return null;
+        const a = letters(track.title), b = letters(row.dataset.title);
+        return a && b && (a.includes(b) || b.includes(a)) ? track : null;
+    }
+
+    /** Where a song of an album that is being added got to, in place of its length: Waiting, its percent while it
+     * downloads (Slow when it hasn't moved for a while), Added, In library or Failed. */
+    function trackPill(track) {
+        const percent = track.progress != null ? `${Math.round(track.progress * 100)}%` : null;
+        switch (track.state) {
+            case "downloading": return pill(track.slow ? `Slow · ${percent || "0%"}` : percent || "0%", "honey");
+            case "done": return pill("Added", "sage");
+            case "skipped": return pill("In library");
+            case "failed": return pill("Failed", "red");
+            default: return pill(percent || "Waiting", "muted");
+        }
     }
 
     /** Add Album, for each link: the job on the Mac, kept while the link is shown again. */
     const albums = new Map();
 
     /** Add Album: the Mac downloads every song of the album into its synced folder, which the iPhone's folder sync
-     * brings over. The button shows the songs done (`3 of 12`), then Added. A failure turns it red with Retry, which
-     * downloads the songs that are still missing. */
-    function albumButton(link, pills) {
+     * brings over. The button shows the songs done (`3 of 12`), then Added, and each row shows where its song got to.
+     * A failure turns it red with Retry, which downloads the songs that are still missing, and an add that stopped
+     * gets Resume, which goes on from where it stopped. */
+    function albumButton(link, pills, rows, place) {
         const button = document.createElement("button");
         button.className = "button compact";
         button.id = "link-add-album";
@@ -4413,12 +4448,29 @@
         button.append(icon("plus"), label);
         const draw = (status) => {
             const done = status?.done && !status.error;
-            label.textContent = done ? "Added" : status && !status.done && status.total > 0 ? `${status.completed} of ${status.total}` : "Add Album";
+            const running = status && !status.done;
+            label.textContent = done ? "Added" : running && status.total > 0 ? `${status.completed} of ${status.total}` : status?.stopped ? "Resume" : "Add Album";
             button.classList.toggle("added", !!done);
             button.disabled = !!done;
-            progress(button, status && !status.done ? (status.total > 0 ? status.progress : undefined) : null);
+            progress(button, running ? (status.total > 0 ? status.progress : undefined) : null);
             pills.querySelector(".pill.downloads")?.remove();
             if (status?.total > 0 && !status.synced) pills.append(pill("In Downloads on the Mac", "honey downloads"));
+            // The Mac adds the album whatever the page does meanwhile.
+            place.textContent = "Adding on the Mac, also with this page closed";
+            place.hidden = !running;
+            rows.forEach((row, index) => {
+                const track = albumTrack(status, row, index);
+                const pills = row.querySelector(".pills");
+                if (!pills) return;
+                pills.querySelector(".track")?.remove();
+                pills.querySelectorAll(".pill").forEach((length) => (length.hidden = !!track));
+                if (track) {
+                    const shown = trackPill(track);
+                    shown.classList.add("track");
+                    pills.append(shown);
+                }
+                progress(row, track?.state === "downloading" ? track.progress || 0 : null);
+            });
         };
         draw(albums.get(link));
         button.onclick = async () => {
@@ -4437,7 +4489,12 @@
                 albums.set(link, status);
                 if (!button.isConnected) return;
                 draw(status);
-                if (status.error) fail(button, $("open-error"), new Error(status.error));
+                if (status.error) {
+                    const message = status.stopped ? `Stopped at ${status.completed} of ${status.total}` : status.error;
+                    fail(button, $("open-error"), new Error(message));
+                    // Resume goes on from the songs that the Mac kept.
+                    if (status.stopped) label.textContent = "Resume";
+                }
             } catch (error) {
                 albums.delete(link);
                 if (button.isConnected) fail(button, $("open-error"), error);

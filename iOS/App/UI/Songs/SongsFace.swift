@@ -43,6 +43,7 @@ struct SongsFace: View {
                 }
             }
             self.state = state
+            state.restoreAlbum()
         }
     }
 }
@@ -152,6 +153,14 @@ private struct SongsList: View {
     var body: some View {
         ScrollViewReader { proxy in
             list
+                // An album that was just added is open under its row, which scrolls to the top.
+                .onChange(of: state.revealAlbumID) { _, id in
+                    guard let id, !state.showsCabinet else { return }
+                    state.revealAlbumID = nil
+                    if let row = SongsAlbumGrid.row(of: id, state: state, model: model, width: rowWidth) {
+                        state.scrollTarget = SongsSleeveRowItems.scrollID(row)
+                    }
+                }
                 .onChange(of: state.scrollTarget) { _, target in
                     guard let target else { return }
                     state.scrollTarget = nil
@@ -460,7 +469,11 @@ struct SongsTestProbe: View {
             case .single: "single"
             }
             let flow = state.albumFlow
-            let text = "song=\(model.player.song?.title ?? "")|context=\(context)|flow=\(flow.vertical ? "column" : "row")|caption=\(flow.vertical ? flow.textSide.rawValue : "below")|swipe=\(state.openSwipes.isEmpty ? "closed" : "open")|queue=\(model.library.queue.map(\.title).joined(separator: ","))|output=\(model.mac?.output.rawValue ?? "")|mac=\(model.mac?.current?.name ?? "")|title=\(model.settings.songTitle.rawValue)|limit=\(model.settings.sizeLimitMB)|skip=\(model.settings.skipButtons.rawValue)|lyrics=\(model.settings.lyricsScreen)|live=\(model.settings.dashboardLiveActivity)|local=\(model.library.localSongs.count)|macsongs=\(model.library.macSongs.count)|hidden=\(model.settings.hidden.count)|view=\(model.settings.albumView.rawValue)|playback=\(model.settings.macSongs.rawValue)|setup=\(model.settings.setupShown)|cover=\(flow.backReady ? "back" : flow.flippedID == nil ? "front" : "turning")"
+            let sleeves = state.showsCabinet ? state.orderedAlbums() : []
+            let front = sleeves.indices.contains(flow.front) ? sleeves[flow.front].title : ""
+            let open = state.expandedAlbumID.flatMap { model.library.album(id: $0)?.title } ?? ""
+            let album = "|query=\(state.query)|open=\(open)|front=\(front)"
+            let text = "song=\(model.player.song?.title ?? "")|context=\(context)|flow=\(flow.vertical ? "column" : "row")|caption=\(flow.vertical ? flow.textSide.rawValue : "below")|swipe=\(state.openSwipes.isEmpty ? "closed" : "open")|queue=\(model.library.queue.map(\.title).joined(separator: ","))|output=\(model.mac?.output.rawValue ?? "")|mac=\(model.mac?.current?.name ?? "")|title=\(model.settings.songTitle.rawValue)|limit=\(model.settings.sizeLimitMB)|skip=\(model.settings.skipButtons.rawValue)|lyrics=\(model.settings.lyricsScreen)|live=\(model.settings.dashboardLiveActivity)|local=\(model.library.localSongs.count)|macsongs=\(model.library.macSongs.count)|hidden=\(model.settings.hidden.count)|view=\(model.settings.albumView.rawValue)|playback=\(model.settings.macSongs.rawValue)|setup=\(model.settings.setupShown)|cover=\(flow.backReady ? "back" : flow.flippedID == nil ? "front" : "turning")" + album
             Text(verbatim: text)
                 .font(.system(size: 1))
                 .frame(width: 2, height: 2)

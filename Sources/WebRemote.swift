@@ -510,7 +510,9 @@ struct WebNotes: Encodable {
                 guard !trimmed.isEmpty, trimmed.allSatisfy({ isLink($0) && Spotify.uri(from: $0) == nil }) else {
                     return json(WebJob(CLIResponse(error: "Those aren't links to songs", done: true)))
                 }
-                let request = CLIRequest(command: .play, inputs: Array(trimmed), headless: WebRemote.headless)
+                // The songs of an album that was just added play from the album rather than downloading again.
+                let inputs = await MainActor.run { trimmed.map { AlbumAdder.shared.writtenFile(for: $0)?.path ?? $0 } }
+                let request = CLIRequest(command: .play, inputs: inputs, headless: WebRemote.headless)
                 return json(WebJob(await MainActor.run { CLIService.shared.handle(request) }))
             }
             guard let link = body.link?.trimmingCharacters(in: .whitespacesAndNewlines), isLink(link) else {
@@ -525,7 +527,8 @@ struct WebNotes: Encodable {
                 let names = LinkNames(title: body.title, artist: body.artist, album: body.album, cover: body.cover)
                 return json(WebJob(await MainActor.run { CLIService.shared.fetch(url, names: names.isEmpty ? nil : names) }))
             }
-            let request = CLIRequest(command: .play, inputs: [link], headless: WebRemote.headless)
+            let input = await MainActor.run { AlbumAdder.shared.writtenFile(for: link)?.path ?? link }
+            let request = CLIRequest(command: .play, inputs: [input], headless: WebRemote.headless)
             return json(WebJob(await MainActor.run { CLIService.shared.handle(request) }))
         case "api/link" where request.method == "POST" && parts.count == 2:
             // What a link holds, before it plays: a song, or the songs of a playlist or an album.
@@ -545,9 +548,9 @@ struct WebNotes: Encodable {
             guard let body = try? JSONDecoder().decode(WebOpen.self, from: request.body), let link = body.link?.trimmingCharacters(in: .whitespacesAndNewlines),
                   AlbumNames.kind(of: link) != nil
             else { return .text("That isn't a link to an album", status: 400) }
-            return json(await MainActor.run { AlbumAdder.shared.add(link, quiet: WebRemote.headless == true).status })
+            return json(await MainActor.run { AlbumAdder.shared.add(link, quiet: WebRemote.headless == true).status.marked() })
         case "api/album" where reads && parts.count == 3:
-            guard let id, let status = await MainActor.run(body: { AlbumAdder.shared.job(id)?.status }) else { return .notFound }
+            guard let id, let status = await MainActor.run(body: { AlbumAdder.shared.job(id)?.status.marked() }) else { return .notFound }
             return json(status)
         case "api/upload" where request.method == "POST" && parts.count == 2:
             guard let file = request.bodyFile else { return .text("Send the song as the body", status: 400) }

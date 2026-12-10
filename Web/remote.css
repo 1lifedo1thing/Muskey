@@ -269,6 +269,9 @@ html.offline #output-button.phone { color: var(--failed); background: color-mix(
     white-space: nowrap;
 }
 .pill.honey { background: var(--honey-tint); color: var(--honey-text); }
+.pill.sage { background: var(--sage-tint); color: var(--sage-text); }
+.pill.red { background: var(--red-tint); color: var(--red-text); }
+.pill.muted { color: var(--muted); }
 .pill.blue { background: var(--blue-tint); color: var(--blue-text); }
 .pill.slower { background: var(--slower-tint); color: var(--slower-text); }
 .pill.faster { background: var(--faster-tint); color: var(--faster-text); }
@@ -493,6 +496,7 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 .link-head { --inset: 14px; padding: 10px 14px; flex-wrap: wrap; row-gap: 10px; }
 .link-head .song-title { font-size: 17px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .link-head .pills { margin-top: 5px; }
+.link-place { margin-top: 6px; font-size: 13px; color: var(--muted); white-space: normal; }
 .link-head.failed .song-artist { color: var(--failed); font-weight: 600; }
 .link-actions { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 0 100%; padding-left: 76px; }
 .link-actions .button { justify-content: center; }

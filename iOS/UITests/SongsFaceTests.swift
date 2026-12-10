@@ -1492,12 +1492,11 @@ final class SongsLinkTests: SongsFaceTestCase {
         let progress = app.descendants(matching: .any)["link-album-progress"]
         XCTAssertTrue(progress.appears(within: 3))
         XCTAssertTrue(waitForLabel(progress, "2 of 6"), progress.label)
+        XCTAssertEqual(app.staticTexts["link-album-place"].label, "Adding on Studio Mac, also with Muskey closed")
         shot("link-album-progress")
-        let added = app.descendants(matching: .any)["link-album-added"]
-        XCTAssertTrue(added.appears(within: 8))
-        XCTAssertEqual(added.label, "Added")
+        // Once it is added, the search bar closes and the album opens in the grid.
+        waitForProbe("query=|open=Night Drive", timeout: 10)
         XCTAssertFalse(app.descendants(matching: .any)["link-album-downloads"].exists)
-        XCTAssertFalse(add.exists)
         shot("link-album-added")
     }
 
@@ -1514,7 +1513,7 @@ final class SongsLinkTests: SongsFaceTestCase {
         shot("link-album-failed")
         // Retry adds the songs that are still missing, and this time they download.
         app.buttons["link-album-retry"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["link-album-added"].appears(within: 8))
+        waitForProbe("query=|open=Night Drive", timeout: 10)
         XCTAssertFalse(failure.exists)
     }
 
@@ -1549,7 +1548,9 @@ final class SongsLinkTests: SongsFaceTestCase {
         XCTAssertTrue(add.appears(within: 8))
         add.tap()
         XCTAssertTrue(app.descendants(matching: .any)["link-album-progress"].appears(within: 3))
-        XCTAssertTrue(app.descendants(matching: .any)["link-album-added"].appears(within: 10))
+        // The Simulator has no background tasks, so the songs download while Muskey is open.
+        XCTAssertEqual(app.staticTexts["link-album-place"].label, "Adding on iPhone while Muskey is open")
+        waitForProbe("query=|open=Night Drive", timeout: 12)
     }
 
     func testAddAlbumIsLeftOutForASpotifyPlaylist() {

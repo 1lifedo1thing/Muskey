@@ -38,6 +38,117 @@ enum MockLinks {
         return text.contains("list=") || text.contains("/playlist") || text.contains("/album") ? nil : "Lighthouse Keeper"
     }
 
+    // MARK: Add Album
+
+    private static let args = ProcessInfo.processInfo.arguments
+    /// `--album-slow` holds the fourth song as slow, as `--album-holds` does with its progress.
+    static let slowAlbum = args.contains("--album-slow")
+    /// `--album-stops` stops every add at the fourth song, as a lost network does, and `--album-stops-once` only the
+    /// first one.
+    static let stopsAlbum = args.contains("--album-stops")
+    static let stopsAlbumOnce = args.contains("--album-stops-once")
+    /// Songs that an add downloaded, which the next add of the album takes without downloading them again, as the
+    /// Mac and the iPhone keep them.
+    static var downloaded: Set<Int> = []
+    private static var adds = 0
+
+    /// Where a song of the mock album is written: `Coastal Radio/Night Drive/01 Slow Signal.m4a`.
+    static func place(_ index: Int) -> String {
+        "Coastal Radio/Night Drive/" + AlbumNames.fileName(title: playlist[index].title, track: index + 1)
+    }
+
+    /// The iPhone's song of a written song of the mock album, as the folder sync or the iPhone's add brings it.
+    static func song(_ index: Int) -> Song {
+        let path = place(index)
+        return Song(id: "local:" + path, source: .local(path: path), title: playlist[index].title, artist: "Coastal Radio", album: "Night Drive",
+                    trackNumber: index + 1, discNumber: 1, duration: playlist[index].duration, size: 6_000_000)
+    }
+
+    /// Adds the mock playlist one song at a time with each song's progress, as the Mac and the iPhone report it. The
+    /// songs that `from` has as done stay done. `--album-holds` holds the fourth song at 3 of 6, `--album-slow` holds
+    /// it as slow, and `failing` fails the last two songs. The written songs join the library, at once when the iPhone
+    /// adds them and at the end when the Mac does, as the folder sync brings them then. A stop returns the status of
+    /// an add that stopped, and `throwing` throws it instead, as a Mac that went away does.
+    static func addAlbum(id: String, link: URL, from: AlbumStatus?, synced: Bool, failing: Bool, onIPhone: Bool, throwing: Error? = nil,
+                         progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
+        adds += 1
+        let stops = stopsAlbum || (stopsAlbumOnce && adds == 1)
+        var status = AlbumStatus(id: id, link: link.absoluteString, title: "Night Drive", artist: "Coastal Radio", synced: synced,
+                                 folder: "Coastal Radio/Night Drive")
+        status.list(playlist.indices.map { (playlist[$0].title, "https://www.youtube.com/watch?v=mock\($0)") })
+        for index in playlist.indices where from?.tracks?.indices.contains(index) == true && from?.tracks?[index].state == .done {
+            status.finished(index, file: place(index))
+        }
+        progress(status)
+        for index in status.remaining {
+            status.downloading(index)
+            progress(status)
+            if !downloaded.contains(index) {
+                for step in 1 ... 4 {
+                    try await Task.sleep(for: .milliseconds(150))
+                    if index == 3, step == 3, holdsAlbum || slowAlbum {
+                        status.downloading(index, part: 0.42)
+                        if slowAlbum { status.tracks?[index].moved = Date().timeIntervalSince1970 - 30 }
+                        progress(status.marked())
+                        try await Task.sleep(for: .seconds(600))
+                    }
+                    if index == 3, step == 3, stops {
+                        status.downloading(index, part: 0.42)
+                        status.stop()
+                        status.error = "Stopped"
+                        progress(status)
+                        if let throwing { throw throwing }
+                        return status
+                    }
+                    status.downloading(index, part: Double(step) / 4 * 0.95)
+                    progress(status)
+                }
+            }
+            downloaded.insert(index)
+            if failing, index >= playlist.count - 2 {
+                status.failed(index)
+            } else {
+                status.finished(index, file: place(index))
+                if onIPhone { join([index]) }
+            }
+            if status.completed < status.total { progress(status) }
+        }
+        status.done = true
+        if status.failed > 0 {
+            status.error = "\(status.failed) songs couldn't be downloaded"
+        } else {
+            status.progress = 1
+        }
+        if !onIPhone, synced { join(status.tracks?.indices.filter { status.tracks?[$0].state == .done } ?? []) }
+        return status
+    }
+
+    /// The written songs join the library, unless they are there already.
+    private static func join(_ indices: [Int]) {
+        guard let library = AppModel.shared?.library else { return }
+        let new = indices.map(song).filter { library.song(id: $0.id) == nil }
+        if !new.isEmpty { library.localSongs += new }
+    }
+
+    /// `--album-kept=stopped` stands for an add on the iPhone that stopped when Muskey quit, after three songs and 42% of
+    /// the fourth, and `--album-kept=mac` for an add that the Studio Mac ran when Muskey quit, which it still runs.
+    static func keptAdd() -> AlbumAdding? {
+        guard let kind = args.first(where: { $0.hasPrefix("--album-kept=") })?.dropFirst(13) else { return nil }
+        let url = URL(string: "https://www.youtube.com/playlist?list=PLmock")!
+        var status = AlbumStatus(id: kind == "mac" ? "mock1" : "phone1", link: url.absoluteString, title: "Night Drive", artist: "Coastal Radio",
+                                 synced: true, folder: "Coastal Radio/Night Drive")
+        status.list(playlist.indices.map { (playlist[$0].title, "https://www.youtube.com/watch?v=mock\($0)") })
+        for index in 0 ..< 3 { status.finished(index, file: place(index)) }
+        status.downloading(3, part: 0.42)
+        downloaded = [0, 1, 2]
+        if kind == "mac" {
+            return AlbumAdding(url: url, status: status, mac: "Studio Mac", details: details(for: url), place: .mac)
+        }
+        status.stop()
+        status.error = "Stopped"
+        return AlbumAdding(url: url, status: status, failed: true, details: details(for: url), place: .iPhoneOpen)
+    }
+
     static let playlist: [(title: String, artist: String, duration: Double)] = [
         ("Slow Signal", "June Harlow", 201), ("Tail Lights", "The Overpass", 245), ("Midnight Static", "Ferris Lane", 188),
         ("Motorway Hymn", "Ola Brandt", 276), ("Empty Lanes", "June Harlow", 232), ("Last Exit", "The Overpass", 309),
@@ -67,25 +178,13 @@ final class MockPhoneLinks: PhoneLinkService {
 
     private(set) var albumsAdded = 0
 
-    /// Adds the mock playlist's songs on the iPhone, as without a Mac. `--fail=phone-album` fails two of them.
-    func addAlbum(_ details: MacWire.LinkDetails, link: URL, known: [(title: String, artist: String?)],
+    /// Adds the mock playlist's songs on the iPhone, as without a Mac, from where `previous` stopped. `--fail=phone-album`
+    /// fails two of them.
+    func addAlbum(_ details: MacWire.LinkDetails, link: URL, known: [(title: String, artist: String?)], previous: AlbumStatus?,
                   progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
         albumsAdded += 1
-        let failing = MockServices.failing.contains("phone-album")
-        let songs = max(1, details.entries?.count ?? 0)
-        var status = AlbumStatus(id: "phone\(albumsAdded)", link: link.absoluteString, title: details.title, artist: details.artist, total: songs,
-                                 progress: 0, synced: true, folder: AlbumNames.folder(albumArtist: details.artist ?? "Unknown Artist", album: details.title))
-        progress(status)
-        for done in 1 ... songs {
-            try await Task.sleep(for: .milliseconds(MockLinks.holdsAlbum && done == 4 ? 600_000 : 700))
-            status.completed = done
-            if failing, done > songs - 2 { status.failed += 1 } else { status.added += 1 }
-            status.progress = Double(done) / Double(songs)
-            if done < songs { progress(status) }
-        }
-        status.done = true
-        if status.failed > 0 { status.error = "\(status.failed) songs couldn't be downloaded" }
-        return status
+        return try await MockLinks.addAlbum(id: "phone\(albumsAdded)", link: link, from: previous, synced: true,
+                                            failing: MockServices.failing.contains("phone-album"), onIPhone: true, progress: progress)
     }
 
     func details(of link: URL) async throws -> MacWire.LinkDetails {

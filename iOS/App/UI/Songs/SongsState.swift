@@ -54,13 +54,29 @@ struct LinkJob: Equatable {
     var failed = false
 }
 
-/// Add Album of a pasted list, while it adds and after it was added or failed.
-struct AlbumAdding: Equatable {
+/// Where an album is added, which decides whether it keeps going when Muskey leaves the screen.
+enum AlbumPlace: String, Codable {
+    /// The Mac downloads the songs, whatever the iPhone does meanwhile.
+    case mac
+    /// The iPhone downloads them, and iOS keeps Muskey running for it in the background.
+    case iPhoneBackground
+    /// The iPhone downloads them, and iOS refused the background task, so they download while Muskey is open.
+    case iPhoneOpen
+
+    var onIPhone: Bool { self != .mac }
+}
+
+/// Add Album of a pasted list, while it adds and after it was added, failed or stopped. It is kept in a file, so an
+/// add that stopped when Muskey quit shows with Resume after the next launch.
+struct AlbumAdding: Equatable, Codable {
     var url: URL
     var status: AlbumStatus?
     var failed = false
     /// The Mac that adds the album, or nil when the iPhone adds it.
     var mac: String?
+    /// The list that was read from the link, which Resume adds again.
+    var details: MacWire.LinkDetails?
+    var place: AlbumPlace = .iPhoneOpen
 
     /// `3 of 12`, once the songs are known.
     var count: String? {
@@ -69,11 +85,53 @@ struct AlbumAdding: Equatable {
     }
 
     var added: Bool { status?.done == true && !failed }
+    /// It stopped before every song was tried, and Resume goes on from where it stopped.
+    var stopped: Bool { failed && status?.stopped == true }
+    /// The songs still download.
+    var running: Bool { !failed && status?.done != true }
 
-    /// `2 songs failed`, or `Adding failed` when no song was the cause.
+    /// `Stopped at 4 of 12`, `2 songs failed`, or `Adding failed` when no song was the cause.
     var failure: String {
+        if stopped, let status { return "Stopped at \(status.completed) of \(status.total)" }
         guard let failedSongs = status?.failed, failedSongs > 0 else { return "Adding failed" }
         return failedSongs == 1 ? "1 song failed" : "\(failedSongs) songs failed"
+    }
+
+    /// The line under the buttons while the songs download: whether the add keeps going when Muskey leaves the screen.
+    var placeLine: String {
+        switch place {
+        case .mac: "Adding on \(mac ?? "the Mac"), also with Muskey closed"
+        case .iPhoneBackground: "Adding on iPhone, also in the background"
+        case .iPhoneOpen: "Adding on iPhone while Muskey is open"
+        }
+    }
+
+    /// The song of the add that a row of the list is, by its link or its place in the list.
+    func track(for entry: MacWire.LinkDetails.Entry, at index: Int) -> AlbumTrack? {
+        status?.track(for: entry.link, at: index, title: entry.title)
+    }
+}
+
+/// The last album that was added, in Application Support, so an add that stopped or that the Mac still runs is
+/// found again after Muskey was quit.
+enum AlbumAddStore {
+    static var url: URL {
+        if SongsTestProbe.enabled { return FileManager.default.temporaryDirectory.appending(path: "mock-album-add.json") }
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return support.appending(path: "AlbumAdd.json")
+    }
+
+    static func load() -> AlbumAdding? {
+        (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(AlbumAdding.self, from: $0) }
+    }
+
+    static func save(_ adding: AlbumAdding?) {
+        guard let adding else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(adding).write(to: url, options: .atomic)
     }
 }
 
@@ -116,7 +174,11 @@ final class SongsState {
     var linkRead: LinkRead?
     /// Play all of a pasted list, while its first song downloads or after it failed. The url is the pasted link.
     var playingAll: LinkJob?
-    var addingAlbum: AlbumAdding?
+    var addingAlbum: AlbumAdding? {
+        didSet { if addingAlbum != oldValue { keepAlbum(oldValue) } }
+    }
+    /// The album that the grid or the vinyl cabinet brings into view next, after it was added.
+    var revealAlbumID: String?
     var nowPlaying: Song?
     var keeping: Set<String> = []
     /// Songs whose Mac Retry asks whether it answers again, by song id.
@@ -151,6 +213,12 @@ final class SongsState {
     private var toastTask: Task<Void, Never>?
     /// Downloads the songs of a list after its first one, as the Queue needs them.
     private var listTask: Task<Void, Never>?
+    /// The adds that run, by their link, which a Resume or the end of a background task stops.
+    @ObservationIgnored private var albumTasks: [URL: Task<Void, Never>] = [:]
+    /// The task that keeps an album that the iPhone adds going in the background.
+    @ObservationIgnored private var albumBackgrounds: [URL: AlbumBackground] = [:]
+    /// When the add was written to its file last, since its percent changes many times a second.
+    @ObservationIgnored private var albumKept = Date.distantPast
 
     /// The albums in the order of the songs face: by artist in A–Z, or in the order of the last draw, which is made
     /// the first time the albums show in Smart or Random.
@@ -661,6 +729,8 @@ final class SongsState {
         controlsOpen = false
         path = []
         searching = true
+        // An add that stopped shows again with its link, where Resume is.
+        if query.isEmpty, let reminder = albumReminder { query = reminder.url.absoluteString }
     }
 
     /// The search bar's close button, or a tap on the sleeves while it is open and empty: the text goes and the keyboard
@@ -702,7 +772,6 @@ final class SongsState {
         do {
             let details = try await spotify ? readSpotify(url) : readDetails(url)
             guard linkRead?.url == url else { return }
-            linkMatches = library.matches(of: details.song.map { [$0] } ?? details.entries ?? [])
             linkRead?.state = .ready(details)
         } catch {
             // A read that stopped because the search bar changed, or because the songs face was left, leaves no
@@ -783,8 +852,41 @@ final class SongsState {
         }
     }
 
-    /// Songs of the library that are the same songs as the read link's songs, by the link of each song.
-    @ObservationIgnored private var linkMatches: [String: Song] = [:]
+    /// The matches of the last link that was read, with what they were found from.
+    @ObservationIgnored private var matched: (url: URL, songs: Int, added: Int, matches: [String: Song])?
+
+    /// Songs of the library that are the same songs as the read link's songs, by the link of each song. They are found
+    /// again whenever the library's songs change, so the songs that an add of the list brought play from the library
+    /// instead of downloading again.
+    private var linkMatches: [String: Song] {
+        guard let linkRead, case let .ready(details) = linkRead.state else { return [:] }
+        let url = linkRead.url
+        let songs = library.generation
+        let adding = addingAlbum?.url == url ? addingAlbum : nil
+        let added = adding?.status?.added ?? 0
+        if let matched, matched.url == url, matched.songs == songs, matched.added == added { return matched.matches }
+        let entries = details.song.map { [$0] } ?? details.entries ?? []
+        var matches = library.matches(of: entries)
+        // The songs that an add of this list wrote, by their files, which also finds a song whose link names no artist.
+        if let adding {
+            for (index, entry) in entries.enumerated() where matches[entry.link] == nil {
+                if let file = adding.track(for: entry, at: index)?.file, let song = song(atAlbumFile: file) { matches[entry.link] = song }
+            }
+        }
+        matched = (url, songs, added, matches)
+        return matches
+    }
+
+    /// The song of a file that an add wrote, by its path in the album's folder: the iPhone's copy, which the folder sync
+    /// brought, or the current Mac's.
+    private func song(atAlbumFile file: String) -> Song? {
+        if let local = library.song(id: "local:" + file) { return local }
+        let macID = model.mac?.current?.id
+        return library.macSongs.first { song in
+            guard song.macID == macID, let path = song.source.path else { return false }
+            return path == file || path.hasSuffix("/" + file)
+        }
+    }
 
     /// The song of the library that a link's song plays as, instead of a download. A song of a Mac's folders counts
     /// while that Mac is the one in use.
@@ -897,44 +999,198 @@ final class SongsState {
 
     /// Add Album: the Mac downloads every song of the list into its synced folder, and the folder sync brings them
     /// over. Without a Mac that answers, the iPhone downloads them into its Muskey folder. Retry adds the songs that
-    /// are still missing.
+    /// are still missing, and Resume goes on from where an add that stopped got to.
     func addAlbum(_ details: MacWire.LinkDetails, from url: URL) {
         guard canAddAlbum(url), addingAlbum?.url != url || addingAlbum?.failed == true else { return }
         Haptics.tap()
-        let mac = linkMac
-        addingAlbum = AlbumAdding(url: url, mac: mac?.current?.name)
+        let previous = addingAlbum?.url == url ? addingAlbum : nil
+        albumTasks[url]?.cancel()
+        albumTasks[url] = Task { await runAlbum(details, from: url, previous: previous) }
+    }
+
+    /// The ✕ beside a failed or stopped add: it is forgotten, with the parts of songs that it kept.
+    func dismissAlbum() {
+        if let adding = addingAlbum, adding.place.onIPhone { try? FileManager.default.removeItem(at: PhoneLinks.albumWork(for: adding.url)) }
+        addingAlbum = nil
+    }
+
+    /// The status of the add of `url`, while it is the one that runs.
+    private func albumProgress(_ status: AlbumStatus, url: URL) {
+        guard addingAlbum?.url == url, addingAlbum?.running == true else { return }
+        addingAlbum?.status = status
+        albumBackgrounds[url]?.update(status)
+    }
+
+    private func runAlbum(_ details: MacWire.LinkDetails, from url: URL, previous: AlbumAdding?) async {
         let progress: @Sendable (AlbumStatus) -> Void = { status in
-            Task { @MainActor [weak self] in
-                guard let self, self.addingAlbum?.url == url, self.addingAlbum?.failed == false, self.addingAlbum?.status?.done != true else { return }
-                self.addingAlbum?.status = status
-            }
+            Task { @MainActor [weak self] in self?.albumProgress(status, url: url) }
         }
-        Task {
+        // The songs that an earlier add got to show at once, until the new add reports. Its id is left empty, which
+        // tells it apart from a status that the Mac sent.
+        var shown = previous?.status
+        shown?.id = ""
+        shown?.done = false
+        shown?.stopped = nil
+        shown?.error = nil
+        var status: AlbumStatus?
+        // An album that the iPhone started adding goes on on the iPhone, where its songs and their parts are.
+        if let mac = linkMac, previous?.place.onIPhone != true {
+            addingAlbum = AlbumAdding(url: url, status: shown, mac: mac.current?.name, details: details, place: .mac)
             do {
-                var status: AlbumStatus?
-                if let mac {
-                    do {
-                        status = try await mac.addAlbum(link: url, progress: progress)
-                    } catch where model.links != nil && Self.macAway(error) && !Task.isCancelled {}
-                }
-                if status == nil {
-                    guard let links = model.links else { throw MacLink.Failure.noMac }
-                    addingAlbum = AlbumAdding(url: url)
-                    let known = library.allSongs.map { (title: $0.title, artist: Optional($0.artist)) }
-                    status = try await links.addAlbum(details, link: url, known: known, progress: progress)
-                    // The folder sync carries the album to the Mac.
-                    if model.mac?.current != nil { try? await model.mac?.sync() }
-                }
-                guard let status, addingAlbum?.url == url else { return }
-                addingAlbum?.status = status
-                addingAlbum?.failed = status.error != nil
-                if status.added > 0 { await library.scanLocal() }
+                status = try await mac.addAlbum(link: url, progress: progress)
             } catch {
-                if SongsFailure.of(error) == .pairAgain { macFailure = .pairAgain }
-                guard addingAlbum?.url == url else { return }
-                addingAlbum?.failed = true
+                // The iPhone adds the album when the Mac went away before it took it. Once the Mac took it, the Mac
+                // goes on adding it, and Resume asks the Mac again.
+                let taken = addingAlbum?.url == url && addingAlbum?.status?.id.isEmpty == false
+                if taken || Task.isCancelled || model.links == nil || !Self.macAway(error) { return endAlbum(url, failure: error) }
             }
         }
+        if status == nil {
+            guard let links = model.links else { return endAlbum(url, failure: MacLink.Failure.noMac) }
+            let background = AlbumBackground.start(album: AlbumNames.albumTitle(details.title)) { [weak self] in self?.albumTasks[url]?.cancel() }
+            albumBackgrounds[url] = background
+            let resumes = previous?.place.onIPhone == true
+            addingAlbum = AlbumAdding(url: url, status: resumes ? shown : nil, details: details, place: background == nil ? .iPhoneOpen : .iPhoneBackground)
+            let known = library.allSongs.map { (title: $0.title, artist: Optional($0.artist)) }
+            do {
+                status = try await links.addAlbum(details, link: url, known: known, previous: resumes ? previous?.status : nil, progress: progress)
+            } catch {
+                background?.end(success: false)
+                albumBackgrounds[url] = nil
+                return endAlbum(url, failure: error)
+            }
+            background?.end(success: status?.error == nil)
+            albumBackgrounds[url] = nil
+            // The folder sync carries the album to the Mac.
+            if (status?.added ?? 0) > 0, model.mac?.current != nil { try? await model.mac?.sync() }
+        }
+        guard let status else { return }
+        endAlbum(url, status: status)
+    }
+
+    /// The add couldn't go on. One that had started stops where it got to, with Resume; one that hadn't fails, with
+    /// Retry.
+    private func endAlbum(_ url: URL, failure error: Error) {
+        if SongsFailure.of(error) == .pairAgain { macFailure = .pairAgain }
+        guard addingAlbum?.url == url else { return }
+        if addingAlbum?.status?.total ?? 0 > 0 {
+            addingAlbum?.status?.stop()
+            addingAlbum?.status?.error = "Stopped"
+        }
+        addingAlbum?.failed = true
+    }
+
+    private func endAlbum(_ url: URL, status: AlbumStatus) {
+        guard addingAlbum?.url == url else { return }
+        addingAlbum?.status = status
+        addingAlbum?.failed = status.error != nil
+        guard status.error == nil, status.synced else { return }
+        Task { await showAdded(url, status: status) }
+    }
+
+    /// Turns to the albums once the added album is in the library, with it in front. Its songs come with the folder
+    /// sync or with the Mac's list of songs, a moment after the add ends. A person who went on to something else
+    /// meanwhile is left there.
+    private func showAdded(_ url: URL, status: AlbumStatus) async {
+        if addingAlbum?.place == .mac { await loadMacSongs() }
+        var album: Album?
+        for _ in 0 ..< 40 {
+            album = addedAlbum(status)
+            guard album == nil, !Task.isCancelled else { break }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        guard let album, linkInQuery == url || query.isEmpty, path.isEmpty, !showSettings, !showPairing, !showSetup else { return }
+        reveal(album)
+    }
+
+    /// The album of the library that holds most of the added songs: by the files that the add wrote, by its folder,
+    /// or by the songs of the list, when the library had every one of them.
+    private func addedAlbum(_ status: AlbumStatus) -> Album? {
+        var counts: [String: Int] = [:]
+        for file in (status.tracks ?? []).compactMap(\.file) {
+            if let song = song(atAlbumFile: file) { counts[song.albumID, default: 0] += 1 }
+        }
+        if counts.isEmpty, let folder = status.folder {
+            for song in library.allSongs where song.source.path.map({ $0.hasPrefix(folder + "/") || $0.contains("/" + folder + "/") }) == true {
+                counts[song.albumID, default: 0] += 1
+            }
+        }
+        if counts.isEmpty, let entries = addingAlbum?.details?.entries {
+            for song in library.matches(of: entries).values { counts[song.albumID, default: 0] += 1 }
+        }
+        guard let id = counts.max(by: { $0.value < $1.value })?.key else { return nil }
+        return library.album(id: id)
+    }
+
+    /// Brings an album into view on the songs face, as the Album view setting shows the albums: first in a Smart or
+    /// Random order, in front of the vinyl cabinet, and open under its row in the grid, which scrolls to it.
+    func reveal(_ album: Album) {
+        query = ""
+        searching = false
+        path = []
+        controlsOpen = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        if model.settings.songsAlbums != .alphabetical {
+            // The draw is made first when none was, so the album goes in front of the albums of that draw.
+            _ = orderedAlbums()
+            drawnAlbums.removeAll { $0 == album.id }
+            drawnAlbums.insert(album.id, at: 0)
+            draws += 1
+        }
+        if !showsCabinet { expandedAlbumID = album.id }
+        revealAlbumID = album.id
+    }
+
+    /// After a launch: an add that the Mac still runs is followed again, and one that the iPhone ran stopped when
+    /// Muskey quit, so Resume goes on from where it got to.
+    func restoreAlbum() {
+        guard addingAlbum == nil, var kept = AlbumAddStore.load() else { return }
+        guard kept.running else {
+            addingAlbum = kept
+            return
+        }
+        if kept.place == .mac, let mac = model.mac, mac.current?.name == kept.mac, let started = kept.status, !started.id.isEmpty {
+            addingAlbum = kept
+            let url = kept.url
+            albumTasks[url] = Task {
+                let progress: @Sendable (AlbumStatus) -> Void = { status in
+                    Task { @MainActor [weak self] in self?.albumProgress(status, url: url) }
+                }
+                do {
+                    endAlbum(url, status: try await mac.watchAlbum(started, progress: progress))
+                } catch {
+                    endAlbum(url, failure: error)
+                }
+            }
+            return
+        }
+        if kept.status?.total ?? 0 > 0 {
+            kept.status?.stop()
+            kept.status?.error = "Stopped"
+        }
+        kept.failed = true
+        addingAlbum = kept
+    }
+
+    /// Writes the add into its file: at once when a song's state changes, and every few seconds for its percent. An
+    /// add that was added is forgotten.
+    private func keepAlbum(_ old: AlbumAdding?) {
+        guard let adding = addingAlbum, !adding.added else {
+            albumKept = .distantPast
+            return AlbumAddStore.save(nil)
+        }
+        let states = { (adding: AlbumAdding?) in adding?.status?.tracks?.map(\.state) }
+        let changed = old?.url != adding.url || old?.failed != adding.failed || states(old) != states(adding) || old?.status?.id != adding.status?.id
+        guard changed || Date().timeIntervalSince(albumKept) > 3 else { return }
+        albumKept = Date()
+        AlbumAddStore.save(adding)
+    }
+
+    /// A failed or stopped add whose link isn't in the search bar, which the glass button and Search mark with a red
+    /// dot. Search brings its link back, with the add's control.
+    var albumReminder: AlbumAdding? {
+        guard let adding = addingAlbum, adding.failed, linkInQuery != adding.url else { return nil }
+        return adding
     }
 
     /// Songs that are downloaded ahead of the one that plays. Each one takes seconds to a minute, and a whole playlist

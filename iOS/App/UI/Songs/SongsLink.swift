@@ -78,7 +78,7 @@ struct SongsLinkSections: View {
                     } else {
                         SongsLinkListHeader(url: url, details: details, state: state)
                         ForEach(Array((details.entries ?? []).enumerated()), id: \.offset) { index, entry in
-                            SongsLinkEntryRow(entry: entry, details: details, number: index + 1, state: state)
+                            SongsLinkEntryRow(entry: entry, details: details, number: index + 1, list: url, state: state)
                         }
                     }
                 } header: {
@@ -122,6 +122,34 @@ private struct SongsLinkProgress: View {
     var body: some View {
         Pill(text: "\(Int((progress * 100).rounded()))%", tint: Theme.honeyTint, textColor: Theme.honeyText)
             .accessibilityIdentifier("link-progress")
+    }
+}
+
+/// Where a song of an album that is being added got to: Waiting, its percent while it downloads (Slow when it hasn't
+/// moved for a while), Added, In library or Failed. A song that waits after an add stopped shows the part that is kept.
+struct SongsAlbumTrackPill: View {
+    let track: AlbumTrack
+
+    var body: some View {
+        pill
+            .animation(.easeOut(duration: 0.2), value: track.state)
+            .accessibilityIdentifier("link-track")
+    }
+
+    @ViewBuilder private var pill: some View {
+        let percent = track.progress.map { "\(Int(($0 * 100).rounded()))%" }
+        switch track.state {
+        case .waiting:
+            Pill(text: percent ?? "Waiting", textColor: Theme.muted)
+        case .downloading:
+            Pill(text: track.slow == true ? "Slow · \(percent ?? "0%")" : percent ?? "0%", tint: Theme.honeyTint, textColor: Theme.honeyText)
+        case .done:
+            Pill(text: "Added", tint: Theme.sageTint, textColor: Theme.sageText)
+        case .skipped:
+            Pill(text: "In library")
+        case .failed:
+            Pill(text: "Failed", tint: Theme.redTint, textColor: Theme.redText)
+        }
     }
 }
 
@@ -204,6 +232,8 @@ private struct SongsLinkEntryRow: View {
     /// The link in the search bar, for a song link: a download started from the link row before the link was read
     /// goes on here, and the song's own link can differ from it, like a short `youtu.be` link.
     var pasted: URL?
+    /// The pasted list that the song is part of, whose Add Album shows each song's progress on its row.
+    var list: URL?
     let state: SongsState
 
     var body: some View {
@@ -211,6 +241,9 @@ private struct SongsLinkEntryRow: View {
         let job = state.link.flatMap { $0.url == url || $0.url == pasted ? $0 : nil }
         let failed = job?.failed == true
         let inLibrary = state.librarySong(for: entry)
+        let adding = list.flatMap { state.addingAlbum?.url == $0 ? state.addingAlbum : nil }
+        let track = number.flatMap { adding?.track(for: entry, at: $0 - 1) }
+        let downloading = track?.state == .downloading
         // Without a Mac and without yt-dlp on the iPhone, only the songs that are in the library can play.
         let blocked = !state.canPlay(entry)
         HStack(spacing: 8) {
@@ -251,6 +284,8 @@ private struct SongsLinkEntryRow: View {
                     Spacer(minLength: 6)
                     if let progress = job?.progress {
                         SongsLinkProgress(progress: progress)
+                    } else if !failed, let track, track.state != .skipped || inLibrary == nil {
+                        SongsAlbumTrackPill(track: track)
                     } else if !failed, inLibrary != nil {
                         Pill(text: "In library").accessibilityIdentifier("link-in-library")
                     } else if !failed, let duration = entry.duration, duration > 0 {
@@ -261,14 +296,15 @@ private struct SongsLinkEntryRow: View {
                 .opacity(blocked ? 0.45 : 1)
             }
             .buttonStyle(SongsPressStyle())
-            .disabled(job != nil || blocked)
+            // A song that the album downloads now would download a second time.
+            .disabled(job != nil || blocked || downloading)
             .accessibilityIdentifier(number == nil ? "link-song" : "link-entry.\(entry.title)")
             if failed {
                 SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { download() }
                 SongsDismissButton { state.link = nil }
             }
         }
-        .listRowBackground(SongsLinkFill(progress: job?.progress, failed: failed))
+        .listRowBackground(SongsLinkFill(progress: job?.progress ?? (downloading ? track?.progress ?? 0 : nil), failed: failed))
     }
 
     private func download() {
@@ -323,6 +359,15 @@ private struct SongsLinkListHeader: View {
                 VStack(alignment: .leading, spacing: 8) { buttons(job: job, failed: failed, album: album) }
             }
             .padding(.leading, 76)
+            // Whether the add keeps going when Muskey leaves the screen, which depends on where it runs.
+            if let album, album.running {
+                Text(album.placeLine)
+                    .font(Theme.font(13))
+                    .foregroundStyle(Theme.muted.opacity(0.8))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 76)
+                    .accessibilityIdentifier("link-album-place")
+            }
             // A Mac without a synced folder keeps the album in its Downloads folder, which the iPhone doesn't get. The
             // pill goes under the whole row, lined up with the title, so the Mac's name fits on one line.
             if let album, album.added, album.status?.synced == false {
@@ -362,9 +407,11 @@ private struct SongsLinkListHeader: View {
         if let album {
             if album.failed {
                 HStack(spacing: 8) {
-                    SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { state.addAlbum(details, from: url) }
-                        .accessibilityIdentifier("link-album-retry")
-                    SongsDismissButton { state.addingAlbum = nil }
+                    SongsCapsuleButton(title: album.stopped ? "Resume" : "Retry", tint: Theme.redTint, textColor: Theme.redText) {
+                        state.addAlbum(details, from: url)
+                    }
+                    .accessibilityIdentifier(album.stopped ? "link-album-resume" : "link-album-retry")
+                    SongsDismissButton { state.dismissAlbum() }
                 }
             } else if album.added {
                 Pill(text: "Added", tint: Theme.sageTint, textColor: Theme.sageText)

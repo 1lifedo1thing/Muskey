@@ -835,6 +835,19 @@ struct SongsSleeveFlow: View {
         .onChange(of: state.searching) { _, searching in
             if searching { flow.unflip(animated: true) }
         }
+        // An album that was just added comes to the front, a moment after the sleeves show in place of the results.
+        .onChange(of: state.revealAlbumID, initial: true) { _, id in
+            guard let id else { return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(80))
+                guard state.revealAlbumID == id else { return }
+                state.revealAlbumID = nil
+                let albums = state.orderedAlbums()
+                guard let index = albums.firstIndex(where: { $0.id == id }) else { return }
+                flow.setCount(albums.count)
+                if reduceMotion { flow.jump(to: index) } else { flow.goTo(index, omega: 7) }
+            }
+        }
     }
 
     /// Only the front cover shows its back.

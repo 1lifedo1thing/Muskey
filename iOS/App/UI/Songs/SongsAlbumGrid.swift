@@ -42,6 +42,18 @@ struct SongsAlbumGrid: View {
         }
     }
 
+    /// The id of the row of sleeves that holds an album, for a list `width` wide.
+    @MainActor static func row(of albumID: String, state: SongsState, model: AppModel, width: CGFloat) -> String? {
+        let layout = SongsSleeveLayout(width: width)
+        let groups = model.settings.songsAlbums == .alphabetical
+            ? SongsAlbumGroup.groups(model.library.artists)
+            : SongsAlbumGroup.drawn(state.orderedAlbums())
+        for group in groups {
+            if let row = group.rows(of: layout.columns).first(where: { $0.albums.contains { $0.id == albumID } }) { return row.id }
+        }
+        return nil
+    }
+
     /// The songs of the open album, under the row of sleeves that holds it.
     private func openAlbumSongs(_ album: Album) -> some View {
         Section {

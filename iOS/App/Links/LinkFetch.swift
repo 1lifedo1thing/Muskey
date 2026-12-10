@@ -33,13 +33,50 @@ final class LinkFetch: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         self.handle = handle
     }
 
-    /// Downloads `audio` into `file` and returns how many bytes came and how long it took.
-    static func download(_ audio: YTDLPAudio, to file: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> (bytes: Int64, seconds: Double, waited: Double) {
+    /// What is kept beside a part of a file, which tells whether a new address of the song gives the same file. The
+    /// address itself expires within hours, and the format and size stay.
+    struct Part: Codable, Equatable {
+        var format: String?
+        var size: Int64
+
+        init?(_ audio: YTDLPAudio) {
+            guard let size = audio.filesize, size > 0 else { return nil }
+            format = audio.formatID
+            self.size = Int64(size)
+        }
+
+        static func url(of file: URL) -> URL { file.appendingPathExtension("part.json") }
+    }
+
+    /// The share of `file` that an earlier download left, when its note says it is the same file as `audio`.
+    static func kept(_ file: URL, as audio: YTDLPAudio? = nil) -> (bytes: Int64, share: Double)? {
+        guard let data = try? Data(contentsOf: Part.url(of: file)), let part = try? JSONDecoder().decode(Part.self, from: data) else { return nil }
+        if let audio, Part(audio) != part { return nil }
+        let bytes = Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        guard bytes > 0, bytes < part.size else { return nil }
+        return (bytes, Double(bytes) / Double(part.size))
+    }
+
+    /// Downloads `audio` into `file` and returns how many bytes came and how long it took. With `resume`, a part of
+    /// the same file that an earlier download left is kept, and the download goes on from its end.
+    static func download(_ audio: YTDLPAudio, to file: URL, resume: Bool = false,
+                         progress: @escaping @Sendable (Double) -> Void) async throws -> (bytes: Int64, seconds: Double, waited: Double) {
         guard let url = URL(string: audio.url) else { throw Failure.empty }
-        try? FileManager.default.removeItem(at: file)
-        FileManager.default.createFile(atPath: file.path, contents: nil)
+        var start: Int64 = 0
+        if resume, let kept = kept(file, as: audio) {
+            start = kept.bytes
+            log.notice("going on from \(kept.bytes, privacy: .public) bytes that an earlier download left")
+        } else {
+            try? FileManager.default.removeItem(at: file)
+            FileManager.default.createFile(atPath: file.path, contents: nil)
+            if resume, let part = Part(audio), let note = try? JSONEncoder().encode(part) { try? note.write(to: Part.url(of: file)) }
+        }
         let handle = try FileHandle(forWritingTo: file)
         defer { try? handle.close() }
+        if start > 0 {
+            try handle.truncate(atOffset: UInt64(start))
+            try handle.seekToEnd()
+        }
         let fetch = LinkFetch(handle: handle)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 30
@@ -59,7 +96,7 @@ final class LinkFetch: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         let started = Date()
         let chunk = audio.chunk.map { Int64($0) } ?? defaultChunk
         var total: Int64? = audio.filesize.map { Int64($0) }
-        var offset: Int64 = 0
+        var offset: Int64 = start
         while true {
             var request = URLRequest(url: url)
             for (name, value) in audio.headers { request.setValue(value, forHTTPHeaderField: name) }
@@ -77,7 +114,8 @@ final class LinkFetch: NSObject, URLSessionDataDelegate, @unchecked Sendable {
                     total = size
                 }
             case 200:
-                // The site sent the whole file and ignored the range.
+                // The site sent the whole file and ignored the range. A part kept from before doesn't count then.
+                if offset == start, start > 0 { try? FileManager.default.removeItem(at: Part.url(of: file)) }
                 guard offset == 0 else { throw Failure.status(200) }
                 total = got
             default:
@@ -90,8 +128,9 @@ final class LinkFetch: NSObject, URLSessionDataDelegate, @unchecked Sendable {
             if total == nil, got < chunk { break }
         }
         guard offset > 0 else { throw Failure.empty }
+        try? FileManager.default.removeItem(at: Part.url(of: file))
         progress(1)
-        return (offset, Date().timeIntervalSince(started), waited)
+        return (offset - start, Date().timeIntervalSince(started), waited)
     }
 
     private func run(_ task: URLSessionDataTask) async throws -> HTTPURLResponse {
