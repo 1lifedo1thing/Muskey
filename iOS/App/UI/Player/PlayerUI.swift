@@ -30,11 +30,29 @@ final class PlayerUI {
     var slide: CGFloat = -1
     /// The lyrics fill the room of the disc in a rectangle, without the ring, after a pinch out on the lyrics face.
     var lyricsFull = false
-    /// The scale of a pinch on the lyrics while it lasts: above 1 the lyrics on the disc grow towards the full screen,
-    /// below 1 the full screen lyrics shrink back towards the disc.
+    /// The scale that a pinch shows on the lyrics while it lasts, already held within its limits: above 1 the lyrics on
+    /// the disc grow towards the full screen, below 1 the full screen lyrics shrink back towards the disc. Both grow
+    /// around the line in the middle, as the zoom between them does (LyricsZoom).
     var pinch: CGFloat = 1
     /// When a pinch last moved, so that the ring and the swipe on the lyrics ignore the fingers of a pinch.
     @ObservationIgnored var lastPinch: Date?
+    /// The line of the lyrics at the height where they keep the current line, kept up to date while they scroll. The
+    /// zoom between the disc and the full screen is anchored on it.
+    @ObservationIgnored var lyricsLine: Int?
+    /// The line that the lyrics which a zoom brings in open on, until the zoom ends. Lyrics shown any other way open on
+    /// the current line.
+    @ObservationIgnored var zoomLine: Int?
+    @ObservationIgnored private var zoomRun = 0
+    /// The square of the lyrics on the disc, in the room that the disc and the full screen lyrics share, where the
+    /// zoom between them starts or ends.
+    @ObservationIgnored var discLyricsFrame: CGRect?
+    /// The room that the disc and the full screen lyrics share, as it was last laid out.
+    @ObservationIgnored var lyricsRoom: CGSize?
+    /// The room of the face that a zoom takes away, as it was when the zoom started. The dock is thinner over the full
+    /// screen lyrics, so the room changes as soon as a zoom starts, and the face that leaves keeps its own until the end.
+    @ObservationIgnored var leavingRoom: CGSize?
+    /// Holds the zoom between the disc and the full screen part of the way, for screenshots (`--zoom-hold`).
+    var zoomHold: CGFloat?
     /// Settings that screenshots and UI tests freeze in place (see PlayerTestHooks).
     @ObservationIgnored var frozenShare = false
 
@@ -60,12 +78,17 @@ final class PlayerUI {
     /// A finger of a pinch is down, or was lifted a moment ago.
     var pinching: Bool { lastPinch.map { Date().timeIntervalSince($0) < 0.6 } ?? false }
 
-    /// Follows a pinch on the lyrics, without animation, as the fingers move.
+    /// Follows a pinch on the lyrics, without animation, as the fingers move. Past the size that the zoom takes the
+    /// lyrics to, they grow or shrink much less, so the zoom that follows the fingers never has to undo much of it.
     func pinchChanged(_ scale: CGFloat) {
         lastPinch = .now
+        let k = LyricsLayout.zoomScale
+        let shown = lyricsFull
+            ? max(0.75, scale >= 1 / k ? min(1, scale) : 1 / k - (1 / k - scale) * 0.4)
+            : min(1.3, scale <= k ? max(0.92, scale) : k + (scale - k) * 0.4)
         var transaction = Transaction()
         transaction.disablesAnimations = true
-        withTransaction(transaction) { pinch = scale }
+        withTransaction(transaction) { pinch = shown }
     }
 
     /// Ends a pinch: far or fast enough, it opens or closes the full screen lyrics, and otherwise they spring back.
@@ -80,11 +103,22 @@ final class PlayerUI {
         }
     }
 
+    /// Zooms into the full screen lyrics or back out to the disc (LyricsZoom), from wherever a pinch left the lyrics.
+    /// The zoom eases in and out, fastest in the middle where its blur is strongest, and never bounces, since a bounce
+    /// would zoom past the line and back.
     func setLyricsFull(_ full: Bool) {
         Haptics.flip()
-        withAnimation(.spring(duration: 0.42, bounce: 0.12)) {
+        zoomLine = lyricsLine
+        leavingRoom = lyricsRoom
+        zoomRun += 1
+        let run = zoomRun
+        withAnimation(.timingCurve(0.42, 0, 0.2, 1, duration: 0.52)) {
             lyricsFull = full
             pinch = 1
+        } completion: { [weak self] in
+            guard let self, self.zoomRun == run else { return }
+            self.zoomLine = nil
+            self.leavingRoom = nil
         }
     }
 

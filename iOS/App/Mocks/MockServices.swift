@@ -101,6 +101,13 @@ enum MockServices {
         "Every promise someone sends", "Hold the line until the morning", "Hold the line until it ends",
         "Paper lanterns on the water", "Burning down to start again",
     ].enumerated().map { LyricLine(time: 8 + Double($0.offset) * 4.5, text: $0.element) }
+
+    /// The lyrics that the mock finds: `--long-lyrics` sings them three times over, for a song whose current line can
+    /// be far below the first one.
+    static let foundLyrics: [LyricLine] = {
+        guard ProcessInfo.processInfo.arguments.contains("--long-lyrics") else { return lyrics }
+        return (0 ..< lyrics.count * 3).map { LyricLine(time: 8 + Double($0) * 4.5, text: lyrics[$0 % lyrics.count].text) }
+    }()
 }
 
 @MainActor
@@ -622,7 +629,7 @@ struct MockLyrics: LyricsService {
     private static func heard() async -> LyricsState { await found(credit: "Transcribed by Apple speech") }
 
     private static func found(credit: String) async -> LyricsState {
-        await MainActor.run { .ready(lines: MockServices.lyrics, credit: credit, estimated: false) }
+        await MainActor.run { .ready(lines: MockServices.foundLyrics, credit: credit, estimated: false) }
     }
 
     func unwritten(for song: Song) -> Bool { Self.writes && !Self.written.withLock { $0.contains(song.id) } }

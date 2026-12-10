@@ -216,6 +216,32 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
         waitFor { play.label == "Play" }
     }
 
+    /// The full screen lyrics open on the line that the disc showed, far down the song, without scrolling there from
+    /// the first line: no look at the lyrics while they zoom in finds the first line on screen.
+    func testFullScreenLyricsOpenOnTheCurrentLine() {
+        launch("--scenario=lyrics", "--long-lyrics", "--seek=100", "--paused", "--animations")
+        // The 21st line starts at 98 seconds.
+        XCTAssertTrue(element("lyric-20").appears(within: 4))
+        element("lyrics").pinch(withScale: 2.5, velocity: 2)
+        let full = element("lyricsFull")
+        XCTAssertTrue(full.appears(within: 3))
+        let first = element("lyric-0")
+        let deadline = Date().addingTimeInterval(1.5)
+        var looks = 0
+        while Date() < deadline {
+            let area = full.frame
+            XCTAssertFalse(first.exists && first.frame.intersects(area), "the first line is on screen")
+            // While the zoom runs, both faces hold the line, so this can be either of them, drawn at another scale.
+            let current = element("lyric-20")
+            let line = current.exists ? current.frame : .null
+            XCTAssertTrue(line.midY > area.minY && line.midY < area.maxY, "the current line is off screen: \(line) in \(area)")
+            looks += 1
+        }
+        XCTAssertGreaterThan(looks, 2)
+        // The zoom ends with the disc's lyrics gone.
+        XCTAssertTrue(element("lyrics").disappears(within: 2))
+    }
+
     func testKeyPillHidesTheShiftBeforeTheKeyChanges() {
         launch("--scenario=lyrics")
         XCTAssertTrue(element("lyrics").appears(within: 4))

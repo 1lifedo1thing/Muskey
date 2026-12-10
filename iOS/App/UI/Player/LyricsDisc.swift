@@ -4,20 +4,25 @@ import SwiftUI
 /// way Apple Music shows them: the current line in honey, the others dimmer and blurred the further they are from it,
 /// and fading out at the top and the bottom. A tap on a line plays the song from a second before that line, a tap
 /// anywhere else plays or pauses, a swipe left or right brings the record back, and a pinch out (on the disc, which
-/// holds the pinch) fills the screen.
+/// holds the pinch) zooms into the full screen lyrics on the line in the middle.
 struct LyricsDisc: View {
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
+    @Environment(\.lyricsPinch) private var pinch
     let ui: PlayerUI
     let size: CGFloat
 
     var body: some View {
-        LyricsContent(width: size, height: size)
+        let zoom = LyricsLayout.zoomPoint(in: CGRect(x: 0, y: 0, width: size, height: size), full: false)
+        LyricsContent(ui: ui, width: size, height: size)
             .frame(width: size, height: size)
             .contentShape(Rectangle())
             .onTapGesture { playPause(model.player) }
-            // A pinch out grows the lyrics a little while the fingers move, towards the full screen.
-            .scaleEffect(min(1.4, max(0.92, ui.pinch)))
+            // A pinch out grows the lyrics a little while the fingers move, around the line that the zoom to the full
+            // screen keeps in place. The disc that catches the pinch keeps its size.
+            .scaleEffect(pinch, anchor: UnitPoint(x: zoom.x / size, y: zoom.y / size))
+            // Read outside the pinch's scale, which only draws the lyrics larger.
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(LyricsLayout.zoomSpace)) } action: { ui.discLyricsFrame = $0 }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 24)
                     .onEnded { value in
@@ -56,6 +61,7 @@ struct LyricsDisc: View {
 /// they are written by ear, which turns red with Retry when that fails.
 struct LyricsContent: View {
     @Environment(AppModel.self) private var model
+    let ui: PlayerUI
     let width: CGFloat
     let height: CGFloat
     var full = false
@@ -64,8 +70,10 @@ struct LyricsContent: View {
         ZStack {
             switch model.lyrics {
             case let .ready(lines, credit, _):
-                // Over the full screen, the lines get all the height, without the credit.
-                LyricsLines(lines: lines, width: width, height: height, full: full, credited: credit != nil && !full)
+                // Over the full screen, the lines get all the height, without the credit. Lyrics that a zoom brings in
+                // open on the line that the other face showed.
+                LyricsLines(ui: ui, lines: lines, width: width, height: height, full: full, credited: credit != nil && !full,
+                            start: ui.zoomLine ?? model.currentLyric.index)
                 if let credit, !full {
                     VStack {
                         Spacer()
@@ -156,6 +164,7 @@ private struct RetryButton: View {
 /// full screen. A tap on a line plays the song from a second before the line starts, so the music leads into it.
 private struct LyricsLines: View {
     @Environment(AppModel.self) private var model
+    let ui: PlayerUI
     let lines: [LyricLine]
     let width: CGFloat
     let height: CGFloat
@@ -165,6 +174,19 @@ private struct LyricsLines: View {
     /// The line tapped a moment ago, which keeps its highlight a little longer than a quick tap would.
     @State private var tapped: Int?
     @State private var tapFade: Task<Void, Never>?
+    @State private var position = ScrollPosition(idType: Int.self)
+    /// The line that the lyrics open on.
+    private let start: Int
+
+    init(ui: PlayerUI, lines: [LyricLine], width: CGFloat, height: CGFloat, full: Bool, credited: Bool, start: Int?) {
+        self.ui = ui
+        self.lines = lines
+        self.width = width
+        self.height = height
+        self.full = full
+        self.credited = credited
+        self.start = min(max(0, start ?? 0), max(0, lines.count - 1))
+    }
 
     /// How much larger the current line is drawn. Every line is laid out at the same size and weight and the current
     /// one is only scaled up from its leading edge, so its words keep their places and line breaks as it becomes current.
@@ -172,47 +194,65 @@ private struct LyricsLines: View {
 
     var body: some View {
         let current = model.currentLyric.index
-        let margin = full ? 24 : width * 0.07
+        let margin = LyricsLayout.margin(width: width, full: full)
         let lineWidth = (width - 2 * margin) / lift
+        let anchor = LyricsLayout.anchor(full: full)
         // The rows touch, with the room between the lines inside them, so a tap between two lines still lands on one.
         let gap: CGFloat = 2 + (full ? 7 : 6) / 2
-        ScrollViewReader { reader in
-            ScrollView(.vertical) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(lines.indices, id: \.self) { i in
-                        let isCurrent = i == current
-                        let distance = current.map { i - $0 } ?? 1
-                        Button {
-                            play(from: i)
-                        } label: {
-                            Text(lines[i].text)
-                                .font(Theme.font(full ? 24 : 21, .heavy))
-                                .foregroundStyle(isCurrent ? Theme.honeyText : Theme.ink.opacity(Self.opacity(distance)))
-                                .multilineTextAlignment(.leading)
-                                .frame(width: lineWidth, alignment: .leading)
-                                .scaleEffect(isCurrent ? lift : 1, anchor: .leading)
-                                .blur(radius: Self.blur(distance))
-                                .padding(.vertical, gap)
-                                .padding(.leading, margin)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(LyricLineStyle(inset: max(0, margin - 10), lit: tapped == i))
-                        .id(i)
-                        .accessibilityAddTraits(isCurrent ? .isSelected : [])
-                        .accessibilityIdentifier("lyric-\(i)")
+        ScrollView(.vertical) {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(lines.indices, id: \.self) { i in
+                    let isCurrent = i == current
+                    let distance = current.map { i - $0 } ?? 1
+                    Button {
+                        play(from: i)
+                    } label: {
+                        Text(lines[i].text)
+                            .font(Theme.font(LyricsLayout.fontSize(full: full), .heavy))
+                            .foregroundStyle(isCurrent ? Theme.honeyText : Theme.ink.opacity(Self.opacity(distance)))
+                            .multilineTextAlignment(.leading)
+                            .frame(width: lineWidth, alignment: .leading)
+                            .scaleEffect(isCurrent ? lift : 1, anchor: .leading)
+                            .blur(radius: Self.blur(distance))
+                            .lyricsZoomBlur()
+                            .padding(.vertical, gap)
+                            .padding(.leading, margin)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(LyricLineStyle(inset: max(0, margin - 10), lit: tapped == i))
+                    .onGeometryChange(for: Bool.self) { proxy in
+                        let frame = proxy.frame(in: .scrollView)
+                        let y = height * anchor.y
+                        return frame.minY <= y && frame.maxY > y
+                    } action: { atAnchor in
+                        if atAnchor { ui.lyricsLine = i }
+                    }
+                    .id(i)
+                    .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                    .accessibilityIdentifier("lyric-\(i)")
                 }
-                .padding(.vertical, height * 0.45)
-                .animation(.spring(duration: 0.45, bounce: 0.12), value: current)
             }
-            .scrollIndicators(.hidden)
-            .onChange(of: current, initial: true) {
-                // The current line sits in the upper third, so the lines that come next have room below it. Over the full
-                // screen it sits higher, since there are more lines to come below it.
-                withAnimation(.spring(duration: 0.55, bounce: 0.1)) {
-                    reader.scrollTo(current ?? 0, anchor: UnitPoint(x: 0.5, y: full ? 0.26 : 0.36))
-                }
+            .scrollTargetLayout()
+            // Room above the first line and below the last one, so that every line can reach the height where the
+            // current line sits, the last one too. The zoom to and from the full screen expects the line there.
+            .padding(.top, height * 0.45)
+            .padding(.bottom, height * max(0.45, 1 - anchor.y))
+            .animation(.spring(duration: 0.45, bounce: 0.12), value: current)
+        }
+        .scrollPosition($position, anchor: anchor)
+        .scrollIndicators(.hidden)
+        .onAppear {
+            // The lyrics open already on their line, without scrolling there from the first line, which made people
+            // feel sick. A scroll position given before the lines are laid out is ignored, so it is set here, before
+            // the first frame that shows them.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { position.scrollTo(id: start, anchor: anchor) }
+        }
+        .onChange(of: current) {
+            withAnimation(.spring(duration: 0.55, bounce: 0.1)) {
+                position.scrollTo(id: current ?? 0, anchor: anchor)
             }
         }
         .mask {

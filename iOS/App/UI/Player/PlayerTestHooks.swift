@@ -11,6 +11,8 @@ import UIKit
 ///     --zoom=3   --loop-start=10   --wave-style=matrix   --wave-fps   --lyrics-unavailable   --lyrics-full   --pinch=1.2   --no-cover   --dock
 ///     --cover-tone=grey|bright (every mock cover a mid grey or almost white)
 ///     --lyrics-writing=0.4 (-1 before the progress is known)   --lyrics-write-failed   --mock-write (MockLyrics writes every song by ear)
+///     --long-lyrics (the mock lyrics three times over)   --zoom-hold=0.5 (the zoom between the disc and the full screen
+///     lyrics held part of the way, with --scenario=lyrics)   --zoom-demo (zooms in and out twice, for a recording)
 @MainActor
 enum PlayerTestHooks {
     private static let arguments = ProcessInfo.processInfo.arguments
@@ -99,6 +101,20 @@ enum PlayerTestHooks {
         if flag("lyrics-full") {
             model.discFace = .lyrics
             ui.lyricsFull = true
+        }
+        if let hold = value("zoom-hold").flatMap(Double.init) {
+            model.discFace = .lyrics
+            ui.zoomHold = hold
+        }
+        if flag("zoom-demo") {
+            // Zooms into the full screen lyrics and back out, twice, for recordings of the zoom.
+            model.discFace = .lyrics
+            for _ in 0 ..< 2 {
+                try? await Task.sleep(for: .seconds(2.5))
+                ui.setLyricsFull(true)
+                try? await Task.sleep(for: .seconds(2.5))
+                ui.setLyricsFull(false)
+            }
         }
         let writing = value("lyrics-writing").flatMap(Double.init)
         if flag("lyrics-unavailable") || flag("lyrics-write-failed") || writing != nil {

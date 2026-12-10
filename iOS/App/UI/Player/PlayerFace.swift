@@ -20,12 +20,13 @@ struct PlayerFace: View {
                             NotesRoll(sheet: notes)
                                 .padding(.top, 8)
                                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                        } else if ui.lyricsFull, model.discFace == .lyrics {
-                            FullLyrics(ui: ui)
-                                .padding(.top, 8)
-                                .transition(.scale(scale: 0.62).combined(with: .opacity))
                         } else {
-                            Stage(ui: ui, fullWidth: space.size.width)
+                            // The disc and the full screen lyrics share the room, and a zoom on the line in the middle
+                            // of the lyrics takes one to the other.
+                            LyricsZoom(ui: ui, progress: ui.zoomHold ?? (ui.lyricsFull && model.discFace == .lyrics ? 1 : 0),
+                                       pinch: ui.pinch,
+                                       disc: Stage(ui: ui, fullWidth: space.size.width),
+                                       full: FullLyrics(ui: ui))
                                 .transition(.opacity)
                         }
                     }
@@ -107,13 +108,16 @@ private struct Stage: View {
             RaisedCenter {
                 VStack(spacing: 10) {
                     Disc(ui: ui, size: disc)
+                    // The title and the buttons under the lyrics streak too while the lyrics zoom to the full screen.
                     if below {
                         SongTitle(place: .below)
+                            .lyricsZoomBlur()
                             .padding(.top, 8)
                     }
                     if model.discFace == .lyrics {
                         KeyStepRow(ui: ui)
                             .frame(width: min(fullWidth - 32, max(disc, 336)))
+                            .lyricsZoomBlur()
                             .transition(.opacity)
                     } else {
                         KeyChangeRow(ui: ui)
