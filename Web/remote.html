@@ -50,7 +50,7 @@
                 <button class="button primary" id="link-play" type="submit"><span class="label-text">Play</span></button>
             </form>
             <div id="link-details" hidden></div>
-            <button class="row open-row" id="upload"><span class="icon" style="--symbol: url(/api/symbol/iphone)"></span><span class="grow label-text">Open a file from this phone</span><span class="icon chevron"></span></button>
+            <button class="row open-row" id="upload"><span class="icon" style="--symbol: url(/api/symbol/iphone)"></span><span class="grow label-text">Open a file from this phone</span><span class="dismiss" id="upload-dismiss" role="button" aria-label="Dismiss"><span class="icon" style="--symbol: url(/api/symbol/xmark)"></span></span><span class="icon chevron"></span></button>
             <button class="row open-row" id="mac-files"><span class="icon" style="--symbol: url(/api/symbol/macbook)"></span><span class="grow">Open a file from the Mac</span><span class="icon chevron"></span></button>
         </div>
         <input type="file" id="upload-file" accept="audio/*,video/*,.mp3,.m4a,.aac,.wav,.aif,.aiff,.flac,.ogg,.opus,.mp4,.mov,.mkv,.webm" hidden>

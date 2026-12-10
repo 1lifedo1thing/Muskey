@@ -188,6 +188,13 @@
         }
     })();
 
+    /** What a person reads when the Mac didn't answer a request in time, in place of the browser's own words for it
+     * ("Load failed", "Failed to fetch", "The operation was aborted"). */
+    const UNREACHABLE = "The Mac doesn't answer";
+
+    /** An error from the Mac as the start of a sentence, keeping the names that are written in lowercase. */
+    const capitalized = (text) => (/^(yt-dlp|ffmpeg|i[A-Z])/.test(text) ? text : text.charAt(0).toUpperCase() + text.slice(1));
+
     async function api(path, body, timeout = 10000) {
         let response;
         // A Mac that sleeps answers nothing, and the browser would wait a minute before it gives up.
@@ -202,16 +209,18 @@
             });
         } catch (error) {
             if (!path.startsWith("/api/state") && !offlineSince) report(`${path} unreachable: ${error.message}`);
-            throw error;
+            throw new Error(UNREACHABLE);
         } finally {
             clearTimeout(timer);
         }
         if (!response.ok) {
-            const text = (await response.text()) || response.statusText;
+            let text = (await response.text().catch(() => "")).trim();
+            // A proxy in front of the Mac answers with a whole page, which can't show in an error line.
+            if (!text || text.startsWith("<")) text = `The Mac answered ${response.status} ${response.statusText}`.trim();
             // The pairing link was reset on the Mac: the page that asks for the new one shows.
             if (response.status === 403 && text.includes("paired")) location.replace("/");
             report(`${path} answered ${response.status}: ${text}`);
-            throw new Error(text);
+            throw new Error(capitalized(text));
         }
         return response.status === 204 ? null : response.json();
     }
@@ -232,7 +241,7 @@
         if (button) progress(button, null);
         if (job.error) {
             report(`job failed: ${job.error}`);
-            throw new Error(job.error[0].toUpperCase() + job.error.slice(1));
+            throw new Error(capitalized(job.error));
         }
         return job;
     }
@@ -268,6 +277,8 @@
             line.textContent = "";
             line.hidden = true;
         }
+        // A Mac that doesn't answer still doesn't, whatever was tapped.
+        if (offlineSince) showOffline();
     }
 
     // MARK: State
@@ -294,20 +305,23 @@
 
     // MARK: Home
 
+    /** Recents couldn't load the last time, and load again once the Mac answers. */
+    let songsFailed = false;
+    let songsAskedAt = -Infinity;
+
     async function loadSongs() {
+        songsAskedAt = performance.now();
         try {
             songs = await api("/api/songs");
-        } catch {
-            songs = [];
+            songsFailed = false;
+        } catch (error) {
+            songsFailed = true;
+            // The songs that were listed stay while the Mac is away.
+            if (songs.length) return;
+            return songsEmpty(error.message);
         }
         const list = $("songs");
-        if (!songs.length) {
-            const empty = document.createElement("div");
-            empty.className = "empty";
-            empty.textContent = "Play a song in Muskey to list it here";
-            list.replaceChildren(empty);
-            return;
-        }
+        if (!songs.length) return songsEmpty("Play a song in Muskey to list it here");
         list.replaceChildren(...songs.map((item) => {
             const row = document.createElement("button");
             row.className = "row song-row";
@@ -330,6 +344,35 @@
             row.onclick = () => playSong(item, row);
             return row;
         }));
+    }
+
+    /** Recents without songs: a line that says why. */
+    function songsEmpty(text) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = text;
+        $("songs").replaceChildren(empty);
+    }
+
+    /** The name of the Mac that answered last on this phone, for the pill while it doesn't answer. */
+    const MAC_KEY = "muskey:mac";
+    function rememberedMac() {
+        try {
+            return localStorage.getItem(MAC_KEY) || "Mac";
+        } catch {
+            return "Mac";
+        }
+    }
+    function rememberMac(name) {
+        try {
+            if (name && localStorage.getItem(MAC_KEY) !== name) localStorage.setItem(MAC_KEY, name);
+        } catch {}
+    }
+
+    /** The line in the song view while the Mac doesn't answer, which stays until the Mac answers again. */
+    function showOffline() {
+        $("song-error").textContent = UNREACHABLE;
+        $("song-error").hidden = false;
     }
 
     /** A song of Recents plays on the Mac, and the song view opens on it once it plays. */
@@ -360,16 +403,24 @@
      * playhead and says so, and everything comes back with the next answer. */
     let offlineSince = 0;
     let missed = 0;
-    /** The newest request for the state. An answer to an older one is dropped, or it would move the playhead back. */
+    /** The newest request for the state, and the newest one whose answer showed. An answer to a request older than
+     * the one that showed is dropped, or it would move the playhead back. Answers that come later than the next request
+     * still show, so that a network slower than the polls doesn't drop every answer. */
     let stateAsked = 0;
+    let stateShown = 0;
+    /** Requests for the state that haven't come back, so that the polls don't pile up on a slow network. */
+    let stateWaiting = 0;
 
     async function refreshState() {
         const asked = performance.now();
         const mine = ++stateAsked;
+        stateWaiting++;
         try {
-            // The song view asks with view=song, which loads the stems model on the Mac for a tap on an instrument.
-            const next = await api(open ? "/api/state?view=song" : "/api/state");
-            if (mine !== stateAsked) return;
+            // The song view asks with view=song, which loads the stems model on the Mac for a tap on an instrument. The
+            // Mac answers this at once, so 5 seconds without an answer already count as a miss.
+            const next = await api(open ? "/api/state?view=song" : "/api/state", undefined, 5000).finally(() => stateWaiting--);
+            if (mine < stateShown) return;
+            stateShown = mine;
             // An answer to a request sent before the last play, pause or seek doesn't know about it yet.
             if (asked < transportAt && state && next.title === state.title) {
                 next.playing = state.playing;
@@ -396,13 +447,17 @@
             stateAt = performance.now();
             watchRewinds();
         } catch {
+            if (mine < stateShown) return;
             // Two answers in a row have to be missing, since one can be lost on a weak network.
             if (++missed < 2 || offlineSince) return;
             offlineSince = performance.now();
+            // The pill shows also when the Mac never answered since the page opened, with the name it had last time.
+            $("mac").hidden = false;
+            if (!state) $("mac-name").textContent = rememberedMac();
             $("mac").classList.add("offline");
             document.documentElement.classList.add("offline");
-            $("song-error").textContent = "The Mac doesn't answer";
-            $("song-error").hidden = false;
+            showOffline();
+            if (!songs.length) songsEmpty(UNREACHABLE);
             return;
         }
         missed = 0;
@@ -411,9 +466,12 @@
             document.documentElement.classList.remove("offline");
             $("song-error").hidden = true;
         }
+        // Recents that couldn't load while the Mac was away load now, and again every 10 seconds while they fail.
+        if (songsFailed && performance.now() - songsAskedAt > 10000) loadSongs();
         $("mac").hidden = false;
         $("mac").classList.remove("offline");
         $("mac-name").textContent = state.mac;
+        rememberMac(state.mac);
         drawNow();
         drawNowPlaying();
         // A recording that starts on the Mac takes the song view's place, as it takes the HUD's.
@@ -630,6 +688,7 @@
         show("song");
         if (history.state?.song !== true) history.pushState({ song: true }, "");
         measureDock();
+        startFrames();
     }
 
     /** How far the list that opened the song was scrolled. */
@@ -3518,7 +3577,9 @@
             }
             notesJob = started.job;
             const job = await follow(started, button);
-            const data = await (await fetch(job.file)).json();
+            const data = await fetch(job.file).then((response) => response.json()).catch(() => {
+                throw new Error(UNREACHABLE);
+            });
             closeSheet();
             $("sheet").hidden = false;
             showSheet(true);
@@ -3756,7 +3817,7 @@
             box.hidden = true;
             box.replaceChildren();
             if (read?.error) {
-                $("open-error").textContent = read.error[0].toUpperCase() + read.error.slice(1);
+                $("open-error").textContent = capitalized(read.error);
                 $("open-error").hidden = false;
             }
             return;
@@ -3905,9 +3966,14 @@
     /** The file of the last upload that failed, which Retry sends again. */
     let uploadFile = null;
 
-    function chooseFile() {
+    function chooseFile(event) {
         const row = $("upload");
         if (row.classList.contains("working")) return;
+        // The ✕ of a failed upload forgets the file, and the next tap picks another one.
+        if (event?.target?.closest?.("#upload-dismiss")) {
+            uploadFile = null;
+            return clearFailures();
+        }
         if (row.classList.contains("failed") && uploadFile) {
             preferPhone();
             return sendFile(uploadFile);
@@ -3916,8 +3982,8 @@
         if (output !== "phone" && phoneByDefault()) player.unlock();
         $("upload-file").value = "";
         // A picker closed without a file leaves the audio that was started for it running, which on iOS keeps another
-        // app's music paused.
-        $("upload-file").addEventListener("cancel", () => { if (output !== "phone") player.relock(); }, { once: true });
+        // app's music paused. One handler, so that pickers opened again don't pile them up.
+        $("upload-file").oncancel = () => { if (output !== "phone") player.relock(); };
         $("upload-file").click();
     }
 
@@ -4139,6 +4205,17 @@
             const empty = document.createElement("div");
             empty.className = "empty";
             empty.textContent = answer.error ?? (answer.folders === 0 ? "Add folders in Muskey's Settings > Remote to list their songs here" : query ? "No songs match" : "No songs");
+            if (answer.error) {
+                // The list that couldn't load: the reason, and a button that asks again.
+                const retry = document.createElement("button");
+                retry.className = "button compact retry";
+                retry.textContent = "Retry";
+                retry.onclick = () => {
+                    retry.disabled = true;
+                    loadFiles(scrollY);
+                };
+                empty.append(retry);
+            }
             $("files-list").replaceChildren(empty);
         } else {
             $("files-list").replaceChildren(...sections);
@@ -5001,11 +5078,21 @@
         setPlaying(!state.playing);
     };
     // The playhead moves on every frame while the song view shows; the bars draw again only when one changes colour.
-    const frame = () => {
-        if (open && document.visibilityState === "visible") tick();
+    // The frames stop with the song view, so that Home doesn't keep the phone drawing.
+    let framing = false;
+    function startFrames() {
+        if (framing) return;
+        framing = true;
+        const frame = () => {
+            if (!open) {
+                framing = false;
+                return;
+            }
+            if (document.visibilityState === "visible") tick();
+            requestAnimationFrame(frame);
+        };
         requestAnimationFrame(frame);
-    };
-    requestAnimationFrame(frame);
+    }
     setInterval(() => { if (open && document.visibilityState === "visible") drawTransport(); }, 500);
     // The record stays above the closed dock, whose height changes with the waveforms of the instruments.
     new ResizeObserver(() => {
@@ -5026,6 +5113,11 @@
     loadSongs();
     refreshState();
     // A locked phone that plays the Mac's sound keeps asking too, so that its lock screen shows the next song.
-    setInterval(() => { if (document.visibilityState === "visible" || output === "phone") refreshState(); }, 1500);
-    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refreshState(); });
+    setInterval(() => { if ((document.visibilityState === "visible" || output === "phone") && !stateWaiting) refreshState(); }, 1500);
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState !== "visible") return;
+        refreshState();
+        // Songs played on the Mac while the page was away show in Recents when it comes back.
+        if (!$("home").hidden) loadSongs();
+    });
 })();
