@@ -976,6 +976,43 @@ struct WaveformKeysSwap<Content: View>: View {
     }
 }
 
+/// The hint bar of the wide layout: `hints` at its left and `controls` at its right. Over the waveform, its keys take
+/// the whole bar while the controls fade out, so the bar is as wide as the hints and the controls, never wider. With
+/// `pinsControls`, while the lock is open, the controls stay.
+struct BandKeys<Hints: View, Controls: View>: View {
+    @ObservedObject var wave: WaveState
+    /// The song can move, and the arrows move it 5 seconds.
+    var seek = false
+    /// A region loop is set, whose start 0 goes to.
+    var loop = false
+    var hintsOpacity = 1.0
+    var pinsControls = false
+    let palette: Palette
+    @ViewBuilder let hints: Hints
+    @ViewBuilder let controls: Controls
+
+    var body: some View {
+        let on = (wave.hovered || wave.loopEnd != nil) && wave.waveform != nil
+        let fades = on && !pinsControls
+        HStack(spacing: 16) {
+            hints.opacity(on ? 0 : hintsOpacity)
+            Spacer(minLength: 0)
+            controls
+                .opacity(fades ? 0 : 1)
+                .allowsHitTesting(!fades)
+        }
+        .overlay(alignment: .leading) {
+            if on {
+                KeyHints(seek: seek, waveform: true, lanes: (wave.waveform?.stems != nil || StemModel.installed) && Preferences.shared.waveformStyle == .ribbon,
+                         loopEnd: wave.loopEnd, zoomed: wave.zoom > 1, loop: loop, otherMode: "", palette: palette)
+                    .opacity(hintsOpacity)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: on)
+    }
+}
+
 struct Keycap: View {
     let text: String
     let palette: Palette

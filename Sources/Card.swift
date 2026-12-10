@@ -605,7 +605,9 @@ struct LockPill: View {
         LockGlyph(on: false, palette: palette, action: {})
             .hidden()
             .overlay(alignment: opensLeft ? .trailing : .leading) {
-                Group {
+                // One container for the hover: a Group would hand it to the glyph and the pill one by one, and the
+                // pill that replaces the glyph under the pointer would start without it.
+                ZStack(alignment: opensLeft ? .trailing : .leading) {
                     if model.lockOpen {
                         LockControls(model: model, palette: palette, small: small)
                             .transition(.opacity)

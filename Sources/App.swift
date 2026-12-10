@@ -931,20 +931,18 @@ struct HUDView: View {
             .padding(.bottom, showsStrip ? 16 : 22)
 
             if showsStrip, let key = model.key {
-                HStack(spacing: 16) {
+                // The ? button sits as close to the lock as Stop Pitch Change does.
+                HStack(spacing: 6) {
                     // The stem picker of T has its own keys under it, and the keys of the key row don't work while it
                     // shows. The open lock is drawn over the hints, which fade out under it.
-                    WaveformKeysSwap(wave: model.wave, alignment: .leading, seek: model.seekable, loop: model.loop != nil, palette: palette) {
+                    BandKeys(wave: model.wave, seek: model.seekable, loop: model.loop != nil, hintsOpacity: model.notesPicking == nil && !model.lockOpen ? model.hintsOpacity : 0,
+                             pinsControls: model.lockOpen, palette: palette) {
                         KeyHints(lyrics: model.lyricsShown, vocals: model.stemsAvailable, seek: model.seekable, restart: model.restartable, chords: !model.chords.isEmpty, otherMode: key.minor != model.relative ? "major" : "minor", palette: palette)
-                    }
-                    .opacity(model.notesPicking == nil && !model.lockOpen ? model.hintsOpacity : 0)
-                    .animation(.easeOut(duration: 0.12), value: model.lockOpen)
-                    Spacer(minLength: 0)
-                    // The ? button sits as close to the lock as Stop Pitch Change does.
-                    HStack(spacing: 6) {
+                    } controls: {
                         PitchControls(model: model, palette: palette, small: true)
-                        RoundButton(symbol: "questionmark", help: "Shortcuts (?)", isOn: model.shortcuts, size: HUDButton.questionSize, palette: palette) { model.shortcuts.toggle() }
                     }
+                    .animation(.easeOut(duration: 0.12), value: model.lockOpen)
+                    RoundButton(symbol: "questionmark", help: "Shortcuts (?)", isOn: model.shortcuts, size: HUDButton.questionSize, palette: palette) { model.shortcuts.toggle() }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.leading, 20)
