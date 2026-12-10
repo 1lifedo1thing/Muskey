@@ -3,8 +3,8 @@
     {
       "value" : {
         "linear-gradient" : [
-          "extended-srgb:0.80000,0.30000,0.28000,1.00000",
-          "extended-srgb:0.52000,0.09000,0.15000,1.00000"
+          "extended-srgb:0.92941,0.43137,0.40784,1.00000",
+          "extended-srgb:0.65490,0.17255,0.23137,1.00000"
         ]
       }
     },
@@ -25,11 +25,6 @@
           "glass" : false,
           "image-name" : "record.png",
           "name" : "record"
-        },
-        {
-          "glass" : false,
-          "image-name" : "glow.png",
-          "name" : "glow"
         }
       ],
       "shadow" : {
@@ -38,6 +33,37 @@
       },
       "translucency" : {
         "enabled" : true,
+        "value" : 0.5
+      }
+    },
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name" : "glow.png",
+          "name" : "glow"
+        },
+        {
+          "glass" : false,
+          "image-name" : "bg.png",
+          "name" : "background",
+          "opacity-specializations" : [
+            {
+              "value" : 1
+            },
+            {
+              "appearance" : "dark",
+              "value" : 0
+            }
+          ]
+        }
+      ],
+      "shadow" : {
+        "kind" : "none",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : false,
         "value" : 0.5
       }
     }
