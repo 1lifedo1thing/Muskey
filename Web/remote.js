@@ -63,34 +63,38 @@
         element.classList.add("marquee");
         element.replaceChildren(moving);
         const length = moving.firstElementChild.offsetWidth + MARQUEE_GAP;
-        const duration = MARQUEE_REST + (length / MARQUEE_SPEED) * 1000;
-        const rest = MARQUEE_REST / duration;
-        moving.animate([
-            { translate: "0px 0", offset: 0 },
-            { translate: "0px 0", offset: rest },
-            { translate: `${-length}px 0`, offset: 1 },
-        ], { duration, iterations: Infinity });
-        // The leading edge fades only while the text moves: in as it leaves its start, out as the copy reaches it.
-        const edge = (MARQUEE_FADE / MARQUEE_SPEED) * 1000 / duration;
-        marqueeLeads.set(element, element.animate([
-            { "--marquee-lead": 0, offset: 0 },
-            { "--marquee-lead": 0, offset: rest },
-            { "--marquee-lead": 1, offset: rest + edge },
-            { "--marquee-lead": 1, offset: 1 - edge },
-            { "--marquee-lead": 0, offset: 1 },
-        ], { duration, iterations: Infinity }));
+        scrollMarquee(element, moving, length);
     }
 
-    /** The fade of the leading edge of each line that scrolls. */
-    const marqueeLeads = new WeakMap();
+    /** Rests, scrolls one length, and starts again where the copy was, until the line goes away or gets another text.
+     * Each scroll is one animation, so nothing is drawn while the line rests. The leading edge fades in as the text
+     * leaves its start and goes away as the copy reaches it. */
+    async function scrollMarquee(element, moving, length) {
+        const token = (element.marqueeToken = {});
+        const current = () => element.marqueeToken === token && moving.isConnected;
+        const duration = (length / MARQUEE_SPEED) * 1000;
+        const edge = Math.min(0.5, (MARQUEE_FADE / MARQUEE_SPEED) * 1000 / duration);
+        while (current()) {
+            await new Promise((resolve) => setTimeout(resolve, MARQUEE_REST));
+            if (!current()) return;
+            element.animate([
+                { "--marquee-lead": 0, offset: 0 },
+                { "--marquee-lead": 1, offset: edge },
+                { "--marquee-lead": 1, offset: 1 - edge },
+                { "--marquee-lead": 0, offset: 1 },
+            ], { duration });
+            const scroll = moving.animate([{ translate: "0px 0" }, { translate: `${-length}px 0` }], { duration });
+            await scroll.finished.catch(() => {});
+        }
+    }
 
     /** A line that scrolled got a new text from the page: it starts again as a plain line. */
     function resetMarquee(element) {
         if (!element.dataset.marquee) return;
         delete element.dataset.marquee;
         element.classList.remove("marquee");
-        marqueeLeads.get(element)?.cancel();
-        marqueeLeads.delete(element);
+        element.marqueeToken = null;
+        element.getAnimations().forEach((animation) => animation.cancel());
     }
 
     function watchMarquee(element) {
