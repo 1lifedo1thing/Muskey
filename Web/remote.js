@@ -22,6 +22,15 @@
     const marqueeChecks = new Set();
     let marqueeFrame = 0;
     const marqueeSizes = new ResizeObserver((entries) => entries.forEach((entry) => checkMarquee(entry.target)));
+    /** The lines that are on screen. A line out of view, like a row further down a long list, rests until it comes
+     * into view, so a list of long names doesn't scroll every row. */
+    const marqueeShown = new WeakSet();
+    const marqueeViews = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+            if (entry.isIntersecting) marqueeShown.add(entry.target);
+            else marqueeShown.delete(entry.target);
+        }
+    });
     const isMarqueeLine = (element) => element instanceof HTMLElement && element.matches(".song-title, .song-artist");
 
     /** Sets the text of a line that may scroll, leaving it alone when it already shows that text, so that a state
@@ -77,6 +86,7 @@
         while (current()) {
             await new Promise((resolve) => setTimeout(resolve, MARQUEE_REST));
             if (!current()) return;
+            if (!marqueeShown.has(element)) continue;
             element.animate([
                 { "--marquee-lead": 0, offset: 0 },
                 { "--marquee-lead": 1, offset: edge },
@@ -99,6 +109,7 @@
 
     function watchMarquee(element) {
         marqueeSizes.observe(element);
+        marqueeViews.observe(element);
         checkMarquee(element);
     }
 
@@ -119,8 +130,12 @@
             // A list that is drawn again drops its old rows, which stop being watched.
             for (const node of mutation.removedNodes) {
                 if (!(node instanceof HTMLElement) || node.isConnected) continue;
-                if (isMarqueeLine(node)) marqueeSizes.unobserve(node);
-                node.querySelectorAll(".song-title, .song-artist").forEach((line) => marqueeSizes.unobserve(line));
+                const lines = [...node.querySelectorAll(".song-title, .song-artist")];
+                if (isMarqueeLine(node)) lines.push(node);
+                for (const line of lines) {
+                    marqueeSizes.unobserve(line);
+                    marqueeViews.unobserve(line);
+                }
             }
         }
     }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
