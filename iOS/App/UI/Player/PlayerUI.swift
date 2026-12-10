@@ -146,7 +146,6 @@ final class PlayerUI {
                 id: flights, way: forward ? -1 : 1, clock: FlightClock(leaving: SkipFlight.leaving(speed: speed)),
                 title: song.title, artist: song.artist, cover: cover, key: player.originalKey, shift: player.semitones,
                 titleFrom: titleFrom, recordFrom: recordFrom, speed: speed, fade: fade,
-                ringFrom: fade > 0 ? SkipDrag.ringPose(x: recordFrom, reach: reach) : .rest,
                 before: before.map { [$0.alone] } ?? [], beforeAt: before?.clock.elapsed ?? 0
             )
             self.flight = flight

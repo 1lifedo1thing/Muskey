@@ -3,6 +3,9 @@ import SwiftUI
 /// The disc: the circle of fifths with the record inside it, or the lyrics over the whole circle with the ring hidden,
 /// over the glow of the cover's colours. One unit is a unit of the web remote's 306-wide drawing of the ring.
 struct Disc: View {
+    /// The record's size against the disc's.
+    static let record: CGFloat = 0.68
+
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
     let size: CGFloat
@@ -16,7 +19,7 @@ struct Disc: View {
                 // of focus, while the record sinks back a little, and they go back up the same way.
                 // The record stays on the front while the disc is turned over to the tracks (DiscTracks).
                 if model.discFace != .lyrics {
-                    RecordView(ui: ui, size: size * 0.68)
+                    RecordView(ui: ui, size: size * Self.record)
                         .transition(.modifier(active: LowerPlane(depth: 1), identity: LowerPlane(depth: 0)))
                 } else {
                     // While singing, the shift matters more than the key, so the ring steps aside and the lyrics

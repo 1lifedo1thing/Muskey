@@ -6,9 +6,9 @@ import UIKit
 /// The next song's title and record then come in from the other side, fast at first, and settle without a bounce,
 /// like a spring with heavy damping.
 ///
-/// The ring of keys shrinks at the same time: its inner edge closes in on its outer edge until only a line is left,
-/// turning a little the way the record went, and the line fades away. The next song's ring grows back inwards from
-/// that line and turns into place like a dial.
+/// The ring of keys opens for the record (`RingPose`): it breaks where the record touches it and draws back to the
+/// other side until only a point is left there. The next song's ring grows back from a point on the far side of the
+/// record that comes in, around it, with its keys turning into place.
 ///
 /// The flight is worked out from the time that passed since it started, in the timelines that draw the title, the
 /// record and the ring, rather than with SwiftUI's animations: the song changes a moment after the skip starts, and the
@@ -30,11 +30,9 @@ struct SkipFlight: Equatable {
     let recordFrom: CGFloat
     /// How fast the finger moved the way of the skip when it lifted, in points per second: 0 for a double tap.
     let speed: CGFloat
-    /// How far towards the edge the finger had slid them when it lifted (`SkipDrag.fade`), and the ring as the slide
-    /// left it, so that the flight goes on from the smear, the fade and the ring that the finger made: 0 and `.rest`
-    /// for a double tap.
+    /// How far towards the edge the finger had slid them when it lifted (`SkipDrag.fade`), so that the flight goes on
+    /// from the smear and the fade that the finger made: 0 for a double tap.
     var fade: Double = 0
-    var ringFrom: RingPose = .rest
     /// The skip before this one, while its song was still coming in, and how far into it this one started, so that
     /// this one leaves from where that song was.
     let before: [SkipFlight]
@@ -42,10 +40,11 @@ struct SkipFlight: Equatable {
 
     /// How long the old title and record take to leave.
     var leaving: TimeInterval { clock.leaving }
-    /// The ring takes a little longer than a fast record to shrink away, so that the shrinking can be seen.
-    var ringLeaving: TimeInterval { max(leaving, 0.22) }
     /// Long enough for everything to settle within a fraction of a point from as far as the record comes from.
-    var duration: TimeInterval { ringLeaving + 0.9 }
+    var duration: TimeInterval { max(leaving, 0.22) + 0.9 }
+
+    /// How far the record goes before it vanishes, against its size.
+    static let recordDistance: CGFloat = 1.05
 
     /// The distance that the timing of a fly-off is worked out for: about how far a record goes before it vanishes.
     private static let reach: CGFloat = 320
@@ -63,8 +62,6 @@ struct SkipFlight: Equatable {
     /// How fast the next ones settle: the distance left shrinks by a factor of e every 1/settle seconds. A critically
     /// damped spring that starts with this speed towards its rest never overshoots.
     static let settle: Double = 10
-    /// The ring turns into place a little slower than the record comes in, like a dial that a hand let go of.
-    static let ringSettle: Double = 8
 
     enum Part { case title, record }
 
@@ -76,8 +73,7 @@ struct SkipFlight: Equatable {
     /// The same flight without the one before it.
     var alone: SkipFlight {
         SkipFlight(id: id, way: way, clock: clock, title: title, artist: artist, cover: cover, key: key, shift: shift,
-                   titleFrom: titleFrom, recordFrom: recordFrom, speed: speed, fade: fade, ringFrom: ringFrom,
-                   before: [], beforeAt: 0)
+                   titleFrom: titleFrom, recordFrom: recordFrom, speed: speed, fade: fade, before: [], beforeAt: 0)
     }
 
     /// Where the title or the record is at `date`: `distance` is how far it goes before it vanishes, and `smear` is
@@ -109,31 +105,6 @@ struct SkipFlight: Equatable {
         let x = -way * distance * left
         guard abs(x) > 0.2 else { return .rest }
         return FlightPose(x: x, smear: smear * 0.85 * left * left, opacity: 1 - pow(left, 1.8), leaving: false)
-    }
-
-    /// How the ring of keys looks at `date`.
-    func ringPose(at date: Date) -> RingPose {
-        ringPose(after: clock.elapsed(at: date))
-    }
-
-    private func ringPose(after t: TimeInterval) -> RingPose {
-        let from = (before.first.map { $0.ringPose(after: beforeAt) } ?? .rest).combined(with: ringFrom)
-        if t < ringLeaving {
-            let u = max(0, t / ringLeaving)
-            // The inner edge closes in, slowly at first and faster as the record speeds away, and the line that is left
-            // fades out at the end.
-            let eased = u * u * (3 - 2 * u)
-            return RingPose(
-                collapse: from.collapse + (1 - from.collapse) * eased,
-                rotation: from.rotation + Double(way) * 40 * u * u,
-                opacity: from.opacity * (1 - pow(max(0, (u - 0.55) / 0.45), 1.5)),
-                leaving: true
-            )
-        }
-        // The next ring grows back from the line at the outer edge, and turns on the same way into place.
-        let left = exp(-Self.ringSettle * (t - ringLeaving))
-        guard left > 0.002 else { return .rest }
-        return RingPose(collapse: left, rotation: -Double(way) * 110 * left, opacity: min(1, (1 - left) * 5), leaving: false)
     }
 }
 
@@ -190,27 +161,49 @@ struct FlightPose {
     static let rest = FlightPose()
 }
 
-/// How far the ring of keys has shrunk towards its outer edge (0 whole, 1 only a line), how far it turned in degrees
-/// clockwise, and whether it still shows the keys of the song that leaves.
+/// How far the ring of keys has opened for a record that slides or flies sideways. The ring breaks where the record
+/// touches its inner edge, so the record passes through the gap without touching it, and what is left draws back to
+/// the other side: half the ring is gone once the record moved a little, and the rest closes up into a point on the far
+/// side and vanishes before the record reaches the edge of the screen. A record that comes in from the other side opens
+/// it the same way, and the ring grows back around it as it settles in the middle.
 struct RingPose {
-    var collapse: Double = 0
-    var rotation: Double = 0
-    var opacity: Double = 1
+    /// How much of the ring is gone, as a part of half a turn on each side of the record: 0 whole, 0.5 half a circle,
+    /// 1 nothing left.
+    var open: Double = 0
+    /// The side that the record is on, where the gap is: -1 left, 1 right.
+    var side: Double = 1
+    /// Whether the ring still shows the keys of the song that leaves.
     var leaving = false
 
     static let rest = RingPose()
 
-    /// Two poses at once, such as a slide that starts while the last skip's ring still turns into place.
-    func combined(with other: RingPose) -> RingPose {
-        RingPose(collapse: max(collapse, other.collapse), rotation: rotation + other.rotation,
-                 opacity: opacity * other.opacity, leaving: leaving || other.leaving)
+    /// The ring's inner edge and the record's edge with a little air around it, in units of the ring (`KeyRing`).
+    static let innerEdge = 113.0
+    static let recordEdge = 108.0
+
+    /// The ring around a record that is `x` points from the middle, in a ring whose unit is `unit` points. `reach` is
+    /// the distance from the middle of the face to its edge.
+    static func around(x: CGFloat, unit: CGFloat, reach: CGFloat, leaving: Bool = false) -> RingPose {
+        guard abs(x) > 0.2 else { return RingPose(leaving: leaving) }
+        let d = Double(abs(x) / max(unit, 0.01))
+        // Where the record's edge crosses the ring's inner edge. Past the record's widest cut through the ring, the gap
+        // stays that wide.
+        let inner = innerEdge, edge = recordEdge
+        var touch = 0.0
+        if d > inner - edge {
+            let e = min(d, (inner * inner - edge * edge).squareRoot())
+            touch = acos(min(1, max(-1, (inner * inner + e * e - edge * edge) / (2 * inner * e)))) / .pi
+        }
+        // Half the ring is gone a fifth of the way to the edge, and the rest by nine tenths of the way.
+        let p = min(1, Double(abs(x) / max(reach * 0.9, 1)))
+        let along = p < 0.2 ? 0.5 * pow(p / 0.2, 1.5) : 0.5 + 0.5 * (p - 0.2) / 0.8
+        return RingPose(open: max(touch, along), side: x < 0 ? -1 : 1, leaving: leaving)
     }
 }
 
-/// A finger that slides the title or the record sideways. Both follow it together, and the ring of keys goes with
-/// them. The further the finger is from where it started, against the distance from the middle of the face to its
-/// edge (`reach`), the more the title and the record smear and fade, and the more the ring shrinks towards its outer
-/// edge, as they do in a skip. At the edge they are gone. Moving the finger back undoes all of it, and a slide that
+/// A finger that slides the title or the record sideways. Both follow it together, and the ring of keys opens for the
+/// record (`RingPose`). The further the finger is from where it started, against the distance from the middle of the
+/// face to its edge (`reach`), the more the title and the record smear and fade, as they do in a skip. At the edge they are gone. Moving the finger back undoes all of it, and a slide that
 /// doesn't skip springs back to the middle without a bounce.
 struct SkipDrag {
     /// How far the finger moved them, in points.
@@ -235,12 +228,6 @@ struct SkipDrag {
     static func pose(x: CGFloat, fade p: Double, smear: CGFloat) -> FlightPose {
         // The smear builds up late, so the record and the title stay sharp while the finger is near the middle.
         FlightPose(x: x, smear: smear * 0.8 * CGFloat(p * p), opacity: 1 - p * p)
-    }
-
-    static func ringPose(x: CGFloat, reach: CGFloat) -> RingPose {
-        let p = fade(x: x, reach: reach)
-        return RingPose(collapse: p * p * (3 - 2 * p), rotation: (x < 0 ? -40 : 40) * p * p,
-                        opacity: 1 - pow(max(0, (p - 0.55) / 0.45), 1.5))
     }
 }
 

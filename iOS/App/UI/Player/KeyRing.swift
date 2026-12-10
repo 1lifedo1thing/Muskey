@@ -22,36 +22,38 @@ struct KeyRing: View {
         let flight = ui.flight
         let slide = ui.drag
         let reach = ui.reach
-        // A skip shrinks the ring into a line at its outer edge and grows the next song's ring back from it
-        // (`SkipFlight.ringPose`), and a slide of the record or the title shrinks it as far as the finger went
-        // (`SkipDrag`). The timeline only runs during a skip and while a slide springs back.
+        // The ring opens for the record wherever the record is: slid by a finger, flying off after a skip, or coming in
+        // with the next song (`RingPose`). The timeline only runs during a skip and while a slide springs back.
         TimelineView(.animation(paused: flight == nil && slide.back == nil)) { context in
-            let slid: RingPose = slide.active ? SkipDrag.ringPose(x: slide.x(at: context.date), reach: reach) : RingPose.rest
-            let skipped: RingPose = flight?.ringPose(at: context.date) ?? RingPose.rest
-            let pose: RingPose = skipped.combined(with: slid)
-            // While it shrinks away, the ring keeps the keys of the song that leaves, which already changed.
-            let old = pose.leaving ? flight : nil
+            let distance = size * Disc.record * SkipFlight.recordDistance
+            let flown = flight?.pose(of: .record, at: context.date, distance: distance, smear: 0) ?? .rest
+            let x = flown.x + (slide.active ? slide.x(at: context.date) : 0)
+            // The ring is gone before a record that flies off is, also on a face wider than the record's flight.
+            let arc = RingArc(RingPose.around(x: x, unit: unit, reach: min(reach, distance), leaving: flown.leaving))
+            // While the record that leaves is still on its way out, the ring keeps the keys of its song, which already
+            // changed.
+            let old = flown.leaving ? flight : nil
             let key = old.map(\.key) ?? player.originalKey
             ZStack {
                 ForEach(0 ..< FifthsRing.slots, id: \.self) { step in
                     RingSlot(step: step, key: key, shift: old?.shift ?? player.semitones, relative: ui.relative,
                              relatives: ui.ringRelatives, pressed: drag?.pressed == step, unit: unit, size: size,
-                             reduceMotion: reduceMotion, collapse: pose.collapse)
+                             reduceMotion: reduceMotion, arc: arc)
                 }
                 if let suggested = model.suggestedShift {
-                    let angle = Double(FifthsRing.slot(ofShift: suggested)) * .pi / 6
+                    let slot = FifthsRing.slot(ofShift: suggested)
+                    let angle = arc.turn(of: slot)
                     Circle()
                         .fill(Color(Theme.honey))
                         .frame(width: 7 * unit, height: 7 * unit)
                         .padding(1.5)
                         .background(Theme.background, in: .circle)
                         .position(x: size / 2 + sin(angle) * 158 * unit, y: size / 2 - cos(angle) * 158 * unit)
-                        .opacity(max(0, 1 - pose.collapse * 2))
+                        .opacity(arc.nameOpacity(of: slot))
                         .accessibilityHidden(true)
                 }
             }
-            .rotationEffect(.degrees(pose.rotation))
-            .opacity(pose.opacity)
+            .opacity(arc.opacity)
         }
         .frame(width: size, height: size)
         .contentShape(Annulus(inner: 111 * unit, outer: 155 * unit), eoFill: true)
@@ -158,11 +160,10 @@ private struct RingSlot: View {
     let unit: CGFloat
     let size: CGFloat
     let reduceMotion: Bool
-    /// How far a skip shrank the ring towards its outer edge: 0 whole, 1 only a line.
-    let collapse: Double
+    /// How far the ring opened for the record.
+    let arc: RingArc
 
     private var offset: Int { FifthsRing.shift(ofSlot: step) }
-    private var angle: Double { Double(step) * .pi / 6 }
 
     private func look(second: Bool) -> SliceLook {
         let inColumn = offset == FifthsRing.normalized(shift)
@@ -177,11 +178,12 @@ private struct RingSlot: View {
 
     var body: some View {
         let shown = look(second: relatives)
-        // The inner edge closes in on the outer one, and the name rides in the middle of what is left, shrinking and
-        // fading well before the band becomes a line.
-        let inner = (113 + 37 * collapse) * unit
-        let middle = (inner + 151 * unit) / 2
-        let slice = SliceShape(step: step, inner: inner, outer: 151 * unit)
+        // The slice squeezes into what is left of the ring and thins towards a point with it, and the name shrinks
+        // with the slice and fades well before the ring is a point.
+        let angle = arc.turn(of: step)
+        let band = RingArc.band * arc.thickness
+        let middle = RingArc.middle * unit
+        let slice = SliceShape(pieces: arc.pieces(of: step), inner: middle - band * unit, outer: middle + band * unit)
         ZStack {
             slice.fill(fill(shown))
             if pressed { slice.fill(Color.black.opacity(0.07)) }
@@ -192,8 +194,8 @@ private struct RingSlot: View {
                                    back: face(second: true)))
                 .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.42, bounce: 0.28).delay(Double(step) * 0.022),
                            value: relatives)
-                .scaleEffect(1 - 0.35 * collapse)
-                .opacity(max(0, 1 - collapse * 2.2))
+                .scaleEffect(arc.nameScale)
+                .opacity(arc.nameOpacity(of: step))
                 .position(x: size / 2 + sin(angle) * middle, y: size / 2 - cos(angle) * middle)
         }
         .frame(width: size, height: size)
@@ -269,27 +271,83 @@ private struct CardFlip<Back: View>: ViewModifier, Animatable {
     }
 }
 
-/// A key's slice of the ring: a twelfth of the ring between two radii, centred on its place.
+/// What is left of the ring after it opened for the record (`RingPose`). The gap is centred on the record's side, and
+/// the twelve slices squeeze into the rest, each keeping its share of it, so the keys turn towards the far side as the
+/// gap grows and turn back into place as it closes. The slice that the record breaks through splits in two, one half
+/// at each end.
+struct RingArc {
+    /// The slot in the middle of what is left: on the far side from the record.
+    let centre: Int
+    /// The part of the ring that is left: 1 whole, 0 a point.
+    let left: Double
+
+    init(_ pose: RingPose) {
+        centre = pose.side < 0 ? 3 : 9
+        left = 1 - pose.open
+    }
+
+    /// The radius in the middle of the band and half its width, in units of the ring.
+    static let middle: CGFloat = 132
+    static let band: CGFloat = 19
+
+    private static let slot = Double.pi / 6
+
+    /// How many slots `step` is from the middle of what is left, from -6, the slice that the record breaks through, to 5.
+    private func place(of step: Int) -> Int { (step - centre + 18) % 12 - 6 }
+
+    private func angle(_ places: Double) -> Double { (Double(centre) + places * left) * Self.slot }
+
+    /// Where the middle of a slot is drawn, clockwise from the top.
+    func turn(of step: Int) -> Double { angle(Double(place(of: step))) }
+
+    /// The arcs that a slot's slice covers, as angles clockwise from the top: two halves for the slice that the record
+    /// breaks through once the ring opened.
+    func pieces(of step: Int) -> [(from: Double, to: Double)] {
+        let at = Double(place(of: step))
+        guard at == -6, left < 1 else { return [(angle(at - 0.5), angle(at + 0.5))] }
+        return [(angle(-6), angle(-5.5)), (angle(5.5), angle(6))]
+    }
+
+    /// The band thins as what is left gets short, so it ends as a point.
+    var thickness: CGFloat { CGFloat(min(1, left / 0.3)) }
+
+    /// The names shrink with their slices.
+    var nameScale: CGFloat { min(thickness, CGFloat(pow(left, 0.7))) }
+
+    /// The names fade while the slices get too narrow for them, and the name of the slice that the record breaks
+    /// through fades as soon as it splits.
+    func nameOpacity(of step: Int) -> Double {
+        if place(of: step) == -6 { return max(0, 1 - (1 - left) * 8) }
+        return min(1, max(0, (left - 0.2) / 0.25))
+    }
+
+    /// The point that is left fades out.
+    var opacity: Double { min(1, left / 0.06) }
+}
+
+/// A key's slice of the ring: arcs of the ring between two radii, as angles clockwise from the top.
 struct SliceShape: Shape {
-    let step: Int
+    let pieces: [(from: Double, to: Double)]
     let inner: CGFloat
     let outer: CGFloat
 
     func path(in rect: CGRect) -> Path {
         let center = CGPoint(x: rect.midX, y: rect.midY)
-        let middle = Double(step) * .pi / 6, half = Double.pi / 12, steps = 16
         func point(_ radius: CGFloat, _ turn: Double) -> CGPoint {
             CGPoint(x: center.x + sin(turn) * radius, y: center.y - cos(turn) * radius)
         }
         var path = Path()
-        for i in 0 ... steps {
-            let turn = middle - half + 2 * half * Double(i) / Double(steps)
-            i == 0 ? path.move(to: point(outer, turn)) : path.addLine(to: point(outer, turn))
+        for piece in pieces where piece.to > piece.from {
+            let steps = max(2, Int(16 * (piece.to - piece.from) / (Double.pi / 6)))
+            for i in 0 ... steps {
+                let turn = piece.from + (piece.to - piece.from) * Double(i) / Double(steps)
+                i == 0 ? path.move(to: point(outer, turn)) : path.addLine(to: point(outer, turn))
+            }
+            for i in 0 ... steps {
+                path.addLine(to: point(inner, piece.to - (piece.to - piece.from) * Double(i) / Double(steps)))
+            }
+            path.closeSubpath()
         }
-        for i in 0 ... steps {
-            path.addLine(to: point(inner, middle + half - 2 * half * Double(i) / Double(steps)))
-        }
-        path.closeSubpath()
         return path
     }
 }

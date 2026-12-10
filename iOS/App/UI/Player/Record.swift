@@ -42,7 +42,7 @@ struct RecordView: View {
         TimelineView(.animation(paused: !moving)) { context in
             let angle = ui.spin.angle(at: context.date)
             let rewinding = ui.spin.backspinning(at: context.date)
-            let pose = flight?.pose(of: .record, at: context.date, distance: size * 1.05, smear: smear) ?? .rest
+            let pose = flight?.pose(of: .record, at: context.date, distance: size * SkipFlight.recordDistance, smear: smear) ?? .rest
             // While it leaves, the record keeps the cover and the title of the song that it showed, which already
             // changed.
             let leaving = pose.leaving ? flight : nil

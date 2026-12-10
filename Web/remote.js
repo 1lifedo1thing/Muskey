@@ -1065,11 +1065,16 @@
      * A key's slice of the ring as its card draws it, around the middle of the band at 132 with up pointing outwards:
      * a twelfth of the ring between the radii 113 and 151.
      */
-    const CARD_SLICE = (() => {
-        const half = Math.PI / 12, middle = 132;
+    const CARD_SLICE = cardSlice(1, 1);
+
+    /** A key's slice as a card draws it, `width` of a twelfth of the ring wide and `thickness` of the band, which is
+     * narrower and thinner while the ring opens for the record (`openRing`). */
+    function cardSlice(width, thickness) {
+        const half = (Math.PI / 12) * width, middle = 132;
+        const outer = (middle + 19 * thickness).toFixed(2), inner = (middle - 19 * thickness).toFixed(2);
         const at = (radius, angle) => `${(radius * Math.sin(angle)).toFixed(2)} ${(middle - radius * Math.cos(angle)).toFixed(2)}`;
-        return `M${at(151, -half)}A151 151 0 0 1 ${at(151, half)}L${at(113, half)}A113 113 0 0 0 ${at(113, -half)}Z`;
-    })();
+        return `M${at(outer, -half)}A${outer} ${outer} 0 0 1 ${at(outer, half)}L${at(inner, half)}A${inner} ${inner} 0 0 0 ${at(inner, -half)}Z`;
+    }
 
     /** SwiftUI's spring(duration: 0.42, bounce: 0.28), which the HUD's keys flip with, as a CSS easing. */
     const FLIP_SPRING = (() => {
@@ -1588,10 +1593,9 @@
     /** The animation that brings the record, the title and the ring back after a slide that didn't skip. */
     let slideReturn = null;
 
-    /** The record, the title and the ring as a slide of `x` pixels leaves them. The record and the title move with the
-     * finger, and they blur, stretch and fade the closer they get to the edge. The blur builds up late, so they stay
-     * sharp near the middle. The ring shrinks towards its outer edge and turns a little the way the finger went, as it
-     * does in a skip. */
+    /** The record and the title as a slide of `x` pixels leaves them. They move with the finger, and they blur, stretch
+     * and fade the closer they get to the edge. The blur builds up late, so they stay sharp near the middle. The ring
+     * opens for the record wherever the record is (`followRecord`). */
     function slideFrames(x) {
         const p = slideFade(x);
         const smear = 0.8 * p * p;
@@ -1599,28 +1603,22 @@
             element: part.element,
             frame: { translate: `${x}px 0`, scale: `${1 + part.stretch * smear} 1`, filter: `blur(${part.blur * smear}px)`, opacity: 1 - p * p },
         }));
-        const ring = ringFrame(p * p * (3 - 2 * p), (x < 0 ? -40 : 40) * p * p, 1 - Math.max(0, (p - 0.55) / 0.45) ** 1.5);
-        return { parts, ring };
+        return { parts };
     }
 
-    /** Draws the record, the title and the ring where the finger slid them, with inline styles that a skip or the way
-     * back clears. */
+    /** Draws the record and the title where the finger slid them, with inline styles that a skip or the way back
+     * clears. */
     function slideTo(x) {
-        const { parts, ring } = slideFrames(x);
+        const { parts } = slideFrames(x);
         for (const { element, frame } of parts) Object.assign(element.style, frame);
-        const labels = $("ring-labels");
-        labels.classList.add("ring-moving");
-        for (const [name, value] of Object.entries(ring)) labels.style.setProperty(name, String(value));
+        followRecord();
     }
 
-    /** Takes away the inline styles that a slide left, on the record and the title, and on the ring. */
+    /** Takes away the inline styles that a slide left on the record and the title. */
     function clearSlide() {
         for (const part of flyingParts()) {
             for (const name of ["translate", "scale", "filter", "opacity"]) part.element.style.removeProperty(name);
         }
-        const labels = $("ring-labels");
-        for (const name of ["--ring-inner", "--ring-fade", "rotate", "opacity"]) labels.style.removeProperty(name);
-        if (!ringMoving || ringMoving.playState !== "running") labels.classList.remove("ring-moving");
     }
 
     /** A slide that didn't skip: the record, the title and the ring go back to their places together, without a
@@ -1638,14 +1636,9 @@
         }
         const animations = poses[0].parts.map((part, index) =>
             part.element.animate(poses.map((pose) => pose.parts[index].frame), { duration: 350 }));
-        const labels = $("ring-labels");
-        labels.classList.add("ring-moving");
-        const ring = labels.animate(poses.map((pose) => pose.ring), { duration: 350 });
         animations.forEach((animation, index) => fly(poses[0].parts[index].element, animation));
-        slideReturn = { cancel: () => { ring.cancel(); animations.forEach((animation) => animation.cancel()); } };
-        ring.finished.then(() => {
-            if (!ringMoving || ringMoving.playState !== "running") labels.classList.remove("ring-moving");
-        }, () => {});
+        slideReturn = { cancel: () => animations.forEach((animation) => animation.cancel()) };
+        followRecord();
     }
 
     /** A slide that wasn't far or fast enough: the element goes back to its place without a bounce. */
@@ -1663,9 +1656,9 @@
      * fast at first, and settle without a bounce. A browser's blur spreads in every direction, which reads as out of
      * focus, so a sideways stretch goes with it to read as speed.
      *
-     * The ring of keys shrinks at the same time: its inner edge closes in on its outer edge until only a line is left,
-     * turning a little the way the record went, and the line fades away. The next song's ring grows back inwards from
-     * that line and turns into place like a dial.
+     * The ring of keys opens for the record (`openRing`): it breaks where the record touches it and draws back to the
+     * other side until only a point is left there. The next song's ring grows back from a point on the far side of the
+     * record that comes in, around it, with its keys turning into place.
      *
      * The skip reaches the Mac once the old record and title are gone, so the new song's title never shows on a record
      * that is still on its way out. `speed` is how fast the finger moved the way of the skip when it lifted, in pixels
@@ -1680,7 +1673,7 @@
         }
         const way = forward ? -1 : 1;
         const leaving = flyOutTime(speed);
-        const mine = { way, song: `${state.title}\n${state.artist}`, sent: false, waiting: true, ringGone: performance.now() + ringOutTime(leaving) };
+        const mine = { way, song: `${state.title}\n${state.artist}`, sent: false, waiting: true };
         flight = mine;
         for (const part of flyingParts()) {
             const shown = Number(getComputedStyle(part.element).opacity);
@@ -1696,7 +1689,7 @@
             const slid = 0.8 * slideFade(from) ** 2;
             fly(part.element, flyOut(part, from, way, shown, leaving, speed, slid));
         }
-        ringOut(way, leaving);
+        followRecord();
         setTimeout(async () => {
             // Whatever the Mac answers, the next song comes in after a while.
             setTimeout(() => land(mine), 2500);
@@ -1719,17 +1712,11 @@
         const end = Math.max(start * 1.8, 2800);
         return Math.min(200, Math.max(60, (2 * FLY_REACH * 1000) / (start + end)));
     }
-    /** The ring takes a little longer than a fast record to shrink away, so that the shrinking can be seen. */
-    const ringOutTime = (leaving) => Math.max(leaving, 220);
     /** How fast the next ones settle: the distance left shrinks by a factor of e every 1/SETTLE seconds, as with a
      * critically damped spring that starts with that speed, which never overshoots. */
     const SETTLE = 10;
-    /** The ring turns into place a little slower than the record comes in, like a dial that a hand let go of. */
-    const RING_SETTLE = 8;
     /** Long enough to settle within a fraction of a pixel from as far as the record comes from, in milliseconds. */
     const SETTLE_TIME = 900;
-    /** The ring's inner edge at rest and when only a line is left, as parts of its outer radius in the drawing. */
-    const RING_INNER = 113 / 153, RING_LINE = 150 / 153;
     /** The latest skip, until its song came in. */
     let flight = null;
     /** The animation that moves each flying element, which the next one replaces. */
@@ -1803,91 +1790,131 @@
         return part.element.animate(frames, { duration: SETTLE_TIME });
     }
 
-    /** How the ring of keys looks: how far it shrank towards its outer edge (0 whole, 1 only a line), how far it turned
-     * in degrees, and how much of it shows. */
-    function ringFrame(collapse, rotation, opacity) {
-        return {
-            "--ring-inner": `${((RING_INNER + (RING_LINE - RING_INNER) * collapse) * 100).toFixed(2)}%`,
-            "--ring-fade": collapse,
-            rotate: `${rotation}deg`,
-            opacity,
+    /** The ring's inner edge and the record's edge with a little air around it, in units of the ring's 306 wide
+     * drawing, as on the iPhone (`RingPose`). */
+    const RING_INNER = 113, RECORD_EDGE = 108;
+
+    /** How far the ring of keys has opened for a record that is `x` pixels from the middle, as on the iPhone: 0 whole,
+     * 0.5 half a circle, 1 nothing left. The ring breaks where the record's edge crosses its inner edge, and stays at
+     * least that open once the record is past its widest cut. Half the ring is gone a fifth of the way to `reach`, and
+     * the rest by nine tenths of the way. */
+    function ringOpen(x, unit, reach) {
+        if (Math.abs(x) <= 0.2) return 0;
+        const d = Math.abs(x) / Math.max(unit, 0.01);
+        let touch = 0;
+        if (d > RING_INNER - RECORD_EDGE) {
+            const e = Math.min(d, Math.sqrt(RING_INNER ** 2 - RECORD_EDGE ** 2));
+            touch = Math.acos(Math.min(1, Math.max(-1, (RING_INNER ** 2 + e * e - RECORD_EDGE ** 2) / (2 * RING_INNER * e)))) / Math.PI;
+        }
+        const p = Math.min(1, Math.abs(x) / Math.max(reach * 0.9, 1));
+        const along = p < 0.2 ? 0.5 * (p / 0.2) ** 1.5 : 0.5 + (0.5 * (p - 0.2)) / 0.8;
+        return Math.max(touch, along);
+    }
+
+    /** The two halves of the slice that the record breaks through, one at each end of what is left, while its card
+     * keeps only its name. */
+    let ringHalves = [];
+
+    /** Draws a key's card at `angle` clockwise from the top, with its slice `width` of a whole one and `thickness` of
+     * the band, and its name at `nameScale` and `name` opacity. */
+    function placeCard(card, angle, width, thickness, nameScale, name) {
+        card.style.left = `${(((153 + Math.sin(angle) * 132) / 306) * 100).toFixed(3)}%`;
+        card.style.top = `${(((153 - Math.cos(angle) * 132) / 306) * 100).toFixed(3)}%`;
+        card.style.setProperty("--turn", `${((angle * 180) / Math.PI).toFixed(2)}deg`);
+        const shape = width === 1 && thickness === 1 ? CARD_SLICE : cardSlice(width, thickness);
+        for (const path of card.querySelectorAll(".slice path")) path.setAttribute("d", shape);
+        for (const text of card.querySelectorAll(".text")) {
+            text.style.scale = nameScale.toFixed(4);
+            text.style.opacity = name.toFixed(3);
+        }
+    }
+
+    /** Draws the ring opened for a record `x` pixels from the middle. The gap is on the record's side, and the twelve
+     * keys squeeze into the rest, each keeping its share of it, so they turn towards the far side as the gap grows and
+     * back into place as it closes. The slice that the record breaks through splits in two, one half at each end, and
+     * its name fades where it was. The band thins as what is left gets short, so it ends as a point, which fades out. */
+    function openRing(x) {
+        const labels = $("ring-labels");
+        const unit = (labels.offsetWidth || 306) / 306;
+        const record = $("cover-wrap");
+        const left = 1 - ringOpen(x, unit, Math.min(innerWidth / 2, record.offsetWidth * 1.05));
+        const centre = x < 0 ? 3 : 9;
+        const thickness = Math.min(1, left / 0.3);
+        const nameScale = Math.min(thickness, left ** 0.7);
+        const names = Math.min(1, Math.max(0, (left - 0.2) / 0.25));
+        const angle = (places) => ((centre + places * left) * Math.PI) / 6;
+        const cards = [...labels.children].filter((card) => !ringHalves.includes(card));
+        let broken = null;
+        cards.forEach((card, step) => {
+            const at = ((step - centre + 18) % 12) - 6;
+            const splits = at === -6 && left < 1;
+            card.classList.toggle("rs-split", splits);
+            if (splits) broken = card;
+            placeCard(card, angle(at), left, thickness, nameScale, splits ? Math.max(0, 1 - (1 - left) * 8) : names);
+        });
+        const step = broken ? String(cards.indexOf(broken)) : null;
+        if (ringHalves[0]?.dataset.step !== step || !ringHalves[0]?.isConnected) {
+            ringHalves.forEach((half) => half.remove());
+            ringHalves = broken ? [0, 1].map(() => {
+                const half = broken.cloneNode(true);
+                half.classList.remove("rs-split");
+                half.dataset.step = step;
+                labels.append(half);
+                return half;
+            }) : [];
+        }
+        ringHalves.forEach((half, index) => placeCard(half, angle(index ? 5.75 : -5.75), left / 2, thickness, nameScale, 0));
+        labels.style.opacity = String(Math.min(1, left / 0.06));
+    }
+
+    /** Puts every key back in its place, as drawKeys drew it. */
+    function restRing() {
+        const labels = $("ring-labels");
+        ringHalves.forEach((half) => half.remove());
+        ringHalves = [];
+        [...labels.children].forEach((card, step) => {
+            card.classList.remove("rs-split");
+            placeCard(card, (step * Math.PI) / 6, 1, 1, 1, 1);
+            card.style.setProperty("--turn", `${step * 30}deg`);
+            for (const text of card.querySelectorAll(".text")) {
+                text.style.removeProperty("scale");
+                text.style.removeProperty("opacity");
+            }
+        });
+        labels.style.removeProperty("opacity");
+    }
+
+    /** The frame loop that opens the ring for the record while the record moves: slid by a finger, flying off after a
+     * skip, waiting off screen for the next song, coming in, or springing back. It stops once the record is back in
+     * the middle and nothing moves it. */
+    let ringFollow = 0;
+    function followRecord() {
+        const labels = $("ring-labels");
+        labels.classList.add("ring-moving");
+        if (ringFollow) return;
+        const frame = () => {
+            const record = $("cover-wrap");
+            const x = currentX(record);
+            const moving = x !== 0 || flying.get(record)?.playState === "running" || flight !== null;
+            if (moving) {
+                openRing(x);
+                ringFollow = requestAnimationFrame(frame);
+                return;
+            }
+            ringFollow = 0;
+            restRing();
+            labels.classList.remove("ring-moving");
         };
-    }
-
-    /** The ring as it shows now, with what is left of a skip before this one. */
-    function ringNow(element) {
-        const style = getComputedStyle(element);
-        const inner = parseFloat(style.getPropertyValue("--ring-inner")) / 100;
-        const collapse = element.classList.contains("ring-moving") && inner > 0
-            ? Math.min(1, Math.max(0, (inner - RING_INNER) / (RING_LINE - RING_INNER))) : 0;
-        return { collapse, rotation: parseFloat(style.rotate) || 0, opacity: Number(style.opacity) };
-    }
-
-    /** The animation that grows the ring back after a skip, which the next skip replaces. */
-    let ringMoving = null;
-
-    /**
-     * The old song's ring shrinks into a line and fades away. A copy of the ring does it, so that the ring itself can
-     * take the next song's keys whenever the Mac sends them, unseen until it grows back.
-     */
-    function ringOut(way, leaving) {
-        const ring = $("ring-labels");
-        const from = ringNow(ring);
-        ringMoving?.cancel();
-        ring.classList.remove("ring-moving");
-        ringMoving = ring.animate([{ opacity: 0 }], { duration: 1, fill: "forwards" });
-        $("wheel").querySelectorAll(".ring-ghost").forEach((ghost) => ghost.remove());
-        // A ring that an earlier skip sent away stays away until this one lands.
-        if (from.opacity < 0.05) return;
-        const ghost = ring.cloneNode(true);
-        ghost.removeAttribute("id");
-        ghost.classList.add("ring-ghost", "ring-moving");
-        ring.after(ghost);
-        // The ghost keeps the shrink that a slide left. The ring itself comes back whole with the next song.
-        for (const name of ["--ring-inner", "--ring-fade", "rotate", "opacity"]) ring.style.removeProperty(name);
-        const frames = [];
-        for (let i = 0; i <= 10; i++) {
-            const u = i / 10;
-            // The inner edge closes in, slowly at first and faster as the record speeds away, and the line that is left
-            // fades out at the end.
-            const eased = u * u * (3 - 2 * u);
-            frames.push(ringFrame(
-                from.collapse + (1 - from.collapse) * eased,
-                from.rotation + way * 40 * u * u,
-                from.opacity * (1 - Math.max(0, (u - 0.55) / 0.45) ** 1.5),
-            ));
-        }
-        ghost.animate(frames, { duration: ringOutTime(leaving), fill: "forwards" }).finished
-            .then(() => ghost.remove(), () => ghost.remove());
-    }
-
-    /** The next song's ring grows back inwards from the line at the outer edge and turns on the same way into place,
-     * once the old one is gone. */
-    function ringIn(way, delay) {
-        const ring = $("ring-labels");
-        const frames = [];
-        const steps = 16;
-        for (let i = 0; i <= steps; i++) {
-            const offset = (i / steps) ** 1.6;
-            const left = i === steps ? 0 : Math.exp((-RING_SETTLE * offset * SETTLE_TIME) / 1000);
-            frames.push({ offset, ...ringFrame(left, -way * 110 * left, Math.min(1, (1 - left) * 5)) });
-        }
-        ringMoving?.cancel();
-        ring.classList.add("ring-moving");
-        const animation = ring.animate(frames, { duration: SETTLE_TIME, delay, fill: "backwards" });
-        ringMoving = animation;
-        animation.finished.then(() => {
-            if (ringMoving === animation) ring.classList.remove("ring-moving");
-        }, () => {});
+        ringFollow = requestAnimationFrame(frame);
     }
 
     /** The next song came, or the wait is over: the record and the title come in, once for each skip, and the ring
-     * grows back once the old one is gone. */
+     * grows back around the record as it comes in (`followRecord`). */
     function land(mine) {
         if (flight !== mine || !mine.waiting) return;
         mine.waiting = false;
         for (const part of flyingParts()) fly(part.element, flyIn(part, mine.way));
-        ringIn(mine.way, Math.max(0, mine.ringGone - performance.now()));
+        followRecord();
         setTimeout(() => { if (flight === mine) flight = null; }, SETTLE_TIME);
     }
 
