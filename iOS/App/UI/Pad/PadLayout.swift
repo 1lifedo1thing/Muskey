@@ -55,12 +55,15 @@ struct PadColumns: View {
 
     var body: some View {
         HStack(spacing: 0) {
+            // The songs and the line beside them stay above Now Playing, so a record that a finger slides left goes under them.
             SongsFace()
                 .frame(width: mode.songsWidth)
+                .zIndex(1)
             Rectangle()
                 .fill(Theme.cardLine)
                 .frame(width: 1)
                 .ignoresSafeArea()
+                .zIndex(1)
             PlayerFace()
                 // The search bar's keyboard covers the bottom of Now Playing and leaves it where it is.
                 .ignoresSafeArea(.keyboard, edges: .bottom)

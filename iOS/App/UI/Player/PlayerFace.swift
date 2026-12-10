@@ -61,10 +61,13 @@ struct PlayerFace: View {
             .coordinateSpace(name: "face")
             .environment(\.padPlayer, pad)
             .padSync(pad, ui: ui)
+            // A title or a record that a finger slides is gone once its middle reaches the edge of the face, or the edge
+            // of its column in a wide window.
+            .onChange(of: pad == nil ? space.size.width / 2 : PadPlayer.reach(width: space.size.width), initial: true) { _, reach in
+                ui.reach = reach
+            }
         }
         .background(Theme.background.ignoresSafeArea())
-        // A title or a record that a finger slides is gone once its middle reaches the edge of the face.
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { ui.reach = $0 / 2 }
         // The title and the dock's controls stay more than 16 points from each side, so a swipe that starts there never
         // also skips a song or drags a control.
         .edgePageTurns(enabled: true, band: 16)

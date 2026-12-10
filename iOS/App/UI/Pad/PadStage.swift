@@ -13,6 +13,9 @@ struct PadPlayer: Equatable {
     static let margin: CGFloat = 28
     /// Room between the record's column and the panel's.
     static let gap: CGFloat = 32
+    /// From the record's middle to the edge of its column, in a face `width` points wide: how far a finger slides the
+    /// record and the title before they're gone.
+    static func reach(width: CGFloat) -> CGFloat { (width - 2 * margin - gap) / 4 }
     /// The top row, as tall as its glass buttons with the room above them.
     static let topRow: CGFloat = 54
     /// The height of the dock with its sheet open, as an iPad mini lays it out: the waveform, the clocks and the
