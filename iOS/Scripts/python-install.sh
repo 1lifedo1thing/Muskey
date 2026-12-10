@@ -38,6 +38,10 @@ IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:-}"
 # Copies of the modules as they were last installed, outside the app.
 INSTALLED="$TARGET_TEMP_DIR/python-modules"
 mkdir -p "$INSTALLED"
+# The identity that signed them. A build that had no identity yet, without an Apple account, signed them ad hoc, and
+# a device refuses those, so they are signed again with the identity that this build has.
+SIGNED_BY="$INSTALLED/signed-by"
+[ "$(cat "$SIGNED_BY" 2>/dev/null)" = "$IDENTITY" ] || rm -f "$INSTALLED/"*.so
 
 for so in "$FIRST/lib-dynload/"*.so; do
     file="$(basename "$so")"
@@ -83,3 +87,4 @@ for so in "$FIRST/lib-dynload/"*.so; do
     fi
     echo "$framework/$full" > "$DEST/lib/python$MINOR/lib-dynload/${file%.so}.fwork"
 done
+echo "$IDENTITY" > "$SIGNED_BY"
