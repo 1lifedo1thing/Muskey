@@ -726,6 +726,8 @@
         const title = state.title || "Nothing playing", artist = state.artist || "";
         for (const id of ["song-title", "bar-title", "disc-title", "groove-title"]) $(id).textContent = title;
         for (const id of ["song-artist", "bar-artist", "disc-artist", "groove-artist"]) $(id).textContent = artist;
+        // The song that a skip asked for came, and the record and the title come in with it.
+        if (flight?.sent && song !== flight.song) land(flight);
         drawSource();
         const source = state.cover ? `/api/nowcover?song=${encodeURIComponent(state.title || "")}` : null;
         if (source !== songCover) {
@@ -1191,9 +1193,23 @@
         record.addEventListener("pointerup", up);
         record.addEventListener("pointercancel", up);
         record.addEventListener("pointerleave", up);
+        // A slide sideways skips, and the click that a mouse makes at its end doesn't play or pause.
+        let slid = false;
+        record.addEventListener("pointerdown", () => { slid = false; });
+        slideSideways(record, () => {
+            slid = true;
+            up();
+            clearTimeout(waitingTap);
+            waitingTap = null;
+            last = null;
+        });
         record.addEventListener("click", (event) => {
             if (tookPress) {
                 tookPress = false;
+                return;
+            }
+            if (slid) {
+                slid = false;
                 return;
             }
             const where = zone(event);
@@ -1233,7 +1249,7 @@
         if (forward && state.hasNext === false) return;
         skipGlyph(forward);
         navigator.vibrate?.(10);
-        await transport({ action: forward ? "next" : "previous" });
+        skipSong(forward);
     }
 
     /** The previous or next glyph on its side of the record, at full strength the moment the tap presses, then fading. */
@@ -1248,6 +1264,192 @@
             { opacity: 1, scale: 1, offset: 0.43 },
             { opacity: 0, scale: 1.12, offset: 1 },
         ], { duration: 700, easing: "ease-out" });
+    }
+
+    // MARK: Skips
+
+    /**
+     * Makes `element` follow a finger that slides it sideways, as the record and the title of the iPhone app do. When
+     * the finger lifts far or fast enough, it plays the next song towards the left and the previous one towards the
+     * right, and otherwise the element springs back. A slide that starts up or down is left to the page. `started` is
+     * told when a slide starts, so that the record can take back the tap that its press began.
+     */
+    function slideSideways(element, started) {
+        let finger = null;
+        element.addEventListener("pointerdown", (event) => {
+            if (!event.isPrimary || event.button > 0) return;
+            finger = { id: event.pointerId, x: event.clientX, y: event.clientY, dx: 0, sliding: false, moves: [] };
+        });
+        // A mouse would drag the cover's image away instead, and the slide would get no more moves.
+        element.addEventListener("dragstart", (event) => event.preventDefault());
+        element.addEventListener("pointermove", (event) => {
+            if (!finger || event.pointerId !== finger.id) return;
+            const dx = event.clientX - finger.x, dy = event.clientY - finger.y;
+            if (!finger.sliding) {
+                if (Math.hypot(dx, dy) < 10) return;
+                if (Math.abs(dy) >= Math.abs(dx)) {
+                    finger = null;
+                    return;
+                }
+                finger.sliding = true;
+                element.setPointerCapture?.(event.pointerId);
+                // A record or a title that is still coming in stops where it is and follows the finger from there.
+                flying.get(element)?.cancel();
+                flying.delete(element);
+                started?.();
+            }
+            finger.moves.push({ x: event.clientX, at: event.timeStamp });
+            if (finger.moves.length > 12) finger.moves.shift();
+            // On the last song there is no next one, so the slide gives only a little towards the left.
+            finger.dx = dx < 0 && state?.hasNext === false ? dx * 0.25 : dx;
+            element.style.translate = `${finger.dx}px 0`;
+        });
+        const lift = (event, cancelled) => {
+            if (!finger || event.pointerId !== finger.id) return;
+            const { sliding, moves, dx } = finger;
+            finger = null;
+            if (!sliding) return;
+            // The speed over the last tenth of a second, which is 0 when the finger rested before it lifted.
+            const recent = moves.filter((move) => event.timeStamp - move.at < 100);
+            const span = recent.length ? event.timeStamp - recent[0].at : 0;
+            const speed = span > 0 ? ((event.clientX - recent[0].x) / span) * 1000 : 0;
+            const forward = (Math.abs(dx) > 40 ? dx : speed) < 0;
+            const far = Math.abs(dx) > 40 || Math.abs(speed) > 400;
+            if (cancelled || !state?.title || !far || (forward && state.hasNext === false)) return springBack(element);
+            navigator.vibrate?.(10);
+            skipSong(forward);
+        };
+        element.addEventListener("pointerup", (event) => lift(event, false));
+        element.addEventListener("pointercancel", (event) => lift(event, true));
+    }
+
+    /** A slide that wasn't far or fast enough: the element goes back to its place without a bounce. */
+    function springBack(element) {
+        const from = currentX(element);
+        element.style.translate = "";
+        if (!from) return;
+        fly(element, element.animate([{ translate: `${from}px 0` }, { translate: "0px 0" }], { duration: 350, easing: "cubic-bezier(0.25, 1, 0.5, 1)" }));
+    }
+
+    /**
+     * A skip made with a slide or a double tap, as the iPhone app makes it. The record and the title fly off the way the
+     * finger went, faster and faster, blurring until they vanish at the edge of the screen. The next song's record and
+     * title come in from the other side once the Mac changed the song, fast at first, and settle slowly without a
+     * bounce. A browser's blur spreads in every direction, which reads as out of focus, so a sideways stretch goes with
+     * it to read as speed.
+     *
+     * The skip reaches the Mac once the old record and title are gone, so the new song's title never shows on a record
+     * that is still on its way out.
+     */
+    function skipSong(forward) {
+        const action = { action: forward ? "next" : "previous" };
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            for (const part of flyingParts()) springBack(part.element);
+            return transport(action);
+        }
+        const way = forward ? -1 : 1;
+        const mine = { way, song: `${state.title}\n${state.artist}`, sent: false, waiting: true };
+        flight = mine;
+        for (const part of flyingParts()) {
+            const shown = Number(getComputedStyle(part.element).opacity);
+            // A part that an earlier skip sent away stays away until this one lands.
+            if (shown < 0.05) continue;
+            const from = currentX(part.element);
+            part.element.style.translate = "";
+            fly(part.element, flyOut(part, from, way, shown));
+        }
+        setTimeout(async () => {
+            // Whatever the Mac answers, the next song comes in after a while.
+            setTimeout(() => land(mine), 2500);
+            await transport(action);
+            mine.sent = true;
+            // The Mac answers before the player reports its new song, and the new title lands the record (drawSong). A
+            // Previous that started the same song over changes no title, so the record comes back after a short wait.
+            await refreshState();
+            setTimeout(() => land(mine), 350);
+        }, FLY_OUT);
+    }
+
+    /** How long the old record and title take to fly off, in milliseconds. */
+    const FLY_OUT = 200;
+    /** How fast the next ones settle: the distance left shrinks by a factor of e every 1/SETTLE seconds, as with a
+     * critically damped spring that starts with that speed, which never overshoots. */
+    const SETTLE = 6.5;
+    /** Long enough to settle within a fraction of a pixel from as far as the record comes from, in milliseconds. */
+    const SETTLE_TIME = 1000;
+    /** The latest skip, until its song came in. */
+    let flight = null;
+    /** The animation that moves each flying element, which the next one replaces. */
+    const flying = new Map();
+
+    /** The record and both places of the title, with how far each flies before it vanishes and how much it blurs and
+     * stretches at its fastest. A title that the Song title setting hides flies unseen. */
+    function flyingParts() {
+        const record = $("cover-wrap");
+        return [
+            { element: record, distance: record.offsetWidth * 1.05, blur: 10, stretch: 0.22 },
+            { element: $("names"), distance: innerWidth * 0.6, blur: 6, stretch: 0.3 },
+            { element: $("bar-names"), distance: innerWidth * 0.6, blur: 5, stretch: 0.3 },
+        ];
+    }
+
+    /** Where an element is drawn across, with the finger's offset or the animation that moves it. */
+    function currentX(element) {
+        return parseFloat(getComputedStyle(element).translate) || 0;
+    }
+
+    /** Starts `animation` on its element in place of the one that moved it before. The new one is already applied, so
+     * the old one ends without a frame in between. A fly-off that finished still holds its element away, so it stays
+     * here until the next one replaces it. */
+    function fly(element, animation) {
+        flying.get(element)?.cancel();
+        flying.set(element, animation);
+    }
+
+    /** The old song leaves: at about the speed of a swipe at first and faster after, always over the whole distance
+     * from where the finger left it, blurring and stretching more as it speeds up, and fading out at the edge. It stays
+     * away until the next song lands. */
+    function flyOut(part, from, way, opacity) {
+        const frames = [];
+        for (let i = 0; i <= 10; i++) {
+            const u = i / 10, smear = u ** 1.6;
+            frames.push({
+                translate: `${from + way * part.distance * (0.35 * u + 0.65 * u * u)}px 0`,
+                scale: `${1 + part.stretch * smear} 1`,
+                filter: `blur(${part.blur * smear}px)`,
+                opacity: opacity * (1 - u ** 2.4),
+            });
+        }
+        return part.element.animate(frames, { duration: FLY_OUT, fill: "forwards" });
+    }
+
+    /** The next song comes in from the other side: about as fast as the old one left, slowing down the closer it gets,
+     * with its blur fading faster than the distance. The keyframes are closer together at the start, where it moves
+     * the most. */
+    function flyIn(part, way) {
+        const frames = [];
+        const steps = 16;
+        for (let i = 0; i <= steps; i++) {
+            const offset = (i / steps) ** 1.6;
+            const left = i === steps ? 0 : Math.exp((-SETTLE * offset * SETTLE_TIME) / 1000);
+            const smear = 0.85 * left * left;
+            frames.push({
+                offset,
+                translate: `${-way * part.distance * left}px 0`,
+                scale: `${1 + part.stretch * smear} 1`,
+                filter: `blur(${part.blur * smear}px)`,
+                opacity: 1 - left ** 1.8,
+            });
+        }
+        return part.element.animate(frames, { duration: SETTLE_TIME });
+    }
+
+    /** The next song came, or the wait is over: the record and the title come in, once for each skip. */
+    function land(mine) {
+        if (flight !== mine || !mine.waiting) return;
+        mine.waiting = false;
+        for (const part of flyingParts()) fly(part.element, flyIn(part, mine.way));
+        setTimeout(() => { if (flight === mine) flight = null; }, SETTLE_TIME);
     }
 
     /** From the start, as the iPhone app does it: a song that plays fades out over 2 seconds, moves to its start while
@@ -4791,6 +4993,7 @@
     stepButton("mac-forward", 1);
     $("save").onclick = save;
     recordButton();
+    for (const id of ["names", "bar-names"]) slideSideways($(id));
     $("mac-play").onclick = () => {
         if (!state) return;
         if (stopStartingOver(true)) return;
