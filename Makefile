@@ -114,6 +114,10 @@ APP_DSYM := $(BUILD)/$(APP).app.dSYM
 # The app's binary is compiled apart from the bundle, so that a change to the web remote or the icon only copies files
 # and signs the bundle again, instead of compiling the whole app.
 APP_BIN := $(BUILD)/obj/$(APP)
+# The flags of a test build, kept in a file that changes only when they do, so that switching between a test build and a
+# release build compiles the app again.
+DEV_FLAGS := $(BUILD)/obj/dev-flags
+$(shell mkdir -p $(BUILD)/obj; echo '$(DEV)' | cmp -s - $(DEV_FLAGS) || echo '$(DEV)' > $(DEV_FLAGS))
 
 $(SENTRY):
 	rm -rf $@.tmp && mkdir -p $@.tmp
@@ -167,7 +171,7 @@ $(BUILD)/obj/Assets.car: muskey.icon/icon.json muskey.icon/Assets/*
 	xcrun actool muskey.icon --compile $(@D) --app-icon muskey --platform macosx --target-device mac \
 		--minimum-deployment-target $(MACOS) --output-partial-info-plist $(@D)/icon.plist >/dev/null
 
-$(APP_BIN): $(FEEDBACK_KEY_SWIFT) Sources/*.swift Shared/*.swift Sources/*.h $(LAME_LIB) $(BUILD)/obj/ekshim.o $(BUILD)/obj/pitch.o $(BUILD)/obj/rubberband.o \
+$(APP_BIN): $(DEV_FLAGS) $(FEEDBACK_KEY_SWIFT) Sources/*.swift Shared/*.swift Sources/*.h $(LAME_LIB) $(BUILD)/obj/ekshim.o $(BUILD)/obj/pitch.o $(BUILD)/obj/rubberband.o \
 		$(WHISPER_LIB) $(SPARKLE) $(SENTRY)
 	@mkdir -p $(@D)
 	rm -rf $@ $@.dSYM
@@ -178,7 +182,7 @@ $(APP_BIN): $(FEEDBACK_KEY_SWIFT) Sources/*.swift Shared/*.swift Sources/*.h $(L
 		-Xlinker -rpath -Xlinker @executable_path/../Frameworks \
 		-o $@
 
-$(BUNDLE): $(APP_BIN) Web/* Info.plist Muskey.entitlements \
+$(BUNDLE): $(APP_BIN) $(DEV_FLAGS) Web/* Info.plist Muskey.entitlements \
 		$(BUILD)/obj/$(HELPER) $(BUILD)/obj/player $(BUILD)/obj/muskey Player/Info.plist $(BUILD)/obj/Assets.car $(SPARKLE) $(SENTRY)
 	rm -rf $@ $(APP_DSYM)
 	mkdir -p $@/Contents/MacOS $@/Contents/Helpers $@/Contents/Frameworks $@/Contents/Resources
