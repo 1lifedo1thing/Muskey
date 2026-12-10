@@ -193,6 +193,57 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
         XCTAssertEqual(element("playButton").label, "Play")
     }
 
+    /// A swipe sideways that starts and ends over a line brings the record back, and the song stays where it was, since
+    /// the finger that lifts over the line was a swipe, not a tap on it.
+    func testSwipeSidewaysOverALineBringsRecordBackWithoutPlayingFromIt() {
+        launch("--scenario=lyrics", "--paused", "--seek=30")
+        let line = element("lyric-4")
+        XCTAssertTrue(line.appears(within: 4))
+        waitFor { self.elapsed() == 30 }
+        let start = line.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 120, dy: 0)), withVelocity: .default, thenHoldForDuration: 0)
+        XCTAssertTrue(element("record").appears(within: 3))
+        // The fifth line starts at 26 seconds, so a tap on it would have played from 25.
+        XCTAssertEqual(elapsed(), 30)
+    }
+
+    /// Lines that a finger scrolled stay there while the song plays on, and scroll back to the current line after 10
+    /// seconds without a touch.
+    func testScrolledLyricsStayUntilTenSecondsWithoutATouch() {
+        launch("--scenario=lyrics", "--long-lyrics", "--seek=20")
+        let lyrics = element("lyrics")
+        // The third line starts at 17 seconds.
+        XCTAssertTrue(element("lyric-2").appears(within: 4))
+        let start = lyrics.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -400)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        func shown(_ id: String) -> Bool {
+            let line = element(id)
+            return line.exists && line.frame.midY > lyrics.frame.minY && line.frame.midY < lyrics.frame.maxY
+        }
+        waitFor { shown("lyric-10") }
+        // A line later in the song, lines that follow it would be back near the fourth one.
+        Thread.sleep(forTimeInterval: 6)
+        XCTAssertTrue(shown("lyric-10"), "the lyrics scrolled back before 10 seconds")
+        XCTAssertGreaterThan(elapsed(), 25)
+        // The lines scroll back after 30.5 seconds, where the sixth line starts, with the seventh under it.
+        waitFor(timeout: 10) { !shown("lyric-10") && shown("lyric-6") }
+    }
+
+    /// The lines scroll with a swipe up or down, so a swipe up or down that starts on the credit, or on the title below
+    /// it, brings the record back.
+    func testSwipeUpOrDownFromTheCreditBringsRecordBack() {
+        launch("--scenario=lyrics")
+        let credit = element("lyricsCredit")
+        XCTAssertTrue(credit.appears(within: 4))
+        drag(credit, by: CGVector(dx: 0, dy: -160))
+        XCTAssertTrue(element("record").appears(within: 3))
+        drag(element("record"), by: CGVector(dx: 0, dy: 200))
+        XCTAssertTrue(element("lyricsCredit").appears(within: 3))
+        // Below the credit, on the song's title.
+        drag(element("title"), by: CGVector(dx: 0, dy: 160))
+        XCTAssertTrue(element("record").appears(within: 3))
+    }
+
     func testTapOnFullScreenLyricSeeksToASecondBeforeIt() {
         launch("--scenario=lyrics", "--lyrics-full", "--paused", "--seek=30")
         XCTAssertTrue(element("lyricsFull").appears(within: 4))

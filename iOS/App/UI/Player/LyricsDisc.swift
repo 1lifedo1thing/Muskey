@@ -25,8 +25,10 @@ struct LyricsDisc: View {
             // Read outside the pinch's scale, which only draws the lyrics larger.
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(LyricsLayout.zoomSpace)) } action: { ui.discLyricsFrame = $0 }
             .simultaneousGesture(
-                DragGesture(minimumDistance: 24)
+                DragGesture(minimumDistance: 10)
+                    .onChanged { _ in ui.lyricsDraggedAt = .now }
                     .onEnded { value in
+                        ui.lyricsDraggedAt = .now
                         guard !ui.pinching else { return }
                         let dx = value.translation.width, dy = value.translation.height
                         // Without lines to scroll, a swipe up or down turns the page to the songs.
@@ -75,11 +77,10 @@ struct LyricsContent: View {
                 // open on the line that the other face showed.
                 LyricsLines(ui: ui, lines: lines, width: width, height: height, full: full, credited: credit != nil && !full,
                             start: ui.zoomLine ?? model.currentLyric.index)
-                if let credit, !full {
-                    VStack {
-                        Spacer()
-                        CreditPill(credit: credit)
-                            .padding(.bottom, width * 0.07)
+                if !full {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        LyricsFoot(ui: ui, credit: credit, width: width)
                     }
                 }
             case .unavailable, .none:
@@ -163,6 +164,10 @@ private struct RetryButton: View {
 
 /// The lines, scrolled so that the current one sits in the upper third: inside the disc's circle, or larger over the
 /// full screen. A tap on a line plays the song from a second before the line starts, so the music leads into it.
+///
+/// A finger that scrolls the lines takes them over: they stay where the finger left them while the song plays on, and
+/// the line at the height of the current one is the sharp one, with the others dimmer and blurred around it. After 10
+/// seconds without a touch, or a tap on a line, they scroll back to the current line and follow it again.
 private struct LyricsLines: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
@@ -176,6 +181,12 @@ private struct LyricsLines: View {
     @State private var tapped: Int?
     @State private var tapFade: Task<Void, Never>?
     @State private var position = ScrollPosition(idType: Int.self)
+    /// The lines scroll with the song. A finger that scrolls them turns this off until `Self.browseTime` passes
+    /// without a touch.
+    @State private var following = true
+    /// The line at the height of the current line while a finger has the lines, which is drawn sharp.
+    @State private var browsed: Int?
+    @State private var resume: Task<Void, Never>?
     /// The line that the lyrics open on.
     private let start: Int
 
@@ -193,6 +204,9 @@ private struct LyricsLines: View {
     /// one is only scaled up from its leading edge, so its words keep their places and line breaks as it becomes current.
     private var lift: CGFloat { 1.05 }
 
+    /// How long the lines stay where a finger left them before they scroll back to the current line.
+    private static var browseTime: Duration { .seconds(10) }
+
     var body: some View {
         let current = model.currentLyric.index
         let margin = LyricsLayout.margin(width: width, full: full)
@@ -204,7 +218,9 @@ private struct LyricsLines: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(lines.indices, id: \.self) { i in
                     let isCurrent = i == current
-                    let distance = current.map { i - $0 } ?? 1
+                    // The sharp line is the current one, or the one at its height while a finger has the lines.
+                    let focus = following ? current : browsed ?? current
+                    let distance = focus.map { i - $0 } ?? 1
                     Button {
                         play(from: i)
                     } label: {
@@ -227,7 +243,9 @@ private struct LyricsLines: View {
                         let y = height * anchor.y
                         return frame.minY <= y && frame.maxY > y
                     } action: { atAnchor in
-                        if atAnchor { ui.lyricsLine = i }
+                        guard atAnchor else { return }
+                        ui.lyricsLine = i
+                        if !following { browsed = i }
                     }
                     .id(i)
                     .accessibilityAddTraits(isCurrent ? .isSelected : [])
@@ -243,6 +261,28 @@ private struct LyricsLines: View {
         }
         .scrollPosition($position, anchor: anchor)
         .scrollIndicators(.hidden)
+        .onScrollPhaseChange { _, phase in
+            switch phase {
+            case .interacting, .decelerating:
+                // A finger scrolls the lines, or they glide on after it: they stay where it leaves them.
+                if following {
+                    following = false
+                    browsed = ui.lyricsLine
+                }
+                resume?.cancel()
+            case .idle:
+                guard !following else { return }
+                resume?.cancel()
+                resume = Task { @MainActor in
+                    try? await Task.sleep(for: Self.browseTime)
+                    guard !Task.isCancelled else { return }
+                    follow(anchor: anchor)
+                }
+            default:
+                break
+            }
+        }
+        .onDisappear { resume?.cancel() }
         .onAppear {
             // The lyrics open already on their line, without scrolling there from the first line, which made people
             // feel sick. A scroll position given before the lines are laid out is ignored, so it is set here, before
@@ -252,6 +292,7 @@ private struct LyricsLines: View {
             withTransaction(transaction) { position.scrollTo(id: start, anchor: anchor) }
         }
         .onChange(of: current) {
+            guard following else { return }
             withAnimation(.spring(duration: 0.55, bounce: 0.1)) {
                 position.scrollTo(id: current ?? 0, anchor: anchor)
             }
@@ -268,8 +309,12 @@ private struct LyricsLines: View {
     }
 
     /// Plays the song from a second before the line starts (never before the start of the song), so the music leads
-    /// into the line, and lights the line for a moment.
+    /// into the line, and lights the line for a moment. A finger that swiped and lifted over a line plays nothing.
     private func play(from i: Int) {
+        guard !ui.lyricsJustDragged else { return }
+        resume?.cancel()
+        following = true
+        browsed = nil
         model.player.seek(to: max(0, lines[i].time - 1))
         Haptics.tick()
         tapped = i
@@ -281,10 +326,20 @@ private struct LyricsLines: View {
         }
     }
 
-    /// The line just before and the two after the current one are easy to read, so the next words can be seen coming;
-    /// the rest are dimmer.
+    /// The lines scroll back to the current one and follow the song again.
+    private func follow(anchor: UnitPoint) {
+        following = true
+        browsed = nil
+        withAnimation(.spring(duration: 0.55, bounce: 0.1)) {
+            position.scrollTo(id: model.currentLyric.index ?? 0, anchor: anchor)
+        }
+    }
+
+    /// The line just before and the two after the sharp one are easy to read, so the next words can be seen coming;
+    /// the rest are dimmer. The sharp line itself is the current one, in honey, or the line that a finger scrolled to.
     private static func opacity(_ distance: Int) -> Double {
         switch distance {
+        case 0: 1
         case 1: 0.62
         case -1, 2: 0.46
         case -2, 3: 0.34
@@ -323,8 +378,44 @@ private struct LyricLineStyle: ButtonStyle {
     }
 }
 
+/// The bottom of the lyrics on the disc, from a little above the credit to the edge, where the lines have faded out. A
+/// swipe up or down that starts there sends the lyrics away and brings the record back, as a swipe sideways does,
+/// since the lines above it scroll with a swipe up or down.
+private struct LyricsFoot: View {
+    @Environment(AppModel.self) private var model
+    let ui: PlayerUI
+    let credit: String?
+    let width: CGFloat
+
+    var body: some View {
+        let bottom = width * 0.07
+        VStack(spacing: 0) {
+            if let credit {
+                CreditPill(ui: ui, credit: credit)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 22 + 14, alignment: .bottom)
+        .padding(.bottom, bottom)
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 10)
+                .onChanged { _ in ui.lyricsDraggedAt = .now }
+                .onEnded { value in
+                    ui.lyricsDraggedAt = .now
+                    guard !ui.pinching else { return }
+                    let dx = value.translation.width, dy = value.translation.height
+                    let predicted = value.predictedEndTranslation.height
+                    guard abs(dy) > abs(dx) * 1.3, abs(dy) > 40 || abs(predicted) > 100 else { return }
+                    ui.showDiscFace(.record, of: model)
+                }
+        )
+    }
+}
+
 /// The source of the lyrics, which opens its site.
 private struct CreditPill: View {
+    let ui: PlayerUI
     let credit: String
     @Environment(\.openURL) private var openURL
 
@@ -340,7 +431,8 @@ private struct CreditPill: View {
 
     var body: some View {
         Button {
-            if let url { openURL(url) }
+            guard let url, !ui.lyricsJustDragged else { return }
+            openURL(url)
         } label: {
             Text(url == nil ? credit : "\(credit) ↗")
                 .font(Theme.font(12, .bold))

@@ -97,6 +97,12 @@ struct SongTitle: View {
                 guard horizontal, abs(dx) > 60 || abs(value.translation.width) > 50, !forward || model.player.hasNext else {
                     springing = true
                     dragged = 0
+                    // Under the lyrics, a swipe up or down on the title sends them away and brings the record back, as
+                    // one from the credit above it does. The lines scroll with a swipe up or down on them.
+                    let dy = value.translation.height
+                    if !horizontal, model.discFace == .lyrics, abs(dy) > 40 || abs(value.predictedEndTranslation.height) > 100 {
+                        ui.showDiscFace(.record, of: model)
+                    }
                     return
                 }
                 Haptics.tap()

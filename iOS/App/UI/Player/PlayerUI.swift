@@ -41,6 +41,10 @@ final class PlayerUI {
     /// The line of the lyrics at the height where they keep the current line, kept up to date while they scroll. The
     /// zoom between the disc and the full screen is anchored on it.
     @ObservationIgnored var lyricsLine: Int?
+    /// When a finger last dragged over the lyrics on the disc. A swipe that sends the lyrics away lifts the finger over
+    /// a line, which would otherwise play from that line, or over the credit, which would open its site.
+    @ObservationIgnored var lyricsDraggedAt: Date?
+    var lyricsJustDragged: Bool { lyricsDraggedAt.map { Date().timeIntervalSince($0) < 0.4 } ?? false }
     /// The line that the lyrics which a zoom brings in open on, until the zoom ends. Lyrics shown any other way open on
     /// the current line.
     @ObservationIgnored var zoomLine: Int?
