@@ -241,6 +241,7 @@ actor WebLibrary {
         analysing = true
         defer { analysing = false }
         let paths = tags.keys.sorted()
+        var analysed = 0
         for path in paths {
             guard waiting.isEmpty, !Task.isCancelled else { break }
             guard var tag = tags[path], FileManager.default.fileExists(atPath: path) else { continue }
@@ -270,6 +271,9 @@ actor WebLibrary {
             guard tags[path]?.hash == tag.hash else { continue }
             tags[path] = tag
             dirty = true
+            // A large library takes hours of listens, which a quit would otherwise lose.
+            analysed += 1
+            if analysed % 50 == 0 { save() }
         }
         save()
     }
