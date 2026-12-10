@@ -29,6 +29,8 @@ struct RootView: View {
     @State private var size = CGSize(width: 402, height: 874)
     /// The screen's safe area, measured where nothing moves and given to both faces as padding (see `FaceHost`).
     @State private var insets = EdgeInsets()
+    /// The search bar's keyboard is up. Each face's own host keeps the keyboard's part of the safe area.
+    @State private var keyboardUp = false
 
     var body: some View {
         let style = model.settings.pageTurn
@@ -48,18 +50,25 @@ struct RootView: View {
                 FaceHost(content: face(PlayerFace(), turnPage: turnPage, shown: model.face == .player))
                     .background(Theme.background)
                     .modifier(PageSide(progress: progress, back: false, target: model.face == .player, direction: direction, style: style, size: size))
-                FaceHost(content: face(SongsFace(), turnPage: turnPage, shown: model.face == .songs))
+                FaceHost(content: face(SongsFace(), turnPage: turnPage, shown: model.face == .songs, keyboard: keyboardUp))
                     .background(Theme.background)
                     .modifier(PageSide(progress: progress, back: true, target: model.face == .songs, direction: direction, style: style, size: size))
             }
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
             .ignoresSafeArea()
         }
-        // The keyboard's part is left out, since each face's own host keeps it.
+        // The keyboard's part is left out, since each face's own host keeps it. A view that reaches under the keyboard
+        // still counts the keyboard in its safe area, and the faces got it twice: the search bar rose by the height of
+        // the keyboard above it. A bottom inset taller than the home indicator's is the keyboard's, and the bottom
+        // inset from before it stays, so the player face doesn't move while the keyboard goes down during a turn.
         .background {
             Color.clear
                 .ignoresSafeArea(.keyboard)
-                .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { insets = $0 }
+                .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { new in
+                    keyboardUp = new.bottom > 40
+                    insets = EdgeInsets(top: new.top, leading: new.leading, bottom: keyboardUp ? insets.bottom : new.bottom,
+                                        trailing: new.trailing)
+                }
         }
         .animation(style.animation, value: model.face)
         .onChange(of: model.face) {
@@ -86,9 +95,11 @@ struct RootView: View {
     /// touches, but its modifiers stop at the face's hosting controller: the face that turned away kept its buttons, a
     /// little smaller and lower behind the other face, where the UI tests and VoiceOver still found them. Inside the
     /// host, the same modifiers reach every view of the face.
-    private func face(_ content: some View, turnPage: TurnPageAction, shown: Bool) -> some View {
+    /// While the keyboard is up, its part of the safe area starts at the bottom of the screen and covers the home
+    /// indicator's, so the songs face leaves the bottom inset out.
+    private func face(_ content: some View, turnPage: TurnPageAction, shown: Bool, keyboard: Bool = false) -> some View {
         content
-            .safeAreaPadding(insets)
+            .safeAreaPadding(keyboard ? EdgeInsets(top: insets.top, leading: insets.leading, bottom: 0, trailing: insets.trailing) : insets)
             .environment(model)
             .environment(\.turnPage, turnPage)
             .testAnimationsOff()
