@@ -3389,9 +3389,14 @@
     /** The room that the closed dock takes at the bottom of the screen, which the record stays above. */
     function measureDock() {
         if (!open || dockOpen > 0) return;
+        const song = $("song");
+        // While the dock slides closed, it is still taller than when closed. Measured then, it padded the record by the
+        // height of the half closed dock, and the record shrank and grew back as the dock closed. The end of the slide
+        // measures it again.
+        if (parseFloat(getComputedStyle(song).getPropertyValue("--open")) > 0.001) return;
         // The dock floats above the bottom edge, so the room it takes runs from its top to the bottom of the view.
-        const room = $("song").getBoundingClientRect().bottom - $("dock").getBoundingClientRect().top;
-        $("song").style.setProperty("--dock-room", `${Math.ceil(room)}px`);
+        const room = song.getBoundingClientRect().bottom - $("dock").getBoundingClientRect().top;
+        song.style.setProperty("--dock-room", `${Math.ceil(room)}px`);
     }
 
     /** The handle opens the dock with a tap, or follows a finger and settles open or closed. */
@@ -4804,6 +4809,9 @@
         measureDock();
         drawTranscribeArt();
     }).observe($("dock"));
+    $("song").addEventListener("transitionend", (event) => {
+        if (event.target === $("song") && event.propertyName === "--open") measureDock();
+    });
 
     // The song view's symbols are fetched while the home view shows, so that its icons are there when a song opens.
     for (const name of [...STEMS.map((s) => s.symbol), "chevron.left", "chevron.right", "play.fill", "pause.fill", "macbook", "iphone", "music.note", "minus", "plus", "gobackward.5", "goforward.5", "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.up", "arrow.counterclockwise", "mic.fill", "stop.fill", "trash", ...KINDS.map((k) => k.symbol)]) {
