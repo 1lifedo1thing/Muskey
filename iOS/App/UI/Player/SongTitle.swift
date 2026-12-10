@@ -18,6 +18,9 @@ struct SongTitle: View {
     @ScaledMetric(relativeTo: .footnote) private var barArtist: CGFloat = 13
     /// How far the finger moved the title.
     @State private var dragged: CGFloat = 0
+    /// The title springs back after a slide that was too short. The page turn drops every `withAnimation` inside a face
+    /// (RootView), so the spring is an animation on the title's offset, on only while it springs back.
+    @State private var springing = false
     @State private var width: CGFloat = 400
 
     /// The longest smear on each side of the title, in points.
@@ -41,6 +44,7 @@ struct SongTitle: View {
             .modifier(FlightEffect(pose: pose, reach: Self.smear))
         }
         .offset(x: dragged)
+        .animation(springing ? .spring(duration: 0.35, bounce: 0) : nil, value: dragged)
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .contentShape(Rectangle())
@@ -76,6 +80,7 @@ struct SongTitle: View {
             .onChanged { value in
                 guard abs(value.translation.width) > abs(value.translation.height) else { return }
                 let dx = value.translation.width
+                springing = false
                 // On the last song there is no next one, so the title gives only a little to the left.
                 dragged = dx < 0 && !model.player.hasNext ? dx * 0.25 : dx
             }
@@ -84,7 +89,8 @@ struct SongTitle: View {
                 let horizontal = abs(value.translation.width) > abs(value.translation.height)
                 let forward = dx < 0
                 guard horizontal, abs(dx) > 60 || abs(value.translation.width) > 50, !forward || model.player.hasNext else {
-                    withAnimation(.spring(duration: 0.35, bounce: 0)) { dragged = 0 }
+                    springing = true
+                    dragged = 0
                     return
                 }
                 Haptics.tap()

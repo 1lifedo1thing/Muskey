@@ -23,6 +23,10 @@ struct RecordView: View {
     @State private var skip: SkipFlash?
     /// How far a finger slid the record sideways.
     @State private var dragged: CGFloat = 0
+    /// The record springs back after a slide that was too short, and counts its springs so that only the last one
+    /// lowers it under the ring again.
+    @State private var springing = false
+    @State private var springs = 0
 
     /// The longest smear on each side of the record, in points.
     private var smear: CGFloat { size * 0.4 }
@@ -87,11 +91,12 @@ struct RecordView: View {
             // a UIKit view anyway.
             .modifier(FlightEffect(pose: pose, reach: smear))
             .offset(x: dragged)
+            .animation(springing ? .spring(duration: 0.35, bounce: 0) : nil, value: dragged)
         }
         .frame(width: size, height: size)
         .overlay {
             if let skip {
-                SkipGlyph(forward: skip.forward, size: size)
+                SkipGlyph(ui: ui, forward: skip.forward, size: size)
                     .id(skip.id)
                     .offset(x: (skip.forward ? 1 : -1) * size * 0.3)
             }
@@ -160,8 +165,27 @@ struct RecordView: View {
     /// The record follows a finger that slides it sideways. On the last song there is no next one, so it gives only
     /// a little to the left.
     private func follow(_ dx: CGFloat) {
+        if springing {
+            springing = false
+            springs += 1
+        }
         if !ui.recordRaised { ui.recordRaised = true }
         dragged = dx < 0 && !model.player.hasNext ? dx * 0.25 : dx
+    }
+
+    /// The page turn drops every `withAnimation` inside a face (RootView), so the spring is an animation on the record's
+    /// offset, on only while it springs back.
+    private func springBack() {
+        springs += 1
+        let mine = springs
+        springing = true
+        dragged = 0
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard springs == mine else { return }
+            springing = false
+            ui.recordRaised = false
+        }
     }
 
     /// Far or fast enough, a slide sideways skips and the record flies off from where the finger left it, in the same
@@ -170,7 +194,7 @@ struct RecordView: View {
         let player = model.player
         let forward = (abs(dx) > 40 ? dx : speed) < 0
         guard player.song != nil, abs(dx) > 40 || abs(speed) > 400, !forward || player.hasNext else {
-            withAnimation(.spring(duration: 0.35, bounce: 0)) { dragged = 0 } completion: { ui.recordRaised = false }
+            springBack()
             return
         }
         Haptics.tap()
@@ -561,6 +585,7 @@ private struct SkipFlash: Equatable {
 
 /// The previous or next glyph, shown at full strength the moment the second tap presses, then fading out.
 private struct SkipGlyph: View {
+    let ui: PlayerUI
     let forward: Bool
     let size: CGFloat
     @State private var gone = false
@@ -574,13 +599,21 @@ private struct SkipGlyph: View {
             .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
             .scaleEffect(gone ? 1.12 : 1)
             .opacity(gone ? 0 : 1)
+            // The page turn drops every `withAnimation` inside a face (RootView): a fade started with one in onAppear
+            // hid the glyph before it was ever drawn. The fade is an animation on the glyph instead, started by a task.
+            .animation(.easeOut(duration: 0.4), value: gone)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-            // A delayed animation started in onAppear changed the opacity at once, so the glyph never showed. The fade
-            // waits in a task instead.
             .task {
                 try? await Task.sleep(for: .milliseconds(300))
-                withAnimation(.easeOut(duration: 0.4)) { gone = true }
+                // Opening the next song keeps the main thread busy for a few frames, and a fade that ran through them
+                // would jump to its end. So the glyph waits until the next song's record is drawn coming in, for a
+                // second at most.
+                for _ in 0 ..< 40 {
+                    guard let flight = ui.flight, flight.clock.elapsed < SkipFlight.leaving + 0.05 else { break }
+                    try? await Task.sleep(for: .milliseconds(25))
+                }
+                gone = true
             }
     }
 }
