@@ -154,8 +154,9 @@ $(BUILD)/obj/player: Player/*.swift
 	swiftc -O -target $(TARGET) Player/*.swift -o $@
 
 # The `muskey` command line tool, which talks to the running app over its message port. Shared/ holds the requests,
-# which the app compiles too.
-$(BUILD)/obj/muskey: CLI/*.swift Shared/*.swift
+# which the app compiles too. It is built as muskey-cli because the app's binary is obj/Muskey, and a Mac disk that
+# ignores case takes obj/muskey for the same file: the app overwrote the tool, and `muskey` started a second Muskey.
+$(BUILD)/obj/muskey-cli: CLI/*.swift Shared/*.swift
 	@mkdir -p $(@D)
 	swiftc -O -target $(TARGET) CLI/*.swift Shared/*.swift -o $@
 
@@ -183,7 +184,7 @@ $(APP_BIN): $(DEV_FLAGS) $(FEEDBACK_KEY_SWIFT) Sources/*.swift Shared/*.swift So
 		-o $@
 
 $(BUNDLE): $(APP_BIN) $(DEV_FLAGS) Web/* Info.plist Muskey.entitlements \
-		$(BUILD)/obj/$(HELPER) $(BUILD)/obj/player $(BUILD)/obj/muskey Player/Info.plist $(BUILD)/obj/Assets.car $(SPARKLE) $(SENTRY)
+		$(BUILD)/obj/$(HELPER) $(BUILD)/obj/player $(BUILD)/obj/muskey-cli Player/Info.plist $(BUILD)/obj/Assets.car $(SPARKLE) $(SENTRY)
 	rm -rf $@ $(APP_DSYM)
 	mkdir -p $@/Contents/MacOS $@/Contents/Helpers $@/Contents/Frameworks $@/Contents/Resources
 	cp $(APP_BIN) $@/Contents/MacOS/$(APP)
@@ -208,7 +209,7 @@ $(BUNDLE): $(APP_BIN) $(DEV_FLAGS) Web/* Info.plist Muskey.entitlements \
 		$(SENTRY_FRAMEWORK)/Versions/A/Headers $(SENTRY_FRAMEWORK)/Versions/A/PrivateHeaders $(SENTRY_FRAMEWORK)/Versions/A/Modules
 	$(SIGN) $(SENTRY_FRAMEWORK)
 	cp $(BUILD)/obj/$(HELPER) $@/Contents/Helpers/
-	cp $(BUILD)/obj/muskey $@/Contents/Helpers/muskey
+	cp $(BUILD)/obj/muskey-cli $@/Contents/Helpers/muskey
 	$(SIGN) --identifier com.lowtechguys.Muskey.cli $@/Contents/Helpers/muskey
 	$(SIGN) --identifier com.apple.controlcenter.Muskey $@/Contents/Helpers/$(HELPER)
 	mkdir -p "$(PLAYER_APP)/Contents/MacOS" "$(PLAYER_APP)/Contents/Resources"
