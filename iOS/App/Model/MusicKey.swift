@@ -33,6 +33,13 @@ struct MusicKey: Hashable, Codable, Sendable {
     /// The relative major or minor.
     var relative: MusicKey { minor ? MusicKey(tonic: tonic + 3, minor: false) : MusicKey(tonic: tonic - 3, minor: true) }
 
+    /// The shift from this key to `target`, from −6 to +5 semitones, as the Mac's Keep Key moves a song: to the target
+    /// itself in the same mode, or to its relative key in the other mode, so A major goes to E♭ major for C minor.
+    func shift(to target: MusicKey) -> Int {
+        let goal = target.minor == minor ? target : target.relative
+        return ((goal.tonic - tonic + 6) % 12 + 12) % 12 - 6
+    }
+
     /// Short name: "E", "F#m", "B♭". Flats for the keys whose signature has flats, as the Mac's notation spells them.
     var shortName: String {
         let useFlats = minor ? [2, 7, 0, 5, 10].contains(tonic) : [5, 10, 3, 8, 1].contains(tonic)

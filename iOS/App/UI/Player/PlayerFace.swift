@@ -167,29 +167,81 @@ struct KeyChangeRow: View {
                 .transition(.scale.combined(with: .opacity))
             }
             if let key = player.originalKey, changed || large {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    KeyNameText(key: key, size: large ? 18 : 13, weight: .bold)
-                    if changed {
-                        Text("→")
-                        KeyNameText(key: KeySpelling.heard(key, shift: player.semitones, relative: ui.relative), size: large ? 18 : 13, weight: .bold)
-                        if player.semitones != 0 {
-                            ShiftChip(semitones: player.semitones, large: large)
-                        }
-                    }
+                keyPill(key, changed: changed, player: player)
+            }
+            // Under the record only: between Key down and Key up under the lyrics there is no room for it.
+            if !large, player.canKeepKey {
+                KeepToggle(title: "Keep key", isOn: player.keepKey, waiting: player.keyPending) {
+                    player.toggleKeepKey()
+                    Haptics.tick()
                 }
-                .font(Theme.font(large ? 18 : 13, .bold))
-                .foregroundStyle(changed ? Theme.honeyText : Theme.ink)
-                // Between Key down and Key up the row is narrow; the pill keeps its width and never truncates.
-                .fixedSize()
-                .padding(.horizontal, large ? 18 : 9)
-                .frame(height: large ? 44 : 24)
-                .background(changed ? Theme.honeyTint : Theme.fill, in: .capsule)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("keyPill")
+                .accessibilityIdentifier("keepKey")
+                .transition(.opacity)
             }
         }
         .frame(minHeight: 28)
         .animation(.snappy(duration: 0.2), value: changed)
+        .animation(.snappy(duration: 0.2), value: player.canKeepKey)
+    }
+
+    private func keyPill(_ key: MusicKey, changed: Bool, player: Player) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            KeyNameText(key: key, size: large ? 18 : 13, weight: .bold)
+            if changed {
+                Text("→")
+                KeyNameText(key: KeySpelling.heard(key, shift: player.semitones, relative: ui.relative), size: large ? 18 : 13, weight: .bold)
+                if player.semitones != 0 {
+                    ShiftChip(semitones: player.semitones, large: large)
+                }
+            }
+        }
+        .font(Theme.font(large ? 18 : 13, .bold))
+        .foregroundStyle(changed ? Theme.honeyText : Theme.ink)
+        // Between Key down and Key up the row is narrow; the pill keeps its width and never truncates.
+        .fixedSize()
+        .padding(.horizontal, large ? 18 : 9)
+        .frame(height: large ? 44 : 24)
+        .background(changed ? Theme.honeyTint : Theme.fill, in: .capsule)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("keyPill")
+    }
+}
+
+/// Keep Key, Keep Tempo and Keep Instruments: a capsule with a lock, red while the next songs get the change. `waiting`
+/// shows a spinner while a new song waits for its key to be found.
+struct KeepToggle: View {
+    let title: String
+    let isOn: Bool
+    var waiting = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if waiting {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(Theme.redText)
+                } else {
+                    Image(systemName: isOn ? "lock.fill" : "lock.open")
+                        .font(.system(size: 10, weight: .bold))
+                }
+                Text(title)
+                    .font(Theme.font(13, .bold))
+            }
+            .foregroundStyle(isOn ? Theme.redText : Theme.muted)
+            .fixedSize()
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(isOn ? Theme.redTint : Theme.fill, in: .capsule)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+            .padding(.vertical, -10)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityAddTraits(.isToggle)
     }
 }
 

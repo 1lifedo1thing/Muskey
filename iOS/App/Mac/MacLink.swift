@@ -994,7 +994,8 @@ final class MacLink: MacService {
         if case .mac = song.source {
             guard let entry = await entry(of: song) else { throw Failure.gone }
             expected = entry.id
-            let job: MacWire.Job = try await post("/api/play", ["song": entry.id], mac: mac)
+            // The iPhone sets the key, tempo and instruments of the song, so the Mac's kept ones leave it alone.
+            let job: MacWire.Job = try await post("/api/play", ["song": entry.id, "ownChanges": true], mac: mac)
             if let error = job.error { throw Failure.mac(error) }
             try await waitForSong(entry.id, job: job.job, mac: mac)
         } else {
@@ -1035,8 +1036,11 @@ final class MacLink: MacService {
     }
 
     private func take(_ state: MacWire.State) {
+        // The key only once the Mac plays the song that the iPhone streams and has stopped listening, since it names the
+        // last song's key for a moment after a change.
+        let key = streaming?.song != nil && state.song == streaming?.song && state.listening == false ? state.key : nil
         playback = MacPlayback(song: state.song, title: state.title, playing: state.playing, position: state.position, duration: state.duration,
-                               speed: state.speed, shift: state.shift, separating: state.separating, at: Date())
+                               speed: state.speed, shift: state.shift, separating: state.separating, key: key, at: Date())
         if let volumes = state.stemVolumes {
             sentVolumes = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, Float(volumes[$0.name.lowercased()] ?? 1)) })
         }

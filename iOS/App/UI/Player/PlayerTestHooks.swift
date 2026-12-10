@@ -5,7 +5,7 @@ import UIKit
 /// `--mock`, so a real launch never reads them.
 ///
 ///     --title=below|cover|top|grooves   --page-turn=slide|tilt|zoom|flip   --seek=40   --shift=2   --relatives   --suggest=3   --loop=10-20
-///     --repeat   --speed=0.9   --mute=vocals,drums   --solo=vocals   --volume=bass:0.8   --paused   --hot
+///     --repeat   --speed=0.9   --mute=vocals,drums   --solo=vocals   --volume=bass:0.8   --paused   --hot   --keep=key,tempo,instruments
 ///     --share=0.6   --share-failed   --tracks   --flip=0.4   --activity=copying|failed   --notes   --transcribing=0.4
 ///     --transcribe-failed=model|separation|copy|download|error   --transcribe-separating=0.4   --skip-buttons=seconds|songs
 ///     --zoom=3   --loop-start=10   --wave-style=matrix   --wave-fps   --lyrics-unavailable   --lyrics-full   --pinch=1.2   --no-cover   --dock
@@ -55,6 +55,11 @@ enum PlayerTestHooks {
             if parts.count == 2, let stem = stem(named: String(parts[0])), let volume = Float(parts[1]) { player.setVolume(volume, of: stem) }
         }
         if let stem = value("solo").flatMap(stem(named:)) { player.solo(stem) }
+        // `--keep=key,tempo,instruments` turns those keep toggles on, after the changes above.
+        let keeps = value("keep")?.split(separator: ",") ?? []
+        if keeps.contains("key") { player.toggleKeepKey() }
+        if keeps.contains("tempo") { player.toggleKeepTempo() }
+        if keeps.contains("instruments") { player.toggleKeepInstruments() }
         if flag("paused"), player.isPlaying { player.togglePlay() }
         if flag("hot") { ui.hot = true }
         if let share = value("share").flatMap(Double.init) {

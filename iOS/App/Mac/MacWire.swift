@@ -187,6 +187,8 @@ enum MacWire {
         var artist: String?
         var app: String?
         var playing: Bool
+        /// Muskey listens for the key now. Missing on older Macs.
+        var listening: Bool?
         var key: String?
         var shift: Int
         var bpm: Double?
@@ -256,6 +258,8 @@ struct MacPlayback: Equatable, Sendable {
     var shift: Int
     /// How far the Mac separated the song, while it separates it.
     var separating: Double? = nil
+    /// The key that the Mac found for the song that the iPhone streams, once it isn't listening anymore.
+    var key: String? = nil
     /// When the Mac answered.
     var at: Date
 

@@ -162,12 +162,15 @@ extension AppModel {
     }
 
     /// The song started on the Mac: the iPhone's changes for it go there, or the Mac's own key and tempo come over when
-    /// the iPhone remembers nothing for the song.
+    /// the iPhone remembers nothing for the song. The iPhone's kept key, tempo and instruments win over the Mac's, and
+    /// the Mac's own Keep toggles leave the song alone (`ownChanges` on `/api/play`), so no change applies twice.
     func startedOnMac(_ song: Song, remembered: SongMemory?, on player: Player) async {
         if remembered == nil, let playback = macPlayback, playback.shift != 0 || abs(playback.speed - 1) > 0.001 {
             player.adoptRemote(semitones: playback.shift, speed: playback.speed)
         }
         await sendChanges(of: player)
+        // A song whose key isn't known waits for it to move to the kept key: a key change of 0 makes the Mac listen.
+        if player.keyPending { await mac?.send(.semitones(0)) }
         if player.streamOutput == .iPhone { player.engine.play() }
         if macPlayback?.playing == false { await mac?.send(.play) }
     }

@@ -396,6 +396,19 @@ final class Player {
     /// only the number shown, never the tempo that plays.
     private(set) var bpmScale: Double = 1
     private(set) var volumes: [Stem: Float] = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, 1) })
+    /// Keep Key: the key that every next song is moved to, from the key heard when it was turned on and from every
+    /// change of the key after that. Nil while Keep Key is off.
+    private(set) var keptKey: MusicKey?
+    /// Keep Tempo: the speed that every next song plays at. Nil while Keep Tempo is off.
+    private(set) var keptSpeed: Double?
+    /// Keep Instruments: the volumes that every next song plays with. Nil while Keep Instruments is off.
+    private(set) var keptVolumes: [Stem: Float]?
+    /// The song that plays waits for its key, which moves it to the kept key once it is known.
+    private(set) var keyPending = false
+    /// What the song that plays got from Keep Key, Keep Tempo and Keep Instruments rather than from a person. Its memory
+    /// keeps what it had for these, so a kept change is never saved as the song's own.
+    @ObservationIgnored private var fromKeep: Set<KeptChange> = []
+    enum KeptChange { case key, tempo, instruments }
     private(set) var stemsState: StemsState = .none
     /// How far a Mac got with separating the song's instruments for the iPhone, from 0 to 1, while the iPhone has no
     /// stems of its own. It shows as `stemsState`'s progress.
@@ -471,6 +484,7 @@ final class Player {
         speed = remembered.speed
         bpmScale = remembered.bpmScale ?? 1
         volumes = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, remembered.volumes[$0.rawValue] ?? 1) })
+        applyKept(to: song)
         do {
             try await model?.open(song, on: self)
         } catch {
@@ -493,10 +507,67 @@ final class Player {
         refresh()
     }
 
-    /// The Mac's key and tempo for a song that the iPhone has no changes for.
+    /// The Mac's key and tempo for a song that the iPhone has no changes for. A kept key or tempo wins over the Mac's.
     func adoptRemote(semitones: Int, speed: Double) {
-        self.semitones = max(-12, min(12, semitones))
-        self.speed = (max(0.5, min(1.5, speed)) * 100).rounded() / 100
+        if keptKey == nil { self.semitones = max(-12, min(12, semitones)) }
+        if keptSpeed == nil { self.speed = (max(0.5, min(1.5, speed)) * 100).rounded() / 100 }
+    }
+
+    // MARK: Keep
+
+    var keepKey: Bool { keptKey != nil }
+    var keepTempo: Bool { keptSpeed != nil }
+    var keepInstruments: Bool { keptVolumes != nil }
+    /// Keep Key needs the key that plays, which a song has once its key is known.
+    var canKeepKey: Bool { keptKey != nil || shiftedKey != nil }
+
+    /// Keep Key on the key row: the next songs are moved to the key that plays now.
+    func toggleKeepKey() {
+        if keptKey != nil {
+            keptKey = nil
+            keyPending = false
+        } else {
+            keptKey = shiftedKey
+        }
+    }
+
+    /// Keep Tempo in the Tempo section: the next songs play at the tempo that plays now.
+    func toggleKeepTempo() { keptSpeed = keptSpeed == nil ? speed : nil }
+
+    /// Keep Instruments in the Instruments section: the next songs play with the instruments as they play now.
+    func toggleKeepInstruments() { keptVolumes = keptVolumes == nil ? volumes : nil }
+
+    /// The kept key, tempo and instruments for a song that starts: they win over the song's memory, which keeps what it
+    /// had. A song whose key isn't known yet plays in its own key until its key is found.
+    private func applyKept(to song: Song) {
+        fromKeep = []
+        keyPending = false
+        if let keptSpeed {
+            speed = keptSpeed
+            fromKeep.insert(.tempo)
+        }
+        if let keptVolumes {
+            volumes = keptVolumes
+            fromKeep.insert(.instruments)
+        }
+        if let keptKey {
+            fromKeep.insert(.key)
+            if let key = song.key.flatMap(MusicKey.init) {
+                semitones = key.shift(to: keptKey)
+            } else {
+                semitones = 0
+                keyPending = true
+            }
+        }
+    }
+
+    /// The key of the song that plays was found, by the analysis or by the Mac that plays it: a song that waits for it
+    /// moves to the kept key.
+    func keyFound(_ key: MusicKey) {
+        guard keyPending, let keptKey else { return }
+        keyPending = false
+        semitones = key.shift(to: keptKey)
+        if streaming { model?.sendToMac(.semitones(semitones)) } else { engine.setSemitones(Double(semitones)) }
     }
 
     /// Retry on the activity pill. A song whose Mac doesn't answer asks the Mac first, which the play itself doesn't,
@@ -525,7 +596,11 @@ final class Player {
     func setStreaming(_ streaming: Bool) { self.streaming = streaming }
     func setDuration(_ duration: TimeInterval) { self.duration = duration }
     /// The song that plays got a key or a tempo from the analyzer.
-    func songChanged(_ song: Song) { if self.song?.id == song.id { self.song = song } }
+    func songChanged(_ song: Song) {
+        guard self.song?.id == song.id else { return }
+        self.song = song
+        if let key = song.key.flatMap(MusicKey.init) { keyFound(key) }
+    }
 
     func togglePlay() {
         guard song != nil else { return }
@@ -660,6 +735,10 @@ final class Player {
     func setSemitones(_ value: Int) {
         semitones = max(-12, min(12, value))
         if streaming { model?.sendToMac(.semitones(semitones)) } else { engine.setSemitones(Double(semitones)) }
+        // A change of the key while Keep Key is on is the key that the next songs get.
+        keyPending = false
+        fromKeep.remove(.key)
+        if keptKey != nil, let heard = shiftedKey { keptKey = heard }
         remember()
     }
 
@@ -678,6 +757,8 @@ final class Player {
     func setSpeed(_ value: Double) {
         speed = (max(0.5, min(1.5, value)) * 100).rounded() / 100
         if streaming { model?.sendToMac(.speed(speed)) } else { engine.setSpeed(speed) }
+        fromKeep.remove(.tempo)
+        if keptSpeed != nil { keptSpeed = speed }
         remember()
     }
 
@@ -685,7 +766,14 @@ final class Player {
         if stemsState == .none, !streaming { separateStems() }
         volumes[stem] = max(0, min(1.5, volume))
         if streaming { model?.sendToMac(.volumes(volumes)) } else { engine.setStemVolumes(volumes) }
+        instrumentsChanged()
         remember()
+    }
+
+    /// A change of the instruments while Keep Instruments is on is the one that the next songs get.
+    private func instrumentsChanged() {
+        fromKeep.remove(.instruments)
+        if keptVolumes != nil { keptVolumes = volumes }
     }
 
     var vocalsOff: Bool { (volumes[.vocals] ?? 1) < 0.01 }
@@ -724,6 +812,7 @@ final class Player {
     func playAllInstruments() {
         for s in Stem.allCases { volumes[s] = 1 }
         if streaming { model?.sendToMac(.volumes(volumes)) } else { engine.setStemVolumes(volumes) }
+        instrumentsChanged()
         remember()
     }
 
@@ -738,6 +827,7 @@ final class Player {
         if stemsState == .none, !streaming { separateStems() }
         for s in Stem.allCases { volumes[s] = alone ? 1 : (s == stem ? max(volumes[s] ?? 1, 1) : 0) }
         if streaming { model?.sendToMac(.volumes(volumes)) } else { engine.setStemVolumes(volumes) }
+        instrumentsChanged()
         remember()
     }
 
@@ -768,8 +858,12 @@ final class Player {
 
     private func remember() {
         guard let song else { return }
-        let memo = SongMemory(semitones: semitones, speed: speed,
-                              volumes: Dictionary(uniqueKeysWithValues: volumes.map { ($0.key.rawValue, $0.value) }),
+        // What the song only got from Keep stays out of its memory, which keeps what it had for it.
+        let saved = memory[song] ?? SongMemory()
+        let memo = SongMemory(semitones: fromKeep.contains(.key) ? saved.semitones : semitones,
+                              speed: fromKeep.contains(.tempo) ? saved.speed : speed,
+                              volumes: fromKeep.contains(.instruments) ? saved.volumes
+                                  : Dictionary(uniqueKeysWithValues: volumes.map { ($0.key.rawValue, $0.value) }),
                               bpmScale: bpmScale == 1 ? nil : bpmScale)
         saveTask?.cancel()
         saveTask = Task { [memory, weak self] in
@@ -922,6 +1016,8 @@ final class Player {
         }
         // The Mac separates the song that it plays, after a tap on Vocals.
         if streaming, let separating = model?.macPlayback?.separating { stemsState = .separating(progress: separating) }
+        // The Mac found the key of the song that waits for the kept key.
+        if streaming, keyPending, let key = model?.macPlayback?.key.flatMap(MusicKey.init) { keyFound(key) }
         // A Mac that separates, also after the iPhone failed and the retry went to the Mac.
         if let macStems {
             switch stemsState {

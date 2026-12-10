@@ -19,6 +19,12 @@ struct TempoSection: View {
         VStack(spacing: 8) {
             HStack {
                 SectionLabel(text: "Tempo")
+                KeepToggle(title: "Keep", isOn: player.keepTempo) {
+                    player.toggleKeepTempo()
+                    Haptics.tick()
+                }
+                .accessibilityLabel("Keep tempo")
+                .accessibilityIdentifier("keepTempo")
                 Spacer()
                 HStack(spacing: 8) {
                     if abs(speed - 1) > 0.001 {
