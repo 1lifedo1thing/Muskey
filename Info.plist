@@ -66,7 +66,7 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Alin Panaitiu</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Muskey looks up the network names of this Mac for the web remote, and connects to a Whisper server on your network when one is set.</string>
+	<string>Muskey looks up the network names of this Mac for the web remote, lets Muskey on iPhone find this Mac, and connects to a Whisper server on your network when one is set.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Muskey records from the microphone to find the key of the music that plays in the room, and keeps the recording so it can be played back.</string>
 	<key>SUEnableAutomaticChecks</key>
