@@ -85,7 +85,9 @@ struct RootView: View {
         .animation(style.animation, value: model.face)
         .overlay(alignment: .topTrailing) { TurnMeterProbe() }
         .onChange(of: model.face) { _, face in
-            TurnMeter.shared.begin(duration: style.duration)
+            TurnFrameRate.shared.hold(for: style.duration + 0.15)
+            TurnMeter.shared.begin(duration: style.duration, to: face == .player ? "player"
+                : model.settings.albumView.cabinet(for: model.settings.songsAlbums) ? "cabinet" : "grid")
             // Turned back before the last turn settled: the face that leaves is still on screen.
             if settled == face { settled = nil }
             settle?.cancel()

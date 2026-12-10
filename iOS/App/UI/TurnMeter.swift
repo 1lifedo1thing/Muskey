@@ -35,12 +35,15 @@ final class TurnMeter {
     @ObservationIgnored private var ticks: [Double] = []
     @ObservationIgnored private var lastTick: CFTimeInterval = 0
     @ObservationIgnored private var clock: CADisplayLink?
+    @ObservationIgnored private var target = ""
     /// Named events, such as a layout of a face's host, with their times: the summary counts them during the turn and
     /// in the half second before it, while nothing turned.
     @ObservationIgnored private var events: [(name: String, at: CFTimeInterval)] = []
 
-    /// A turn starts and lasts about `duration` seconds.
-    func begin(duration: Double) {
+    /// A turn starts and lasts about `duration` seconds. `to` names the face that it turns to, and for the songs face
+    /// the view that it shows (the vinyl cabinet or the grid), which the summary starts with.
+    func begin(duration: Double, to: String = "") {
+        target = to
         end?.cancel()
         if let interval { Self.signposter.endInterval("Turn", interval) }
         interval = Self.signposter.beginAnimationInterval("Turn", id: Self.signposter.makeSignpostID())
@@ -128,8 +131,8 @@ final class TurnMeter {
         let first = (steps.first! - started) * 1000
         let start = head.map { String(format: "%.0f@%.3f", $0.ms, $0.progress) }.joined(separator: ",")
         let frames = ticks.map { String(format: "%.0f", $0) }.joined(separator: ",")
-        summary = String(format: "steps=%d|rate=%.0f|mean=%.1f|max=%.1f|missed=%d|first=%.0f|late=%@|head=%@|ticks=%@|%@|fps=%d",
-                         steps.count, rate, mean, gaps.max() ?? 0, late.count, first, where_, start, frames,
+        summary = String(format: "to=%@|steps=%d|rate=%.0f|mean=%.1f|max=%.1f|missed=%d|first=%.0f|late=%@|head=%@|ticks=%@|%@|fps=%d",
+                         target, steps.count, rate, mean, gaps.max() ?? 0, late.count, first, where_, start, frames,
                          eventCounts(until: CACurrentMediaTime()), fps)
         // Notice, since the system keeps notices in its log store and drops info lines. Standard error isn't buffered,
         // so a console sees each line as soon as the turn ends. The file in Caches can be copied off an iPhone after the
