@@ -122,7 +122,11 @@ final class SongsHelpTests: SongsFaceTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["Repeat song on or off"].firstMatch.exists)
         shot("help-gestures-player")
         app.segmentedControls["gestures-face"].buttons["Songs"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["Riffle through the albums"].firstMatch.appears(within: 2))
+        // The vinyl cabinet's lines come after the grid's, below the first screen.
+        let riffle = app.descendants(matching: .any)["Riffle through the albums"].firstMatch
+        var swipes = 0
+        while !riffle.exists, swipes < 4 { app.swipeUp(velocity: .slow); swipes += 1 }
+        XCTAssertTrue(riffle.appears(within: 2))
         shot("help-gestures-songs")
     }
 }

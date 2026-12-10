@@ -1778,7 +1778,9 @@ final class SongsSettingsTests: SongsFaceTestCase {
             XCTAssertTrue(header.exists, "no \(label) section")
         }
         shot("settings-bottom")
-        app.swipeDown(velocity: .fast)
+        // Settings is longer than one fast swipe, so the Macs section can still be out of sight after one.
+        var swipes = 0
+        while !app.staticTexts["Connected"].exists, swipes < 4 { app.swipeDown(velocity: .fast); swipes += 1 }
         XCTAssertTrue(app.staticTexts["Connected"].exists)
         XCTAssertTrue(app.staticTexts["Not reachable"].exists)
     }
