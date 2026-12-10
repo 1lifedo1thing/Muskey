@@ -1672,7 +1672,8 @@
     function skipSong(forward, speed = 0) {
         const action = { action: forward ? "next" : "previous" };
         if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-            for (const part of flyingParts()) springBack(part.element);
+            // The record, the title and the ring go back from where a slide left them, with the slide's blur and fade.
+            slideBack(currentX($("cover-wrap")));
             return transport(action);
         }
         const way = forward ? -1 : 1;

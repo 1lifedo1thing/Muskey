@@ -92,15 +92,18 @@ struct SongTitle: View {
                 ui.dragChanged(value.translation.width, of: model)
             }
             .onEnded { value in
-                guard ui.drag.x == 0 else {
+                // Decided from where the finger ended, as a swipe down can drift sideways in its first points and
+                // start a slide.
+                let horizontal = abs(value.translation.width) > abs(value.translation.height)
+                if horizontal, ui.drag.x != 0 {
                     ui.dragEnded(of: model, speed: value.velocity.width)
                     return
                 }
+                ui.springBack()
                 // Under the lyrics, a swipe up or down on the title sends them away and brings the record back, as one
                 // from the credit above it does. The lines scroll with a swipe up or down on them.
                 let dy = value.translation.height
-                if abs(dy) > abs(value.translation.width), model.discFace == .lyrics,
-                   abs(dy) > 40 || abs(value.predictedEndTranslation.height) > 100 {
+                if !horizontal, model.discFace == .lyrics, abs(dy) > 40 || abs(value.predictedEndTranslation.height) > 100 {
                     ui.showDiscFace(.record, of: model)
                 }
             }
