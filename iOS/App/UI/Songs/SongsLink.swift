@@ -283,7 +283,9 @@ private struct SongsLinkListHeader: View {
         let failed = job?.failed == true
         let album = state.addingAlbum?.url == url ? state.addingAlbum : nil
         let albumFailed = album?.failed == true
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
+            // The title has the whole width of the row beside the cover, so a long name breaks between words. The
+            // buttons go on their own row under it, lined up with the title.
             HStack(spacing: 12) {
                 SongsLinkCover(address: details.cover, size: 64, radius: 12)
                 VStack(alignment: .leading, spacing: 4) {
@@ -291,6 +293,7 @@ private struct SongsLinkListHeader: View {
                         .font(Theme.font(17, .bold))
                         .foregroundStyle(failed || albumFailed ? Theme.failedText : Theme.ink)
                         .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     if failed {
                         Pill(text: SongsFailure.downloadFailed.text, tint: Theme.redTint, textColor: Theme.redText)
                             .accessibilityIdentifier("link-failure")
@@ -305,25 +308,14 @@ private struct SongsLinkListHeader: View {
                     }
                     Pill(text: count).accessibilityIdentifier("link-count")
                 }
-                Spacer(minLength: 6)
-                VStack(alignment: .trailing, spacing: 8) {
-                    HStack(spacing: 8) {
-                        if failed {
-                            SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { state.playAll(details, from: url) }
-                            SongsDismissButton { state.playingAll = nil }
-                        } else if let progress = job?.progress {
-                            SongsLinkProgress(progress: progress)
-                        } else {
-                            SongsCapsuleButton(title: "Play all", systemImage: "play.fill", tint: Theme.honeyTint, textColor: Theme.honeyText) {
-                                state.playAll(details, from: url)
-                            }
-                            .disabled(!(details.entries ?? []).contains(where: state.canPlay))
-                            .accessibilityIdentifier("link-play-all")
-                        }
-                    }
-                    albumControl(album)
-                }
+                Spacer(minLength: 0)
             }
+            // Side by side when they fit, one under the other with larger text.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons(job: job, failed: failed, album: album) }
+                VStack(alignment: .leading, spacing: 8) { buttons(job: job, failed: failed, album: album) }
+            }
+            .padding(.leading, 76)
             // A Mac without a synced folder keeps the album in its Downloads folder, which the iPhone doesn't get. The
             // pill goes under the whole row, lined up with the title, so the Mac's name fits on one line.
             if let album, album.added, album.status?.synced == false {
@@ -336,6 +328,25 @@ private struct SongsLinkListHeader: View {
         .listRowBackground(SongsLinkFill(progress: job?.progress, failed: failed || albumFailed))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("link-list")
+    }
+
+    /// Play all, or its progress, or Retry and an ✕ after it failed; then the control for adding the album.
+    @ViewBuilder private func buttons(job: LinkJob?, failed: Bool, album: AlbumAdding?) -> some View {
+        HStack(spacing: 8) {
+            if failed {
+                SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { state.playAll(details, from: url) }
+                SongsDismissButton { state.playingAll = nil }
+            } else if let progress = job?.progress {
+                SongsLinkProgress(progress: progress)
+            } else {
+                SongsCapsuleButton(title: "Play all", systemImage: "play.fill", tint: Theme.honeyTint, textColor: Theme.honeyText) {
+                    state.playAll(details, from: url)
+                }
+                .disabled(!(details.entries ?? []).contains(where: state.canPlay))
+                .accessibilityIdentifier("link-play-all")
+            }
+        }
+        albumControl(album)
     }
 
     /// Add Album, then `3 of 12` while the songs download, then Added. A failure gives Retry, which adds the songs
