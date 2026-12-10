@@ -93,13 +93,32 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         waitFor { self.value("record").isEmpty }
     }
 
-    // UI tests list the elements of the face that turned away too, so a turned page shows as a record that no touch
-    // reaches any more.
-    func testSlideDownOnRecordTurnsThePage() {
+    /// A slide down brings the lyrics onto the disc, and the page stays where it is: UI tests list the elements of a
+    /// face that turned away too, so a turned page shows as a Songs button that no touch reaches any more.
+    func testSlideDownOnRecordShowsLyricsAndSwipeBringsRecordBack() {
         launch()
-        drag(element("record"), by: CGVector(dx: 0, dy: 260))
-        waitFor { !self.element("record").isHittable }
+        drag(element("record"), by: CGVector(dx: 0, dy: 200))
+        XCTAssertTrue(element("lyrics").appears(within: 3))
+        XCTAssertTrue(element("songsButton").isHittable)
         XCTAssertFalse(element("tracks").exists)
+        element("lyrics").swipeRight()
+        XCTAssertTrue(element("record").appears(within: 3))
+        XCTAssertTrue(element("title").label.contains("Paper Lanterns"))
+    }
+
+    /// The record follows a finger that slides it sideways: released towards the left, it plays the next song, and
+    /// released towards the right, the previous one.
+    func testSlideSidewaysOnRecordChangesSong() {
+        launch()
+        let title = element("title")
+        waitFor { title.label.contains("Paper Lanterns") }
+        drag(element("record"), by: CGVector(dx: -150, dy: 0))
+        waitFor { title.label.contains("Salt and Cedar") }
+        XCTAssertFalse(element("lyrics").exists)
+        XCTAssertEqual(element("record").label, "Pause")
+        drag(element("record"), by: CGVector(dx: 150, dy: 0))
+        waitFor { title.label.contains("Paper Lanterns") }
+        XCTAssertTrue(element("songsButton").isHittable)
     }
 
     func testSlideUpOnRecordShowsTracksAndSwipeBringsRecordBack() {
@@ -155,14 +174,6 @@ final class PlayerRecordTests: PlayerFaceTestCase {
             from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
             waitFor { !self.element("record").isHittable }
         }
-    }
-
-    func testSwipeOnRecordShowsLyricsAndBack() {
-        launch()
-        element("record").swipeLeft()
-        XCTAssertTrue(element("lyrics").appears(within: 3))
-        element("lyrics").swipeRight()
-        XCTAssertTrue(element("record").appears(within: 3))
     }
 }
 
@@ -364,7 +375,7 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
         waitFor { self.elapsed() < 20 }
     }
 
-    func testSwipeOnRecordClosesFullScreenLyricsForNextTime() {
+    func testClosedFullScreenLyricsComeBackOnTheDisc() {
         launch("--scenario=lyrics", "--lyrics-full")
         XCTAssertTrue(element("lyricsFull").appears(within: 4))
         element("closeLyrics").tap()
@@ -372,7 +383,7 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
         XCTAssertTrue(lyrics.appears(within: 3))
         lyrics.swipeRight()
         XCTAssertTrue(element("record").appears(within: 3))
-        element("record").swipeLeft()
+        drag(element("record"), by: CGVector(dx: 0, dy: 200))
         XCTAssertTrue(element("lyrics").appears(within: 3))
         XCTAssertFalse(element("lyricsFull").exists)
     }
@@ -558,7 +569,7 @@ final class PlayerDockTests: PlayerFaceTestCase {
     func testLyricsTurnSkipButtonsToSongs() {
         launch()
         XCTAssertTrue(app.staticTexts["Paper Lanterns"].appears(within: 4))
-        element("record").swipeLeft()
+        drag(element("record"), by: CGVector(dx: 0, dy: 200))
         XCTAssertTrue(element("lyrics").appears(within: 3))
         XCTAssertTrue(element("forward30").appears(within: 3))
         Thread.sleep(forTimeInterval: 0.6)
