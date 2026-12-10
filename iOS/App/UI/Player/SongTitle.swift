@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// The title and the artist below the record or in the top row. The title follows a finger that slides it sideways.
-/// Released towards the left, it plays the next song, and released towards the right, the previous one. The title
-/// then flies off that way and smears into a blur at the edge of the screen, and the next song's title comes in from
-/// the other side and settles (`SkipFlight`). Released after a short slide, it springs back. The title on the
-/// cover and along the grooves is drawn by the record.
+/// The title and the artist below the record or in the top row. The title and the record follow a finger that slides
+/// either of them sideways, and they smear and fade as they near the edge of the face (`SkipDrag`). Released towards
+/// the left, they play the next song, and released towards the right, the previous one. They then fly off that way,
+/// and the next song's title comes in from the other side and settles (`SkipFlight`). Released after a short slide,
+/// or on the way back towards the middle, they spring back. The title on the cover and along the grooves is drawn by
+/// the record.
 struct SongTitle: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
@@ -16,11 +17,6 @@ struct SongTitle: View {
     @ScaledMetric(relativeTo: .body) private var lyricsArtist: CGFloat = 14
     @ScaledMetric(relativeTo: .headline) private var barSize: CGFloat = 16
     @ScaledMetric(relativeTo: .footnote) private var barArtist: CGFloat = 13
-    /// How far the finger moved the title.
-    @State private var dragged: CGFloat = 0
-    /// The title springs back after a slide that was too short. The spring is an animation on the title's offset, on
-    /// only while it springs back, so that the offset follows the finger without one while it drags.
-    @State private var springing = false
     @State private var width: CGFloat = 400
 
     /// The longest smear on each side of the title, in points.
@@ -29,7 +25,9 @@ struct SongTitle: View {
     var body: some View {
         let song = model.player.song
         let flight = ui.flight
-        TimelineView(.animation(paused: flight == nil)) { context in
+        let drag = ui.drag
+        let reach = ui.reach
+        TimelineView(.animation(paused: flight == nil && drag.back == nil)) { context in
             let pose = flight?.pose(of: .title, at: context.date, distance: width * 0.6, smear: Self.smear) ?? .rest
             // While it leaves, the title keeps the song that it showed, which already changed.
             let leaving = pose.leaving ? flight : nil
@@ -42,9 +40,8 @@ struct SongTitle: View {
             }
             .animation(flight == nil ? .snappy(duration: 0.3) : nil, value: song?.id)
             .modifier(FlightEffect(pose: pose, reach: Self.smear))
+            .modifier(FlightEffect(pose: slid(drag, at: context.date, reach: reach), reach: Self.smear))
         }
-        .offset(x: dragged)
-        .animation(springing ? .spring(duration: 0.25, bounce: 0) : nil, value: dragged)
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .contentShape(Rectangle())
@@ -80,37 +77,32 @@ struct SongTitle: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
 
+    /// Where the shared slide puts the title, which the record shares (`SkipDrag`).
+    private func slid(_ drag: SkipDrag, at date: Date, reach: CGFloat) -> FlightPose {
+        guard drag.active else { return .rest }
+        let x = drag.x(at: date)
+        return SkipDrag.pose(x: x, fade: SkipDrag.fade(x: x, reach: reach), smear: Self.smear)
+    }
+
     private var swipe: some Gesture {
         // A short start distance, so that the title moves with the finger almost from the moment it moves.
         DragGesture(minimumDistance: 10)
             .onChanged { value in
-                guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                let dx = value.translation.width
-                springing = false
-                // On the last song there is no next one, so the title gives only a little to the left.
-                dragged = dx < 0 && !model.player.hasNext ? dx * 0.25 : dx
+                guard abs(value.translation.width) > abs(value.translation.height) || ui.drag.x != 0 else { return }
+                ui.dragChanged(value.translation.width, of: model)
             }
             .onEnded { value in
-                let dx = value.predictedEndTranslation.width
-                let horizontal = abs(value.translation.width) > abs(value.translation.height)
-                let forward = dx < 0
-                guard horizontal, abs(dx) > 60 || abs(value.translation.width) > 50, !forward || model.player.hasNext else {
-                    springing = true
-                    dragged = 0
-                    // Under the lyrics, a swipe up or down on the title sends them away and brings the record back, as
-                    // one from the credit above it does. The lines scroll with a swipe up or down on them.
-                    let dy = value.translation.height
-                    if !horizontal, model.discFace == .lyrics, abs(dy) > 40 || abs(value.predictedEndTranslation.height) > 100 {
-                        ui.showDiscFace(.record, of: model)
-                    }
+                guard ui.drag.x == 0 else {
+                    ui.dragEnded(of: model, speed: value.velocity.width)
                     return
                 }
-                Haptics.tap()
-                // The flight starts where the finger left the title, in the same update that takes the drag away, and
-                // as fast as the finger was moving the way of the skip.
-                let speed = value.velocity.width
-                ui.skip(forward: forward, of: model, titleFrom: dragged, speed: max(0, forward ? -speed : speed))
-                dragged = 0
+                // Under the lyrics, a swipe up or down on the title sends them away and brings the record back, as one
+                // from the credit above it does. The lines scroll with a swipe up or down on them.
+                let dy = value.translation.height
+                if abs(dy) > abs(value.translation.width), model.discFace == .lyrics,
+                   abs(dy) > 40 || abs(value.predictedEndTranslation.height) > 100 {
+                    ui.showDiscFace(.record, of: model)
+                }
             }
     }
 }

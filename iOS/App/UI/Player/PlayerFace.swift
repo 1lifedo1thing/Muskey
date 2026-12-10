@@ -54,6 +54,8 @@ struct PlayerFace: View {
             .coordinateSpace(name: "face")
         }
         .background(Theme.background.ignoresSafeArea())
+        // A title or a record that a finger slides is gone once its middle reaches the edge of the face.
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { ui.reach = $0 / 2 }
         // The title and the dock's controls stay more than 16 points from each side, so a swipe that starts there never
         // also skips a song or drags a control.
         .edgePageTurns(enabled: true, band: 16)

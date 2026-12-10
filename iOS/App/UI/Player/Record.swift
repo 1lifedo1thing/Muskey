@@ -10,10 +10,10 @@ import UIKit
 /// the label in the middle it starts the song over calmly. A long press turns Repeat song on or off.
 ///
 /// A slide down brings the lyrics down onto the disc and a slide up turns the disc over to the songs of the album. The
-/// record follows a finger that slides it sideways. Released towards the left, it plays the next song, and released
-/// towards the right, the previous one, as the title does. The record then flies off that way, smearing into a blur at
-/// the edge of the screen, and the next song's record comes in from the other side and settles (`SkipFlight`).
-/// A skip with a double tap flies the same way.
+/// record and the title follow a finger that slides either of them sideways, smearing and fading as they near the edge
+/// of the face, while the ring shrinks (`SkipDrag`). Released towards the left, they play the next song, and released
+/// towards the right, the previous one. They then fly off that way, and the next song's record and title come in from
+/// the other side and settle (`SkipFlight`). A skip with a double tap flies the same way.
 struct RecordView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -23,12 +23,6 @@ struct RecordView: View {
     let size: CGFloat
     /// The previous or next glyph that a double tap shows on its side of the record.
     @State private var skip: SkipFlash?
-    /// How far a finger slid the record sideways.
-    @State private var dragged: CGFloat = 0
-    /// The record springs back after a slide that was too short, and counts its springs so that only the last one
-    /// lowers it under the ring again.
-    @State private var springing = false
-    @State private var springs = 0
 
     /// The longest smear on each side of the record, in points.
     private var smear: CGFloat { size * 0.4 }
@@ -39,10 +33,12 @@ struct RecordView: View {
         let onCover = place == .cover
         let label = size * (place == .grooves ? 0.44 : 0.54)
         let flight = ui.flight
+        let drag = ui.drag
+        let reach = ui.reach
         // Turned over to the tracks, or under the songs face, the record isn't seen, so it stops redrawing until it shows
         // again. Its angle comes from the time, so it shows where it would have turned to.
         let moving = model.discFace != .tracks && !covered
-            && ((player.isPlaying && !reduceMotion) || ui.spin.backspinning(at: .now) || flight != nil)
+            && ((player.isPlaying && !reduceMotion) || ui.spin.backspinning(at: .now) || flight != nil || drag.back != nil)
         TimelineView(.animation(paused: !moving)) { context in
             let angle = ui.spin.angle(at: context.date)
             let rewinding = ui.spin.backspinning(at: context.date)
@@ -93,8 +89,7 @@ struct RecordView: View {
             // Only what SwiftUI draws moves and flies: the touches below stay in place, and a layer effect can't draw
             // a UIKit view anyway.
             .modifier(FlightEffect(pose: pose, reach: smear))
-            .offset(x: dragged)
-            .animation(springing ? .spring(duration: 0.25, bounce: 0) : nil, value: dragged)
+            .modifier(FlightEffect(pose: slid(drag, at: context.date, reach: reach), reach: smear))
         }
         .frame(width: size, height: size)
         .overlay {
@@ -143,8 +138,8 @@ struct RecordView: View {
                 slide: { down in
                     if down { ui.showDiscFace(.lyrics, of: model) } else { ui.showTracks(true, of: model) }
                 },
-                drag: { follow($0) },
-                release: { released(at: $0, speed: $1) },
+                drag: { ui.dragChanged($0, of: model) },
+                release: { _, speed in ui.dragEnded(of: model, speed: speed) },
                 hot: { down in
                     withAnimation(.easeOut(duration: 0.2)) { ui.hot = down }
                 }
@@ -165,46 +160,11 @@ struct RecordView: View {
         .accessibilityAction(named: "Previous song") { Task { await player.previous() } }
     }
 
-    /// The record follows a finger that slides it sideways. On the last song there is no next one, so it gives only
-    /// a little to the left.
-    private func follow(_ dx: CGFloat) {
-        if springing {
-            springing = false
-            springs += 1
-        }
-        if !ui.recordRaised { ui.recordRaised = true }
-        dragged = dx < 0 && !model.player.hasNext ? dx * 0.25 : dx
-    }
-
-    /// The spring is an animation on the record's offset, on only while it springs back, so that the offset follows the
-    /// finger without one while it drags.
-    private func springBack() {
-        springs += 1
-        let mine = springs
-        springing = true
-        dragged = 0
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(400))
-            guard springs == mine else { return }
-            springing = false
-            ui.recordRaised = false
-        }
-    }
-
-    /// Far or fast enough, a slide sideways skips and the record flies off from where the finger left it, in the same
-    /// update that takes the drag away. Otherwise the record springs back.
-    private func released(at dx: CGFloat, speed: CGFloat) {
-        let player = model.player
-        let forward = (abs(dx) > 40 ? dx : speed) < 0
-        guard player.song != nil, abs(dx) > 40 || abs(speed) > 400, !forward || player.hasNext else {
-            springBack()
-            return
-        }
-        Haptics.tap()
-        // Only a finger still moving the way of the skip carries its speed into the flight.
-        ui.skip(forward: forward, of: model, recordFrom: dragged, speed: max(0, forward ? -speed : speed))
-        dragged = 0
-        ui.recordRaised = false
+    /// Where the shared slide puts the record, which the title shares (`SkipDrag`).
+    private func slid(_ drag: SkipDrag, at date: Date, reach: CGFloat) -> FlightPose {
+        guard drag.active else { return .rest }
+        let x = drag.x(at: date)
+        return SkipDrag.pose(x: x, fade: SkipDrag.fade(x: x, reach: reach), smear: smear)
     }
 
     private func labelState(rewinding: Bool) -> RecordLabel.State {

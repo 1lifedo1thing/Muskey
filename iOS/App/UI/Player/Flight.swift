@@ -30,6 +30,11 @@ struct SkipFlight: Equatable {
     let recordFrom: CGFloat
     /// How fast the finger moved the way of the skip when it lifted, in points per second: 0 for a double tap.
     let speed: CGFloat
+    /// How far towards the edge the finger had slid them when it lifted (`SkipDrag.fade`), and the ring as the slide
+    /// left it, so that the flight goes on from the smear, the fade and the ring that the finger made: 0 and `.rest`
+    /// for a double tap.
+    var fade: Double = 0
+    var ringFrom: RingPose = .rest
     /// The skip before this one, while its song was still coming in, and how far into it this one started, so that
     /// this one leaves from where that song was.
     let before: [SkipFlight]
@@ -71,7 +76,8 @@ struct SkipFlight: Equatable {
     /// The same flight without the one before it.
     var alone: SkipFlight {
         SkipFlight(id: id, way: way, clock: clock, title: title, artist: artist, cover: cover, key: key, shift: shift,
-                   titleFrom: titleFrom, recordFrom: recordFrom, speed: speed, before: [], beforeAt: 0)
+                   titleFrom: titleFrom, recordFrom: recordFrom, speed: speed, fade: fade, ringFrom: ringFrom,
+                   before: [], beforeAt: 0)
     }
 
     /// Where the title or the record is at `date`: `distance` is how far it goes before it vanishes, and `smear` is
@@ -92,7 +98,10 @@ struct SkipFlight: Equatable {
             let along = start * u + (1 - start) * u * u
             // The smear follows the speed of each moment, so a flick smears from the first frame.
             let pace = (start + 2 * (1 - start) * u) / (2 - start)
-            return FlightPose(x: from + way * distance * along, smear: smear * pace * min(1, u * 6), opacity: 1 - pow(u, 2.4), leaving: true)
+            // After a slide, it goes on from the smear and the fade that the slide left it with.
+            let slid = SkipDrag.pose(x: from, fade: fade, smear: smear)
+            return FlightPose(x: from + way * distance * along, smear: max(slid.smear * (1 - u), smear * pace * min(1, u * 6)),
+                              opacity: slid.opacity * (1 - pow(u, 2.4)), leaving: true)
         }
         // The next one starts out about as fast as the old one left and slows down the closer it gets. Its smear fades
         // faster than the distance, as a motion blur would that follows the speed of each frame.
@@ -108,7 +117,7 @@ struct SkipFlight: Equatable {
     }
 
     private func ringPose(after t: TimeInterval) -> RingPose {
-        let from = before.first.map { $0.ringPose(after: beforeAt) } ?? .rest
+        let from = (before.first.map { $0.ringPose(after: beforeAt) } ?? .rest).combined(with: ringFrom)
         if t < ringLeaving {
             let u = max(0, t / ringLeaving)
             // The inner edge closes in, slowly at first and faster as the record speeds away, and the line that is left
@@ -190,6 +199,49 @@ struct RingPose {
     var leaving = false
 
     static let rest = RingPose()
+
+    /// Two poses at once, such as a slide that starts while the last skip's ring still turns into place.
+    func combined(with other: RingPose) -> RingPose {
+        RingPose(collapse: max(collapse, other.collapse), rotation: rotation + other.rotation,
+                 opacity: opacity * other.opacity, leaving: leaving || other.leaving)
+    }
+}
+
+/// A finger that slides the title or the record sideways. Both follow it together, and the ring of keys goes with
+/// them. The further the finger is from where it started, against the distance from the middle of the face to its
+/// edge (`reach`), the more the title and the record smear and fade, and the more the ring shrinks towards its outer
+/// edge, as they do in a skip. At the edge they are gone. Moving the finger back undoes all of it, and a slide that
+/// doesn't skip springs back to the middle without a bounce.
+struct SkipDrag {
+    /// How far the finger moved them, in points.
+    var x: CGFloat = 0
+    /// After a slide that didn't skip: where they spring back from, and when.
+    var back: (from: CGFloat, at: Date)?
+
+    var active: Bool { x != 0 || back != nil }
+
+    /// How fast they spring back: a critically damped spring with this rate per second.
+    private static let returnRate: Double = 20
+
+    func x(at date: Date) -> CGFloat {
+        guard let back else { return x }
+        let k = Self.returnRate * max(0, date.timeIntervalSince(back.at))
+        return back.from * CGFloat((1 + k) * exp(-k))
+    }
+
+    /// How far along the way to the edge `x` is, from 0 in the middle to 1 at the edge.
+    static func fade(x: CGFloat, reach: CGFloat) -> Double { min(1, Double(abs(x) / max(reach, 1))) }
+
+    static func pose(x: CGFloat, fade p: Double, smear: CGFloat) -> FlightPose {
+        // The smear builds up late, so the record and the title stay sharp while the finger is near the middle.
+        FlightPose(x: x, smear: smear * 0.8 * CGFloat(p * p), opacity: 1 - p * p)
+    }
+
+    static func ringPose(x: CGFloat, reach: CGFloat) -> RingPose {
+        let p = fade(x: x, reach: reach)
+        return RingPose(collapse: p * p * (3 - 2 * p), rotation: (x < 0 ? -40 : 40) * p * p,
+                        opacity: 1 - pow(max(0, (p - 0.55) / 0.45), 1.5))
+    }
 }
 
 /// Draws a view at a pose of its flight, smeared sideways by MotionBlur.metal. `reach` is the longest smear: the view

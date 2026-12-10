@@ -13,6 +13,7 @@ import UIKit
 ///     --lyrics-writing=0.4 (-1 before the progress is known)   --lyrics-write-failed   --mock-write (MockLyrics writes every song by ear)
 ///     --long-lyrics (the mock lyrics three times over)   --zoom-hold=0.5 (the zoom between the disc and the full screen
 ///     lyrics held part of the way, with --scenario=lyrics)   --zoom-demo (zooms in and out twice, for a recording)
+///     --slide-hold=-120 (the title and the record held where a finger slid them, in points)
 @MainActor
 enum PlayerTestHooks {
     private static let arguments = ProcessInfo.processInfo.arguments
@@ -106,6 +107,11 @@ enum PlayerTestHooks {
         if flag("lyrics-full") {
             model.discFace = .lyrics
             ui.lyricsFull = true
+        }
+        if let slide = value("slide-hold").flatMap(Double.init) {
+            // After the face has laid out, so that the fade is worked out against its width.
+            try? await Task.sleep(for: .milliseconds(300))
+            ui.drag = SkipDrag(x: slide)
         }
         if let hold = value("zoom-hold").flatMap(Double.init) {
             model.discFace = .lyrics

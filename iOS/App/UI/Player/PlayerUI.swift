@@ -27,8 +27,16 @@ final class PlayerUI {
     var glow: (vivid: Color, average: Color)?
     /// The last skip made with a swipe or a double tap, while its title and record are still on their way.
     var flight: SkipFlight?
+    /// A finger slides the title or the record sideways, and both follow it (`SkipDrag`).
+    var drag = SkipDrag()
+    /// The distance from the middle of the player face to its edge, where a title and a record that a finger slides
+    /// have faded away.
+    @ObservationIgnored var reach: CGFloat = 200
+    /// A slide past this part of `reach` skips when the finger lifts, unless the finger is on its way back.
+    static let skipFade = 0.3
+    @ObservationIgnored private var armed = false
     /// A finger slides the record sideways, or it springs back after one, so it is drawn over the ring.
-    var recordRaised = false
+    var recordRaised: Bool { drag.active }
     @ObservationIgnored private var flights = 0
     /// The lyrics fill the room of the disc in a rectangle, without the ring, after a pinch out on the lyrics face.
     var lyricsFull = false
@@ -76,11 +84,58 @@ final class PlayerUI {
 
     // MARK: Skips
 
+    /// The title and the record follow a finger that slides either of them sideways. On the last song there is no next
+    /// one, so they give only a little to the left. A tick marks the point past which the slide skips, both ways.
+    func dragChanged(_ dx: CGFloat, of model: AppModel) {
+        let x = dx < 0 && !model.player.hasNext ? dx * 0.25 : dx
+        drag = SkipDrag(x: x)
+        let arm = SkipDrag.fade(x: x, reach: reach) > Self.skipFade && (x > 0 || model.player.hasNext)
+        if arm != armed {
+            armed = arm
+            Haptics.tick()
+        }
+    }
+
+    /// Far enough, or flicked fast the way of the skip, a slide skips and the title and the record fly on from where the
+    /// finger left them. A finger on its way back towards the middle cancels the skip, and they spring back.
+    /// `speed` is the finger's sideways speed when it lifted, in points per second.
+    func dragEnded(of model: AppModel, speed: CGFloat) {
+        let x = drag.x
+        let forward = x < 0
+        let towards = forward ? -speed : speed
+        let fade = SkipDrag.fade(x: x, reach: reach)
+        let felt = armed
+        armed = false
+        guard model.player.song != nil, !forward || model.player.hasNext, abs(x) > 8,
+              (fade > Self.skipFade && towards > -300) || towards > 600
+        else {
+            springBack()
+            return
+        }
+        // A flick that skips before the tick gets its tap now.
+        if !felt { Haptics.tap() }
+        skip(forward: forward, of: model, titleFrom: x, recordFrom: x, speed: max(0, towards), fade: fade)
+        drag = SkipDrag()
+    }
+
+    /// The title and the record spring back to the middle without a bounce.
+    func springBack() {
+        armed = false
+        guard drag.x != 0 else { return }
+        let back = (from: drag.x, at: Date.now)
+        drag = SkipDrag(x: 0, back: back)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            if drag.back?.at == back.at { drag = SkipDrag() }
+        }
+    }
+
     /// Plays the next or the previous song after a swipe or a double tap, and sends the title and the record flying
     /// (see `SkipFlight`). `titleFrom` and `recordFrom` are where the finger left them. Next on the last song does
     /// nothing, so the caller springs back what it dragged.
     /// `speed` is how fast the finger moved the way of the skip when it lifted, in points per second.
-    func skip(forward: Bool, of model: AppModel, titleFrom: CGFloat = 0, recordFrom: CGFloat = 0, speed: CGFloat = 0) {
+    func skip(forward: Bool, of model: AppModel, titleFrom: CGFloat = 0, recordFrom: CGFloat = 0, speed: CGFloat = 0,
+              fade: Double = 0) {
         let player = model.player
         guard let song = player.song, !forward || player.hasNext else { return }
         if !UIAccessibility.isReduceMotionEnabled {
@@ -90,7 +145,8 @@ final class PlayerUI {
             let flight = SkipFlight(
                 id: flights, way: forward ? -1 : 1, clock: FlightClock(leaving: SkipFlight.leaving(speed: speed)),
                 title: song.title, artist: song.artist, cover: cover, key: player.originalKey, shift: player.semitones,
-                titleFrom: titleFrom, recordFrom: recordFrom, speed: speed,
+                titleFrom: titleFrom, recordFrom: recordFrom, speed: speed, fade: fade,
+                ringFrom: fade > 0 ? SkipDrag.ringPose(x: recordFrom, reach: reach) : .rest,
                 before: before.map { [$0.alone] } ?? [], beforeAt: before?.clock.elapsed ?? 0
             )
             self.flight = flight

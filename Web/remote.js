@@ -1511,10 +1511,11 @@
     // MARK: Skips
 
     /**
-     * Makes `element` follow a finger that slides it sideways, as the record and the title of the iPhone app do. When
-     * the finger lifts far or fast enough, it plays the next song towards the left and the previous one towards the
-     * right, and otherwise the element springs back. A slide that starts up or down is left to the page. `started` is
-     * told when a slide starts, so that the record can take back the tap that its press began.
+     * Makes the record, the title and the ring follow a finger that slides `element` sideways, as the iPhone app does
+     * (see `slideTo`). When the finger lifts past a third of the way to the edge, or flicks fast the way of the skip, it
+     * plays the next song towards the left and the previous one towards the right. A finger on its way back towards the
+     * middle cancels the skip, and everything springs back. A slide that starts up or down is left to the page.
+     * `started` is told when a slide starts, so that the record can take back the tap that its press began.
      */
     function slideSideways(element, started) {
         let finger = null;
@@ -1536,34 +1537,113 @@
                 finger.sliding = true;
                 element.setPointerCapture?.(event.pointerId);
                 // A record or a title that is still coming in stops where it is and follows the finger from there.
-                flying.get(element)?.cancel();
-                flying.delete(element);
+                for (const part of flyingParts()) {
+                    flying.get(part.element)?.cancel();
+                    flying.delete(part.element);
+                }
+                slideReturn?.cancel();
                 started?.();
             }
             finger.moves.push({ x: event.clientX, at: event.timeStamp });
             if (finger.moves.length > 12) finger.moves.shift();
             // On the last song there is no next one, so the slide gives only a little towards the left.
             finger.dx = dx < 0 && state?.hasNext === false ? dx * 0.25 : dx;
-            element.style.translate = `${finger.dx}px 0`;
+            slideTo(finger.dx);
+            // A short buzz marks the point past which the slide skips, both ways.
+            const armed = slideFade(finger.dx) > SKIP_FADE && (finger.dx > 0 || state?.hasNext !== false);
+            if (armed !== finger.armed) {
+                finger.armed = armed;
+                navigator.vibrate?.(8);
+            }
         });
         const lift = (event, cancelled) => {
             if (!finger || event.pointerId !== finger.id) return;
-            const { sliding, moves, dx } = finger;
+            const { sliding, moves, dx, armed } = finger;
             finger = null;
             if (!sliding) return;
             // The speed over the last tenth of a second, which is 0 when the finger rested before it lifted.
             const recent = moves.filter((move) => event.timeStamp - move.at < 100);
             const span = recent.length ? event.timeStamp - recent[0].at : 0;
             const speed = span > 0 ? ((event.clientX - recent[0].x) / span) * 1000 : 0;
-            const forward = (Math.abs(dx) > 40 ? dx : speed) < 0;
-            const far = Math.abs(dx) > 40 || Math.abs(speed) > 400;
-            if (cancelled || !state?.title || !far || (forward && state.hasNext === false)) return springBack(element);
-            navigator.vibrate?.(10);
+            const forward = dx < 0;
+            const towards = forward ? -speed : speed;
+            const skips = Math.abs(dx) > 8 && ((slideFade(dx) > SKIP_FADE && towards > -300) || towards > 600);
+            if (cancelled || !state?.title || !skips || (forward && state.hasNext === false)) return slideBack(dx);
+            // A flick that skips before the buzz gets its buzz now.
+            if (!armed) navigator.vibrate?.(10);
             // Only a finger still moving the way of the skip carries its speed into the flight.
-            skipSong(forward, Math.max(0, forward ? -speed : speed));
+            skipSong(forward, Math.max(0, towards));
         };
         element.addEventListener("pointerup", (event) => lift(event, false));
         element.addEventListener("pointercancel", (event) => lift(event, true));
+    }
+
+    /** How far a slide of `x` pixels took the record and the title towards the edge of the screen, from 0 in the middle
+     * to 1 at the edge, where they are gone. */
+    const slideFade = (x) => Math.min(1, Math.abs(x) / Math.max(1, innerWidth / 2));
+    /** A slide past this part of the way to the edge skips when the finger lifts. */
+    const SKIP_FADE = 0.3;
+    /** The animation that brings the record, the title and the ring back after a slide that didn't skip. */
+    let slideReturn = null;
+
+    /** The record, the title and the ring as a slide of `x` pixels leaves them. The record and the title move with the
+     * finger, and they blur, stretch and fade the closer they get to the edge. The blur builds up late, so they stay
+     * sharp near the middle. The ring shrinks towards its outer edge and turns a little the way the finger went, as it
+     * does in a skip. */
+    function slideFrames(x) {
+        const p = slideFade(x);
+        const smear = 0.8 * p * p;
+        const parts = flyingParts().map((part) => ({
+            element: part.element,
+            frame: { translate: `${x}px 0`, scale: `${1 + part.stretch * smear} 1`, filter: `blur(${part.blur * smear}px)`, opacity: 1 - p * p },
+        }));
+        const ring = ringFrame(p * p * (3 - 2 * p), (x < 0 ? -40 : 40) * p * p, 1 - Math.max(0, (p - 0.55) / 0.45) ** 1.5);
+        return { parts, ring };
+    }
+
+    /** Draws the record, the title and the ring where the finger slid them, with inline styles that a skip or the way
+     * back clears. */
+    function slideTo(x) {
+        const { parts, ring } = slideFrames(x);
+        for (const { element, frame } of parts) Object.assign(element.style, frame);
+        const labels = $("ring-labels");
+        labels.classList.add("ring-moving");
+        for (const [name, value] of Object.entries(ring)) labels.style.setProperty(name, String(value));
+    }
+
+    /** Takes away the inline styles that a slide left, on the record and the title, and on the ring. */
+    function clearSlide() {
+        for (const part of flyingParts()) {
+            for (const name of ["translate", "scale", "filter", "opacity"]) part.element.style.removeProperty(name);
+        }
+        const labels = $("ring-labels");
+        for (const name of ["--ring-inner", "--ring-fade", "rotate", "opacity"]) labels.style.removeProperty(name);
+        if (!ringMoving || ringMoving.playState !== "running") labels.classList.remove("ring-moving");
+    }
+
+    /** A slide that didn't skip: the record, the title and the ring go back to their places together, without a
+     * bounce, through the same poses as on the way out. */
+    function slideBack(from) {
+        clearSlide();
+        if (!from) return;
+        const steps = 12;
+        const poses = [];
+        for (let i = 0; i <= steps; i++) {
+            const u = i / steps;
+            // A critically damped spring, which ends close enough to the middle at this length.
+            const k = 6 * u;
+            poses.push(slideFrames(i === steps ? 0 : from * (1 + k) * Math.exp(-k)));
+        }
+        const animations = poses[0].parts.map((part, index) =>
+            part.element.animate(poses.map((pose) => pose.parts[index].frame), { duration: 350 }));
+        const labels = $("ring-labels");
+        labels.classList.add("ring-moving");
+        const ring = labels.animate(poses.map((pose) => pose.ring), { duration: 350 });
+        animations.forEach((animation, index) => fly(poses[0].parts[index].element, animation));
+        slideReturn = { cancel: () => { ring.cancel(); animations.forEach((animation) => animation.cancel()); } };
+        ring.finished.then(() => {
+            if (!ringMoving || ringMoving.playState !== "running") labels.classList.remove("ring-moving");
+        }, () => {});
     }
 
     /** A slide that wasn't far or fast enough: the element goes back to its place without a bounce. */
@@ -1601,11 +1681,17 @@
         flight = mine;
         for (const part of flyingParts()) {
             const shown = Number(getComputedStyle(part.element).opacity);
-            // A part that an earlier skip sent away stays away until this one lands.
-            if (shown < 0.05) continue;
             const from = currentX(part.element);
-            part.element.style.translate = "";
-            fly(part.element, flyOut(part, from, way, shown, leaving, speed));
+            for (const name of ["translate", "scale", "filter", "opacity"]) part.element.style.removeProperty(name);
+            // A part that an earlier skip sent away, or that a slide took all the way to the edge, stays away until
+            // this one lands.
+            if (shown < 0.05) {
+                fly(part.element, part.element.animate([{ opacity: 0 }], { duration: 1, fill: "forwards" }));
+                continue;
+            }
+            // After a slide, it goes on from the blur that the slide left.
+            const slid = 0.8 * slideFade(from) ** 2;
+            fly(part.element, flyOut(part, from, way, shown, leaving, speed, slid));
         }
         ringOut(way, leaving);
         setTimeout(async () => {
@@ -1674,7 +1760,7 @@
      * from there, always over the whole distance from where the finger left it. It blurs and stretches with the speed of
      * each moment, so a flick blurs from the first frame, and fades out at the edge. It stays away until the next song
      * lands. */
-    function flyOut(part, from, way, opacity, leaving, speed) {
+    function flyOut(part, from, way, opacity, leaving, speed, slid = 0) {
         // `start` is the first speed as a part of the average speed: along = start·u + (1 − start)·u² starts at that
         // speed and ends at 2 − start.
         const start = Math.min(1, (Math.max(speed, FLY_SLOWEST) * leaving) / 1000 / Math.max(1, part.distance));
@@ -1682,7 +1768,7 @@
         for (let i = 0; i <= 10; i++) {
             const u = i / 10;
             const along = start * u + (1 - start) * u * u;
-            const smear = ((start + 2 * (1 - start) * u) / (2 - start)) * Math.min(1, u * 6);
+            const smear = Math.max(slid * (1 - u), ((start + 2 * (1 - start) * u) / (2 - start)) * Math.min(1, u * 6));
             frames.push({
                 translate: `${from + way * part.distance * along}px 0`,
                 scale: `${1 + part.stretch * smear} 1`,
@@ -1754,6 +1840,8 @@
         ghost.removeAttribute("id");
         ghost.classList.add("ring-ghost", "ring-moving");
         ring.after(ghost);
+        // The ghost keeps the shrink that a slide left. The ring itself comes back whole with the next song.
+        for (const name of ["--ring-inner", "--ring-fade", "rotate", "opacity"]) ring.style.removeProperty(name);
         const frames = [];
         for (let i = 0; i <= 10; i++) {
             const u = i / 10;

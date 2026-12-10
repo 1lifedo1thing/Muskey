@@ -20,10 +20,15 @@ struct KeyRing: View {
     var body: some View {
         let player = model.player
         let flight = ui.flight
+        let slide = ui.drag
+        let reach = ui.reach
         // A skip shrinks the ring into a line at its outer edge and grows the next song's ring back from it
-        // (`SkipFlight.ringPose`). The timeline only runs during a skip.
-        TimelineView(.animation(paused: flight == nil)) { context in
-            let pose = flight?.ringPose(at: context.date) ?? .rest
+        // (`SkipFlight.ringPose`), and a slide of the record or the title shrinks it as far as the finger went
+        // (`SkipDrag`). The timeline only runs during a skip and while a slide springs back.
+        TimelineView(.animation(paused: flight == nil && slide.back == nil)) { context in
+            let slid: RingPose = slide.active ? SkipDrag.ringPose(x: slide.x(at: context.date), reach: reach) : RingPose.rest
+            let skipped: RingPose = flight?.ringPose(at: context.date) ?? RingPose.rest
+            let pose: RingPose = skipped.combined(with: slid)
             // While it shrinks away, the ring keeps the keys of the song that leaves, which already changed.
             let old = pose.leaving ? flight : nil
             let key = old.map(\.key) ?? player.originalKey

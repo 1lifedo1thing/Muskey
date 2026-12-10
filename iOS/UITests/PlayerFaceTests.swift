@@ -121,6 +121,21 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         XCTAssertTrue(element("songsButton").isHittable)
     }
 
+    /// The title and the record follow the same finger. A slow slide on the title that stops past a third of the way
+    /// to the edge skips when it lifts, and a short slide that stops springs back and keeps the song.
+    func testSlideOnTitleSkipsOnlyPastAThird() {
+        launch()
+        let title = element("title")
+        waitFor { title.label.contains("Paper Lanterns") }
+        let start = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -30, dy: 0)), withVelocity: .slow,
+                    thenHoldForDuration: 0.4)
+        XCTAssertFalse(poll(1.5) { !title.label.contains("Paper Lanterns") }, title.label)
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -110, dy: 0)), withVelocity: .slow,
+                    thenHoldForDuration: 0.4)
+        waitFor { title.label.contains("Salt and Cedar") }
+    }
+
     func testSlideUpOnRecordShowsTracksAndSwipeBringsRecordBack() {
         launch()
         drag(element("record"), by: CGVector(dx: 0, dy: -200))

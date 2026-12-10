@@ -833,6 +833,8 @@ html:not([data-song-title="below"]) .wheel { --disc: min(86cqw, calc(100cqh - 50
     mask-image: radial-gradient(circle closest-side, transparent var(--ring-inner), #000 calc(var(--ring-inner) + 0.3%));
 }
 .ring-moving .rs .text { opacity: calc(1 - var(--ring-fade) * 2.2); scale: calc(1 - 0.35 * var(--ring-fade)); }
+/* Safari draws a masked ring flat, which shows the back of each key card through its front. */
+.ring-moving .rs .face-back { visibility: hidden; }
 .rs { position: absolute; width: calc(82 * var(--u)); height: calc(48 * var(--u)); transform: translate(-50%, -50%) rotate(var(--turn)); transform-style: preserve-3d; }
 .rs .face { position: absolute; inset: 0; display: grid; place-items: center; backface-visibility: hidden; -webkit-backface-visibility: hidden; font-family: var(--font); font-weight: 650; font-size: calc(14 * var(--u)); line-height: 1; color: var(--muted); }
 .rs .face-back { transform: rotateX(180deg); }
