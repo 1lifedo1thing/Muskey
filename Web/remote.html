@@ -120,6 +120,7 @@
     <header class="song-top" id="top">
         <button class="glass-round" id="close" aria-label="Close song"><span class="icon" style="--symbol: url(/api/symbol/chevron.left)"></span></button>
         <div class="names in-bar" id="bar-names"><div class="song-title" id="bar-title"></div><div class="song-artist" id="bar-artist"></div></div>
+        <div class="gestures-hint" id="gestures-hint" hidden><button class="gestures-hint-open" id="gestures-hint-open"><span class="icon" style="--symbol: url(/api/symbol/hand.tap)"></span>Gestures</button><button class="gestures-hint-close" id="gestures-hint-close" aria-label="Dismiss"><span class="icon" style="--symbol: url(/api/symbol/xmark)"></span></button></div>
         <button class="glass-round" id="save" aria-label="Share" hidden><span class="icon" id="save-icon" style="--symbol: url(/api/symbol/square.and.arrow.up)"></span></button>
     </header>
     <div class="error-line" id="save-error" hidden></div>
@@ -142,6 +143,7 @@
                     <text class="gb"><textPath href="#groove-bottom" startOffset="50%" id="groove-artist"></textPath></text>
                 </svg>
                 <span class="source-badge" id="source-badge" hidden></span>
+                <span class="repeat-badge" aria-hidden="true"><span class="icon" style="--symbol: url(/api/symbol/repeat.1)"></span></span>
             </div>
             <div class="record-over" aria-hidden="true"><span class="skip-glyph" id="skip-glyph"><span class="icon"></span></span></div>
         </div>
@@ -181,6 +183,7 @@
                     </button>
                     <div class="error-line" id="notes-error" hidden></div>
                 </section>
+                <button class="dock-gestures" id="dock-gestures"><span class="icon" style="--symbol: url(/api/symbol/hand.tap)"></span>Gestures</button>
             </div>
         </div>
         <div class="error-line" id="song-error" hidden></div>
@@ -201,7 +204,7 @@
                 <span class="clock" id="mac-left">0:00</span>
             </div>
             <div class="transport-buttons">
-                <button class="round side" id="loop-button" aria-label="Start loop"><span class="icon" style="--symbol: url(/api/symbol/repeat)"></span></button>
+                <button class="round side" id="loop-button" aria-label="Start loop"><span class="icon" id="loop-icon" style="--symbol: url(/api/symbol/repeat)"></span></button>
                 <button class="round" id="mac-back" aria-label="Back 5 seconds"><span class="icon" id="back-icon" style="--symbol: url(/api/symbol/gobackward.5)"></span></button>
                 <button class="play" id="mac-play" aria-label="Play"><span class="icon" id="mac-play-icon" style="--symbol: url(/api/symbol/play.fill)"></span></button>
                 <button class="round" id="mac-forward" aria-label="Forward 5 seconds"><span class="icon" id="forward-icon" style="--symbol: url(/api/symbol/goforward.5)"></span></button>
@@ -240,6 +243,74 @@
             <button data-title="bar"><svg viewBox="0 0 120 84" aria-hidden="true"><circle cx="13" cy="10" r="4.5" class="tp-btn"/><circle cx="107" cy="10" r="4.5" class="tp-btn"/><rect x="40" y="5" width="40" height="5" rx="2.5" class="tp-title"/><rect x="48" y="13" width="24" height="3.5" rx="1.75" class="tp-artist"/><circle cx="60" cy="48" r="25" class="tp-ring"/><circle cx="60" cy="48" r="15.5" class="tp-disc"/><circle cx="60" cy="48" r="5.5" class="tp-label"/></svg><span>Top row</span></button>
             <button data-title="grooves"><svg viewBox="0 0 120 84" aria-hidden="true"><circle cx="13" cy="10" r="4.5" class="tp-btn"/><circle cx="107" cy="10" r="4.5" class="tp-btn"/><circle cx="60" cy="44" r="27" class="tp-ring"/><circle cx="60" cy="44" r="16.7" class="tp-disc"/><circle cx="60" cy="44" r="5.9" class="tp-label"/><path d="M48.5 42 A11.5 11.5 0 0 1 71.5 42" class="tp-arc"/><path d="M49.5 47 A10.5 10.5 0 0 0 70.5 47" class="tp-arc thin"/></svg><span>Grooves</span></button>
         </div>
+        <div class="settings-label">Skip buttons</div>
+        <div class="card padded">
+            <div class="sort skip-choice" id="skip-choice" role="group" aria-label="Skip buttons">
+                <button data-skip="seconds">5 seconds</button>
+                <button data-skip="songs">Songs</button>
+            </div>
+        </div>
+        <div class="settings-label">Help</div>
+        <div class="card">
+            <button class="row open-row" id="settings-gestures"><span class="icon" style="--symbol: url(/api/symbol/hand.tap)"></span><span class="grow label-text">Gestures</span><span class="icon chevron"></span></button>
+        </div>
+    </div>
+</div>
+
+<!-- Gestures: what the touches of the song view do, from Settings, from the open dock and from a pill in the song
+     view that shows on the first songs opened. -->
+<div class="settings" id="gestures" hidden>
+    <div class="settings-sheet" role="dialog" aria-label="Gestures">
+        <div class="settings-head">
+            <h2>Gestures</h2>
+            <button class="install-pill-close" id="gestures-close" aria-label="Close gestures"><span class="icon" style="--symbol: url(/api/symbol/xmark)"></span></button>
+        </div>
+        <div class="settings-label">Record</div>
+        <dl class="card gesture-list">
+            <div><dt>Play or pause</dt><dd>Tap</dd></div>
+            <div><dt>Next song</dt><dd>Slide left · Double tap right</dd></div>
+            <div><dt>Previous song</dt><dd>Slide right · Double tap left</dd></div>
+            <div><dt>From the start</dt><dd>Double tap middle</dd></div>
+            <div><dt>Repeat song</dt><dd>Hold</dd></div>
+        </dl>
+        <div class="settings-label">Title</div>
+        <dl class="card gesture-list">
+            <div><dt>Next song</dt><dd>Slide left</dd></div>
+            <div><dt>Previous song</dt><dd>Slide right</dd></div>
+        </dl>
+        <div class="settings-label">Key ring</div>
+        <dl class="card gesture-list">
+            <div><dt>Key</dt><dd>Tap</dd></div>
+            <div><dt>Major or minor</dt><dd>Flick up or down</dd></div>
+        </dl>
+        <div class="settings-label">Waveform</div>
+        <dl class="card gesture-list">
+            <div><dt>Position</dt><dd>Tap or slide</dd></div>
+            <div><dt>Loop</dt><dd>Hold, then slide</dd></div>
+            <div><dt>Zoom</dt><dd>Pinch</dd></div>
+            <div><dt>Loop start or end</dt><dd>Drag A or B</dd></div>
+            <div><dt>Fine loop start or end</dt><dd>Tap A or B, then ‹ ›</dd></div>
+        </dl>
+        <div class="settings-label">Dock</div>
+        <dl class="card gesture-list">
+            <div><dt>Open or close</dt><dd>Drag the top</dd></div>
+            <div><dt>Start, end or clear loop</dt><dd>Tap loop</dd></div>
+            <div><dt>Repeat song</dt><dd>Hold loop</dd></div>
+            <div><dt>Skip buttons</dt><dd>Swipe up or down</dd></div>
+        </dl>
+        <div class="settings-label">Tempo</div>
+        <dl class="card gesture-list">
+            <div><dt>Tempo</dt><dd>Slide sideways</dd></div>
+            <div><dt>Tempo 100%</dt><dd>Double tap</dd></div>
+            <div><dt>BPM doubled or halved</dt><dd>Swipe up or down</dd></div>
+        </dl>
+        <div class="settings-label">Instruments</div>
+        <dl class="card gesture-list">
+            <div><dt>Mute or play</dt><dd>Tap</dd></div>
+            <div><dt>Volume</dt><dd>Slide up or down</dd></div>
+            <div><dt>Solo</dt><dd>Hold</dd></div>
+            <div><dt>Volume 100%</dt><dd>Double tap</dd></div>
+        </dl>
     </div>
 </div>
 

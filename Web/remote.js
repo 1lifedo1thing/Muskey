@@ -684,7 +684,10 @@
         setDock(0, false);
         drawSong();
         drawAll();
-        if ($("song").hidden) leftAt = scrollY;
+        if ($("song").hidden) {
+            leftAt = scrollY;
+            offerGestures();
+        }
         show("song");
         if (history.state?.song !== true) history.pushState({ song: true }, "");
         measureDock();
@@ -1262,7 +1265,40 @@
             waitingTap = null;
             last = null;
         });
+        // A long press loops the whole song, or stops that loop, as it turns Repeat song on or off on the iPhone.
+        let hold = null;
+        let heldLong = false;
+        const letGo = () => {
+            clearTimeout(hold?.timer);
+            hold = null;
+        };
+        record.addEventListener("pointerdown", (event) => {
+            letGo();
+            heldLong = false;
+            if (!event.isPrimary || event.button > 0 || tookPress) return;
+            hold = { x: event.clientX, y: event.clientY };
+            hold.timer = setTimeout(() => {
+                hold = null;
+                if (slid) return;
+                heldLong = true;
+                up();
+                clearTimeout(waitingTap);
+                waitingTap = null;
+                last = null;
+                navigator.vibrate?.(10);
+                toggleRepeat();
+            }, 500);
+        });
+        record.addEventListener("pointermove", (event) => {
+            if (hold && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 10) letGo();
+        });
+        for (const name of ["pointerup", "pointercancel", "pointerleave"]) record.addEventListener(name, letGo);
+        record.addEventListener("contextmenu", (event) => event.preventDefault());
         record.addEventListener("click", (event) => {
+            if (heldLong) {
+                heldLong = false;
+                return;
+            }
             if (tookPress) {
                 tookPress = false;
                 return;
@@ -1842,7 +1878,7 @@
         const duration = songDuration();
         const known = position != null && duration > 0;
         $("transport").classList.toggle("unknown", !known);
-        for (const id of ["mac-back", "mac-forward", "loop-button"]) $(id).disabled = !known || !state.seekable;
+        $("loop-button").disabled = !known || !state.seekable;
         if (known) {
             $("mac-elapsed").textContent = clock(position);
             $("mac-left").textContent = `−${clock(Math.max(0, duration - position))}`;
@@ -2248,12 +2284,27 @@
         button.classList.toggle("started", Boolean(loop && loop.end == null));
         button.classList.toggle("on", Boolean(loop && loop.end != null));
         button.setAttribute("aria-label", !loop ? "Start loop" : loop.end == null ? "End loop" : "Clear loop");
-        // The buttons beside play move the picked end of the loop, or the song by 5 seconds.
-        $("back-icon").style.setProperty("--symbol", symbol(pickedEnd ? "chevron.left" : "gobackward.5"));
-        $("forward-icon").style.setProperty("--symbol", symbol(pickedEnd ? "chevron.right" : "goforward.5"));
+        // A loop of the whole song repeats it, as Repeat song does on the iPhone, with its symbol on the button and on
+        // the record.
+        const repeating = wholeSongLooped(loop);
+        $("loop-icon").style.setProperty("--symbol", symbol(repeating ? "repeat.1" : "repeat"));
+        $("cover-wrap").classList.toggle("repeat", repeating);
+        // The buttons beside play move the picked end of the loop, or the song by 5 seconds, or play the previous or
+        // the next song, as Skip buttons says.
+        const songs = skipPair() === "songs";
+        $("back-icon").style.setProperty("--symbol", symbol(pickedEnd ? "chevron.left" : songs ? "backward.end" : "gobackward.5"));
+        $("forward-icon").style.setProperty("--symbol", symbol(pickedEnd ? "chevron.right" : songs ? "forward.end" : "goforward.5"));
         const name = pickedEnd === "start" ? "loop start" : "loop end";
-        $("mac-back").setAttribute("aria-label", pickedEnd ? `Move ${name} earlier` : "Back 5 seconds");
-        $("mac-forward").setAttribute("aria-label", pickedEnd ? `Move ${name} later` : "Forward 5 seconds");
+        $("mac-back").setAttribute("aria-label", pickedEnd ? `Move ${name} earlier` : songs ? "Previous song" : "Back 5 seconds");
+        $("mac-forward").setAttribute("aria-label", pickedEnd ? `Move ${name} later` : songs ? "Next song" : "Forward 5 seconds");
+        // The skip buttons look off while they can't act, but they still take touches, so that a swipe flips a pair
+        // that can't seek, like a song that streams, to the songs.
+        const seekable = Boolean(state?.seekable) && macPosition() != null && songDuration() > 0;
+        for (const id of ["mac-back", "mac-forward"]) {
+            const off = pickedEnd || !songs ? !seekable : !state?.title;
+            $(id).classList.toggle("off", off);
+            $(id).setAttribute("aria-disabled", String(off));
+        }
         const time = loop && pickedEnd ? (pickedEnd === "start" ? loop.start : loop.end) : null;
         $("loop-time").textContent = time != null
             ? `${pickedEnd === "start" ? "A" : "B"} ${precise(time)}`
@@ -2667,6 +2718,22 @@
         api("/api/loop", { action: "set", start: 0, end }).catch((error) => failIcon($("loop-button"), error));
     }
 
+    /** The loop spans the whole song, as a long press on the loop button or on the record makes it. */
+    function wholeSongLooped(loop = currentLoop()) {
+        const duration = songDuration();
+        return Boolean(loop && loop.end != null && duration && loop.start <= 0.05 && loop.end >= duration - 0.35);
+    }
+
+    /** Repeat song, the web remote's way: a loop of the whole song, which the same long press stops again. */
+    function toggleRepeat() {
+        if (!state?.title || !songDuration() || !state.seekable) return;
+        if (!wholeSongLooped()) return loopWholeSong();
+        pickedEnd = null;
+        changeLoop(null);
+        if (autoZoomed) zoomOut();
+        api("/api/loop", { action: "clear" }).catch((error) => failIcon($("loop-button"), error));
+    }
+
     function loopButton() {
         const button = $("loop-button");
         let held = 0;
@@ -2677,7 +2744,8 @@
             clearTimeout(held);
             held = setTimeout(() => {
                 wholeSong = true;
-                loopWholeSong();
+                navigator.vibrate?.(10);
+                toggleRepeat();
             }, 500);
         });
         for (const name of ["pointerup", "pointercancel", "pointerleave"]) button.addEventListener(name, () => clearTimeout(held));
@@ -2710,8 +2778,55 @@
         api("/api/loop", { action: "press", behind }).catch((error) => failIcon($("loop-button"), error));
     }
 
-    /** The buttons beside play: 5 seconds back or forward, or while a tab is picked, its end by 20 ms, again and again
-     * while the finger stays down. */
+    /** The pair of buttons beside play, as the iPhone's Skip buttons setting picks it: "seconds" for 5 seconds back and
+     * forward, "songs" for the previous and the next song. Kept on this phone. */
+    const SKIP_KEY = "muskey:skip-buttons";
+    function skipPair() {
+        try {
+            return localStorage.getItem(SKIP_KEY) === "songs" ? "songs" : "seconds";
+        } catch {
+            return "seconds";
+        }
+    }
+    function setSkipPair(pair) {
+        try {
+            localStorage.setItem(SKIP_KEY, pair);
+        } catch {}
+        drawTransport();
+        drawLoopControls();
+        if (!$("settings").hidden) drawSettings();
+    }
+
+    /** When a swipe last flipped the pair, so that the tap that its lift may make doesn't skip. */
+    let flippedAt = -Infinity;
+
+    /** A swipe up or down on either button turns both over to the other pair, around their horizontal middle: a swipe
+     * up turns their tops away, a swipe down turns them towards the eye, as on the iPhone. */
+    function flipSkips(up) {
+        flippedAt = performance.now();
+        navigator.vibrate?.(10);
+        const next = skipPair() === "songs" ? "seconds" : "songs";
+        const buttons = [$("mac-back"), $("mac-forward")];
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches || !buttons[0].animate) return setSkipPair(next);
+        const half = 150, away = up ? 90 : -90;
+        const turns = buttons.map((button) => button.animate(
+            [{ transform: "perspective(160px) rotateX(0deg)" }, { transform: `perspective(160px) rotateX(${away}deg)` }],
+            { duration: half, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" },
+        ));
+        turns[0].finished.then(() => {
+            setSkipPair(next);
+            buttons.forEach((button, index) => {
+                button.animate(
+                    [{ transform: `perspective(160px) rotateX(${-away}deg)` }, { transform: "perspective(160px) rotateX(0deg)" }],
+                    { duration: half * 1.4, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)" },
+                );
+                turns[index].cancel();
+            });
+        }, () => setSkipPair(next));
+    }
+
+    /** The buttons beside play: 5 seconds back or forward, the previous or the next song, or while a tab is picked, its
+     * end by 20 ms, again and again while the finger stays down. */
     function stepButton(id, direction) {
         const button = $(id);
         let delay = 0;
@@ -2738,8 +2853,12 @@
             const time = pickedEnd === "start" ? loop.start : loop.end;
             moveEnd(pickedEnd, time + direction * 0.02, false);
         };
+        // A finger that goes up or down far or fast enough flips the pair when it lifts, wherever it lifts.
+        let swipe = null;
         button.addEventListener("pointerdown", (event) => {
-            if (!pickedEnd || button.disabled) return;
+            if (event.button > 0) return;
+            swipe = pickedEnd ? null : { id: event.pointerId, x: event.clientX, y: event.clientY, at: event.timeStamp };
+            if (!pickedEnd || button.classList.contains("off")) return;
             stop();
             finger = event.pointerId;
             since = performance.now();
@@ -2747,13 +2866,26 @@
             nudge();
             delay = setTimeout(() => (repeat = setInterval(nudge, 60)), 400);
         });
+        addEventListener("pointerup", (event) => {
+            if (!swipe || event.pointerId !== swipe.id) return;
+            const dx = event.clientX - swipe.x, dy = event.clientY - swipe.y;
+            const fast = Math.abs(dy) / Math.max(1, event.timeStamp - swipe.at) > 0.4;
+            swipe = null;
+            if (Math.abs(dy) > Math.abs(dx) * 1.2 && (Math.abs(dy) > 22 || (fast && Math.abs(dy) > 10))) flipSkips(dy < 0);
+        });
+        addEventListener("pointercancel", () => (swipe = null));
         for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) button.addEventListener(name, release);
         for (const name of ["pointerup", "pointercancel"]) addEventListener(name, release);
         for (const name of ["touchend", "touchcancel", "blur"]) addEventListener(name, () => release());
         document.addEventListener("visibilitychange", () => release());
         button.addEventListener("contextmenu", (event) => event.preventDefault());
         button.addEventListener("click", () => {
-            if (!pickedEnd) transport({ action: direction < 0 ? "back" : "forward" });
+            if (pickedEnd || button.classList.contains("off") || performance.now() - flippedAt < 600) return;
+            if (skipPair() === "seconds") return transport({ action: direction < 0 ? "back" : "forward" });
+            // Next on the last song of Muskey Player's list does nothing, as on the record.
+            if (!state?.title || (direction > 0 && state.hasNext === false)) return;
+            navigator.vibrate?.(10);
+            skipSong(direction > 0);
         });
     }
 
@@ -3662,34 +3794,49 @@
         song.style.setProperty("--dock-room", `${Math.ceil(room)}px`);
     }
 
-    /** The handle opens the dock with a tap, or follows a finger and settles open or closed. */
+    /** The handle opens the dock with a tap, or follows a finger and settles open or closed. The handle spans the top of
+     * the dock, and the room around the clocks and the buttons drags the dock too, as on the iPhone, where a tap does
+     * nothing. */
     function dockHandle() {
         const handle = $("handle");
         let drag = null;
-        handle.addEventListener("pointerdown", (event) => {
-            if (event.button > 0) return;
-            handle.setPointerCapture(event.pointerId);
-            drag = { y: event.clientY, open: dockOpen, moved: false, height: moreRoom(), last: event.clientY, at: event.timeStamp, velocity: 0 };
-        });
-        handle.addEventListener("pointermove", (event) => {
-            if (!drag) return;
+        const begin = (element, event, taps) => {
+            element.setPointerCapture(event.pointerId);
+            drag = { id: event.pointerId, taps, y: event.clientY, open: dockOpen, moved: false, height: moreRoom(), last: event.clientY, at: event.timeStamp, velocity: 0 };
+        };
+        const move = (event) => {
+            if (!drag || event.pointerId !== drag.id) return;
             const travel = drag.y - event.clientY;
-            if (!drag.moved && Math.abs(travel) < 4) return;
+            if (!drag.moved && Math.abs(travel) < (drag.taps ? 4 : 8)) return;
             drag.moved = true;
             const elapsed = event.timeStamp - drag.at;
             if (elapsed > 0) drag.velocity = (drag.last - event.clientY) / elapsed;
             drag.last = event.clientY;
             drag.at = event.timeStamp;
             setDock(drag.open + travel / drag.height, false);
-        });
-        const end = () => {
-            if (!drag) return;
-            const { moved, velocity } = drag;
+        };
+        const end = (event) => {
+            if (!drag || event.pointerId !== drag.id) return;
+            const { moved, velocity, taps } = drag;
             drag = null;
-            if (!moved) return setDock(dockOpen > 0.5 ? 0 : 1);
+            if (!moved) return taps && setDock(dockOpen > 0.5 ? 0 : 1);
             const target = Math.abs(velocity) > 0.4 ? (velocity > 0 ? 1 : 0) : dockOpen > 0.5 ? 1 : 0;
             requestAnimationFrame(() => setDock(target));
         };
+        handle.addEventListener("pointerdown", (event) => {
+            if (event.button > 0) return;
+            begin(handle, event, true);
+        });
+        for (const zone of [$("transport").querySelector(".clocks"), $("transport").querySelector(".transport-buttons")]) {
+            zone.addEventListener("pointerdown", (event) => {
+                if (event.button > 0 || event.target.closest("button")) return;
+                begin(zone, event, false);
+            });
+            zone.addEventListener("pointermove", move);
+            zone.addEventListener("pointerup", end);
+            zone.addEventListener("pointercancel", end);
+        }
+        handle.addEventListener("pointermove", move);
         handle.addEventListener("pointerup", end);
         handle.addEventListener("pointercancel", end);
         // A click from the keyboard has no pointer before it.
@@ -4061,7 +4208,61 @@
         for (const button of $("stream-choice").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.stream === choice));
         $("stream-note").textContent = choice === "uncompressed" ? "~700MB/h (can stutter on slower connections)" : webCodecs ? "~70MB/h" : "~70MB/h with a 5 second buffering delay";
         $("stream-https").hidden = webCodecs || location.protocol === "https:";
+        const pair = skipPair();
+        for (const button of $("skip-choice").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.skip === pair));
     }
+
+    $("skip-choice").addEventListener("click", (event) => {
+        const button = event.target.closest("button[data-skip]");
+        if (button && button.dataset.skip !== skipPair()) setSkipPair(button.dataset.skip);
+    });
+
+    // MARK: Gestures
+
+    /** The sheet that lists what the touches of the song view do. A pill in the song view's top row shows it on the
+     * first songs opened, until the pill is dismissed or the sheet is seen. */
+    const GESTURES_KEY = "muskey:gestures-hint";
+    const GESTURES_HINT_OPENS = 3;
+    function gesturesHintShown() {
+        try {
+            const count = Number(localStorage.getItem(GESTURES_KEY) || 0);
+            return count < GESTURES_HINT_OPENS ? count : null;
+        } catch {
+            return null;
+        }
+    }
+    function forgetGesturesHint() {
+        $("gestures-hint").hidden = true;
+        try {
+            localStorage.setItem(GESTURES_KEY, String(GESTURES_HINT_OPENS));
+        } catch {}
+    }
+    /** Shows the pill for a song view that just opened, and counts the opening. */
+    function offerGestures() {
+        const count = gesturesHintShown();
+        $("gestures-hint").hidden = count == null;
+        if (count == null) return;
+        try {
+            localStorage.setItem(GESTURES_KEY, String(count + 1));
+        } catch {}
+    }
+    function showGestures(shown) {
+        $("gestures").hidden = !shown;
+        if (!shown) return;
+        forgetGesturesHint();
+        $("gestures").querySelector(".settings-sheet").scrollTop = 0;
+    }
+    $("settings-gestures").onclick = () => {
+        showSettings(false);
+        showGestures(true);
+    };
+    $("dock-gestures").onclick = () => showGestures(true);
+    $("gestures-hint-open").onclick = () => showGestures(true);
+    $("gestures-hint-close").onclick = forgetGesturesHint;
+    $("gestures-close").onclick = () => showGestures(false);
+    $("gestures").addEventListener("click", (event) => {
+        if (event.target === $("gestures")) showGestures(false);
+    });
 
     function showSettings(shown) {
         $("settings").hidden = !shown;

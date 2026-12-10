@@ -192,11 +192,23 @@ html.offline #output-button.phone { color: var(--failed); background: color-mix(
     border-radius: 26px 26px 0 0;
     background: var(--bg);
     box-shadow: 0 -8px 30px rgb(0 0 0 / 0.18);
+    /* A sheet taller than the screen scrolls inside itself, and the page under it stays where it was. */
+    max-height: calc(100dvh - 24px - var(--top, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
+.settings-sheet > .settings-label { padding-top: 14px; }
+.settings-head + .settings-label { padding-top: 4px; }
 .settings-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 2px 10px 4px; }
 .settings-head h2 { margin: 0; font-size: 20px; font-weight: 750; }
 .settings-label { padding: 4px 14px 6px; font-size: 13px; font-weight: 600; color: color-mix(in srgb, var(--muted) 80%, transparent); }
-.stream-choice button { height: 32px; font-size: 14px; }
+.stream-choice button, .skip-choice button { height: 32px; font-size: 14px; }
+/* Gestures: what each touch of the song view does, as a list of names with their gestures. */
+.gesture-list { margin: 0; }
+.gesture-list div { position: relative; display: flex; align-items: baseline; justify-content: space-between; gap: 14px; padding: 12px 14px; }
+.gesture-list div + div::before { content: ""; position: absolute; top: 0; right: 0; left: 14px; border-top: 0.5px solid var(--sep); }
+.gesture-list dt { font-size: 15px; font-weight: 500; }
+.gesture-list dd { margin: 0; font-size: 14px; text-align: right; color: var(--muted); }
 .stream-note { padding: 10px 4px 0; font-size: 13px; color: var(--muted); }
 .stream-https { padding: 8px 14px 0; font-size: 13px; color: color-mix(in srgb, var(--muted) 80%, transparent); }
 
@@ -601,6 +613,8 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 .wave-selection { position: absolute; top: 0; bottom: 0; border-radius: 6px; background: var(--honey-tint); outline: 1.5px solid var(--honey); pointer-events: none; }
 /* The ends of the loop: a line through the waveform with a tab above it, like the HUD's, on a strip as wide as a finger. */
 .loop-end { position: absolute; top: -20px; bottom: -3px; width: 44px; margin-left: -22px; display: flex; flex-direction: column; align-items: center; }
+/* The tabs stay above the handle that spans the top of the dock. */
+.loop-end { z-index: 3; }
 .loop-end::after { content: ""; flex: 1; width: 2px; border-radius: 1px; background: var(--honey); }
 .loop-end .tab {
     display: grid;
@@ -675,8 +689,12 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 .menu [aria-checked="true"] .check { visibility: visible; }
 .transport .round { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; color: var(--ink); }
 .transport .round .icon { width: 24px; height: 24px; }
-.transport .round:disabled { opacity: 0.3; }
-.transport .round:not(:disabled):active { background: var(--fill); }
+.transport .round:disabled, .transport .round.off { opacity: 0.3; }
+.transport .round:not(:disabled):not(.off):active { background: var(--fill); }
+/* A swipe up or down on the skip buttons flips them to the other pair, which the page follows instead of scrolling. */
+#mac-back, #mac-forward { touch-action: none; }
+/* The clocks and the room between the buttons drag the dock, so a slide there never scrolls or zooms the page. */
+.dock .clocks, .dock .transport-buttons { touch-action: none; }
 .transport .play { width: 56px; height: 56px; }
 .transport .play .icon { width: 22px; height: 22px; }
 
@@ -728,6 +746,14 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 
 .song-top { position: relative; z-index: 2; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: calc(6px + var(--top)) 0 0; }
 .song-top .names { flex: 1; visibility: hidden; }
+/* A pill that shows the Gestures sheet, centred in the top row on the first songs opened, where the title shows only
+   with Song title set to Top row, which hides the pill. */
+.gestures-hint { position: absolute; left: 50%; bottom: 2px; translate: -50% 0; display: flex; align-items: center; height: 40px; padding: 0 4px 0 14px; border-radius: 20px; background: var(--glass); -webkit-backdrop-filter: blur(16px) saturate(180%); backdrop-filter: blur(16px) saturate(180%); box-shadow: inset 0 1px 0 var(--rim), inset 0 0 0 1px var(--rim-soft), 0 4px 14px var(--shadow); }
+.gestures-hint[hidden], html[data-song-title="bar"] .gestures-hint { display: none; }
+.gestures-hint-open { display: flex; align-items: center; gap: 7px; height: 100%; font-size: 14px; font-weight: 650; color: var(--ink); }
+.gestures-hint-open .icon { width: 16px; height: 16px; color: var(--muted); }
+.gestures-hint-close { display: grid; place-items: center; width: 32px; height: 32px; margin-left: 4px; border-radius: 50%; color: var(--muted); }
+.gestures-hint-close .icon { width: 10px; height: 10px; }
 #save-error { margin-top: 8px; }
 
 /* The title and the artist, in one of four places that the Song title setting picks */
@@ -870,13 +896,16 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 /* A backing under the open sheet, so that the glow and the record don't show through its controls. */
 .dock::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--bg); opacity: calc(var(--open) * 0.6); pointer-events: none; }
 .dock .error-line { margin-top: 0; }
-.handle { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 120px; height: 26px; display: grid; place-items: center; touch-action: none; cursor: grab; z-index: 2; }
+/* The handle spans the top of the dock, short of its rounded corners. */
+.handle { position: absolute; top: 0; left: 34px; right: 34px; height: 26px; display: grid; place-items: center; touch-action: none; cursor: grab; z-index: 2; }
 .handle span { width: 40px; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 30%, transparent); }
 #song.dragging .handle { cursor: grabbing; }
 /* The sheet reaches the dock's edges, so that Transcribe can spread to them while it works. */
 .more { --pad: calc(12px + 16px * var(--open)); height: calc(var(--open) * var(--more-h, 340px)); margin: 0 calc(-1 * var(--pad)); overflow: hidden; opacity: var(--open); }
 .more-in { display: grid; gap: 14px; max-height: var(--more-h, 340px); overflow-y: auto; overscroll-behavior: contain; padding: 4px var(--pad) 22px; scrollbar-width: none; }
 .more-in::-webkit-scrollbar { display: none; }
+.dock-gestures { display: flex; align-items: center; justify-content: center; gap: 7px; height: 40px; font-size: 14px; font-weight: 650; color: var(--muted); }
+.dock-gestures .icon { width: 16px; height: 16px; }
 .sec { display: grid; gap: 8px; }
 .sec-head { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 2px; }
 .sec-label { font-size: 13px; font-weight: 650; color: color-mix(in srgb, var(--muted) 80%, transparent); }
@@ -1022,6 +1051,11 @@ html[data-song-title="cover"] .record:not(.playing):not(.hot) .record-glyph { op
 .skip-glyph .icon { width: 41%; height: 41%; }
 .record.rewinding .label .cover { filter: brightness(0.5) blur(3px); transform: scale(1.08); }
 .record.rewinding .record-glyph, .record.rewinding .on-disc, .record.rewinding .spindle { opacity: 0; }
+/* Repeat song: the loop of the whole song, marked under the label as the iPhone's record marks it. */
+.repeat-badge { position: absolute; left: 50%; top: calc(50% + var(--label) * 50% - 7%); width: 10.5%; aspect-ratio: 1; translate: -50% -50%; display: grid; place-items: center; border-radius: 50%; background: rgb(0 0 0 / 0.5); box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.18); color: rgb(255 255 255 / 0.92); pointer-events: none; opacity: 0; scale: 0.6; transition: opacity 0.2s, scale 0.2s; }
+.repeat-badge .icon { width: 50%; height: 50%; }
+.record.repeat .repeat-badge { opacity: 1; scale: 1; }
+html[data-song-title="cover"] .repeat-badge { top: 73%; }
 .on-disc { transition: opacity 0.2s; }
 
 /* Recording: a red orb that glows with the level, the clock and what is heard, the parts as they come in, the
