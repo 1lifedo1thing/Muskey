@@ -9,6 +9,113 @@
     const symbol = (name) => `url(/api/symbol/${name})`;
     const mod = (n, m) => ((n % m) + m) % m;
 
+    // MARK: Scrolling titles
+
+    /**
+     * A title or an artist on one line that is too long for its place scrolls sideways, as on the iPhone, so that it
+     * can be read whole. It rests at its start for a moment, then scrolls at a steady reading speed until a copy that
+     * follows it reaches the start, and rests again. Every `.song-title` and `.song-artist` on one line is watched, in
+     * the rows that the page adds later as well, and checked again when its width changes. With reduced motion,
+     * nothing scrolls and the text is cut at its end.
+     */
+    const MARQUEE_GAP = 40, MARQUEE_SPEED = 32, MARQUEE_REST = 2500, MARQUEE_FADE = 16;
+    const marqueeChecks = new Set();
+    let marqueeFrame = 0;
+    const marqueeSizes = new ResizeObserver((entries) => entries.forEach((entry) => checkMarquee(entry.target)));
+    const isMarqueeLine = (element) => element instanceof HTMLElement && element.matches(".song-title, .song-artist");
+
+    /** Sets the text of a line that may scroll, leaving it alone when it already shows that text, so that a state
+     * that comes every second doesn't start its scroll over. */
+    function setText(element, text) {
+        if ((element.dataset.marquee ?? element.textContent) === text) return;
+        element.textContent = text;
+    }
+
+    function checkMarquee(element) {
+        marqueeChecks.add(element);
+        marqueeFrame ||= requestAnimationFrame(() => {
+            marqueeFrame = 0;
+            const checks = [...marqueeChecks];
+            marqueeChecks.clear();
+            checks.forEach(drawMarquee);
+        });
+    }
+
+    function drawMarquee(element) {
+        const scroll = element.querySelector(":scope > .marquee-text");
+        const text = scroll ? element.dataset.marquee : element.textContent;
+        const natural = scroll ? scroll.firstElementChild.offsetWidth : element.scrollWidth;
+        const box = element.clientWidth;
+        const long = box > 0 && natural > box + 1 && getComputedStyle(element).whiteSpace === "nowrap"
+            && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (long === Boolean(scroll)) return;
+        if (!long) {
+            resetMarquee(element);
+            element.textContent = text;
+            return;
+        }
+        const copy = () => Object.assign(document.createElement("span"), { textContent: text });
+        const moving = Object.assign(document.createElement("span"), { className: "marquee-text" });
+        const second = copy();
+        second.setAttribute("aria-hidden", "true");
+        moving.append(copy(), second);
+        element.dataset.marquee = text;
+        element.classList.add("marquee");
+        element.replaceChildren(moving);
+        const length = moving.firstElementChild.offsetWidth + MARQUEE_GAP;
+        const duration = MARQUEE_REST + (length / MARQUEE_SPEED) * 1000;
+        const rest = MARQUEE_REST / duration;
+        moving.animate([
+            { translate: "0px 0", offset: 0 },
+            { translate: "0px 0", offset: rest },
+            { translate: `${-length}px 0`, offset: 1 },
+        ], { duration, iterations: Infinity });
+        // The leading edge fades only while the text moves: in as it leaves its start, out as the copy reaches it.
+        const edge = (MARQUEE_FADE / MARQUEE_SPEED) * 1000 / duration;
+        marqueeLeads.set(element, element.animate([
+            { "--marquee-lead": 0, offset: 0 },
+            { "--marquee-lead": 0, offset: rest },
+            { "--marquee-lead": 1, offset: rest + edge },
+            { "--marquee-lead": 1, offset: 1 - edge },
+            { "--marquee-lead": 0, offset: 1 },
+        ], { duration, iterations: Infinity }));
+    }
+
+    /** The fade of the leading edge of each line that scrolls. */
+    const marqueeLeads = new WeakMap();
+
+    /** A line that scrolled got a new text from the page: it starts again as a plain line. */
+    function resetMarquee(element) {
+        if (!element.dataset.marquee) return;
+        delete element.dataset.marquee;
+        element.classList.remove("marquee");
+        marqueeLeads.get(element)?.cancel();
+        marqueeLeads.delete(element);
+    }
+
+    function watchMarquee(element) {
+        marqueeSizes.observe(element);
+        checkMarquee(element);
+    }
+
+    new MutationObserver((mutations) => {
+        for (const mutation of mutations) {
+            const target = mutation.target instanceof HTMLElement ? mutation.target : mutation.target.parentElement;
+            const line = target?.closest(".song-title, .song-artist");
+            // The page's own change, not the scroll that drawMarquee set up.
+            if (line && !line.querySelector(":scope > .marquee-text")) {
+                resetMarquee(line);
+                watchMarquee(line);
+            }
+            for (const node of mutation.addedNodes) {
+                if (!(node instanceof HTMLElement)) continue;
+                if (isMarqueeLine(node)) watchMarquee(node);
+                node.querySelectorAll(".song-title, .song-artist").forEach(watchMarquee);
+            }
+        }
+    }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    document.querySelectorAll(".song-title, .song-artist").forEach(watchMarquee);
+
     // The stems in the order of the HUD, with its symbols, and the tone of each orb in OKLCH in dark and light mode, as
     // in the iPhone app and the Mac HUD.
     const STEMS = [
@@ -630,8 +737,8 @@
             // A recording shows on the Now playing row, which opens it.
             $("now").disabled = false;
             $("now-chevron").hidden = false;
-            $("now-title").textContent = "Recording";
-            $("now-artist").textContent = state.mic.device || "";
+            setText($("now-title"), "Recording");
+            setText($("now-artist"), state.mic.device || "");
             const pills = $("now-pills");
             const heard = state.mic.paused ? "Paused" : KIND_TITLES[state.mic.heard] ?? "Waiting";
             pills.replaceChildren(pill(`${recordClock(state.mic.seconds)} · ${heard}`, "recording"));
@@ -646,8 +753,8 @@
         const playing = Boolean(state?.title);
         $("now").disabled = !playing;
         $("now-chevron").hidden = !playing;
-        $("now-title").textContent = playing ? state.title : "Nothing playing";
-        $("now-artist").textContent = playing ? state.artist || "" : "";
+        setText($("now-title"), playing ? state.title : "Nothing playing");
+        setText($("now-artist"), playing ? state.artist || "" : "");
         if (playing) nowPills($("now-pills"));
         else $("now-pills").replaceChildren();
         const source = state?.cover ? `/api/nowcover?song=${encodeURIComponent(state.title || "")}` : null;
@@ -786,8 +893,8 @@
         }
         // The Song title setting picks one of these places, and the others stay hidden.
         const title = state.title || "Nothing playing", artist = state.artist || "";
-        for (const id of ["song-title", "bar-title", "disc-title", "groove-title"]) $(id).textContent = title;
-        for (const id of ["song-artist", "bar-artist", "disc-artist", "groove-artist"]) $(id).textContent = artist;
+        for (const id of ["song-title", "bar-title", "disc-title", "groove-title"]) setText($(id), title);
+        for (const id of ["song-artist", "bar-artist", "disc-artist", "groove-artist"]) setText($(id), artist);
         // The song that a skip asked for came, and the record and the title come in with it.
         if (flight?.sent && song !== flight.song) land(flight);
         drawSource();

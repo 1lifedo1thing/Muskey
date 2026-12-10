@@ -309,6 +309,15 @@ html.offline #output-button.phone { color: var(--failed); background: color-mix(
 .cover.large.empty .icon { width: 30px; height: 30px; }
 .song-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .song-artist { color: color-mix(in srgb, var(--muted) 80%, transparent); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A title or an artist too long for its place scrolls (drawMarquee in remote.js). Both edges fade, and the leading
+   edge fades only as the text moves. */
+@property --marquee-lead { syntax: "<number>"; inherits: false; initial-value: 0; }
+.marquee {
+    text-overflow: clip;
+    -webkit-mask-image: linear-gradient(90deg, rgb(0 0 0 / calc(1 - var(--marquee-lead))) 0, #000 16px, #000 calc(100% - 16px), transparent);
+    mask-image: linear-gradient(90deg, rgb(0 0 0 / calc(1 - var(--marquee-lead))) 0, #000 16px, #000 calc(100% - 16px), transparent);
+}
+.marquee-text { display: inline-flex; gap: 40px; }
 .song-row .pills { margin: 0; flex-wrap: nowrap; }
 .chevron { --symbol: url(/api/symbol/chevron.right); width: 12px; height: 12px; color: color-mix(in srgb, var(--muted) 45%, transparent); }
 .empty { padding: 18px 14px; text-align: center; color: color-mix(in srgb, var(--muted) 70%, transparent); font-size: 15px; }
