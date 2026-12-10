@@ -135,6 +135,8 @@ private struct SongsFaceContent: View {
             // A song of the album's sheet plays, and the sheet would otherwise cover the record.
             if riffle { state.expandedAlbumID = nil }
         }
+        // Search in the Controls menu, from a hardware keyboard.
+        .onReceive(NotificationCenter.default.publisher(for: .muskeySearch)) { _ in state.openSearch() }
         .accessibilityAction(.escape) { state.flipToPlayer() }
         .tint(Theme.honeyText)
     }

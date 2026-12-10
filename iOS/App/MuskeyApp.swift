@@ -16,6 +16,7 @@ struct MuskeyApp: App {
                     AppModel.shared.takeSharedLink()
                 }
         }
+        .commands { ControlsCommands() }
     }
 }
 
