@@ -486,6 +486,8 @@ struct WaveformView: View {
     /// The songs face covers the player: the waveform stops redrawing until it shows again.
     @Environment(\.pageCovered) private var covered
     @Environment(\.self) private var environment
+    /// The dock that a wide window keeps open leaves the waveform its closed height, for the record above it.
+    @Environment(\.padPlayer) private var pad
     let wave: WaveModel
     /// A thin strip, under the full screen lyrics.
     var compact = false
@@ -495,7 +497,7 @@ struct WaveformView: View {
         let rows = max(1, wave.lanes.count)
         // In the open dock the waveform keeps its tallest height: rows that came and went with the instruments moved
         // the Tempo and Instruments rows above it, and the next tap on an instrument landed beside it.
-        let height: CGFloat = compact ? 26 : model.dockOpen || rows >= 3 ? 124 : rows == 2 ? 96 : 64
+        let height: CGFloat = compact ? 26 : (model.dockOpen && pad?.pinsDock != true) || rows >= 3 ? 124 : rows == 2 ? 96 : 64
         let touched = wave.scrub != nil || wave.selection != nil || wave.movingEnd != nil || wave.animating
         let moving = (player.isPlaying && !covered) || touched
         // The glow behind the playhead pulses with the song's beats, which needs about 30 frames a second while the

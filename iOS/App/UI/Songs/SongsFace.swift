@@ -6,7 +6,7 @@ import SwiftUI
 /// glass button at the bottom right. A tap on a song plays it and turns the page back.
 struct SongsFace: View {
     @Environment(AppModel.self) private var model
-    @State private var state: SongsState?
+    @State private var state: SongsState? = SongsState.kept
 
     var body: some View {
         ZStack {
@@ -44,6 +44,7 @@ struct SongsFace: View {
             }
             self.state = state
             state.restoreAlbum()
+            SongsState.kept = state
         }
     }
 }
@@ -51,6 +52,7 @@ struct SongsFace: View {
 private struct SongsFaceContent: View {
     @Bindable var state: SongsState
     @Environment(AppModel.self) private var model
+    @Environment(\.padMode) private var padMode
 
     /// The current Mac, read with `version` since the Mac isn't observable.
     private var macID: String {
@@ -92,8 +94,11 @@ private struct SongsFaceContent: View {
         .overlay { SongsControlsCatcher(state: state) }
         .overlay(alignment: .bottom) { SongsToastView(state: state) }
         .overlay(alignment: .bottomTrailing) {
-            // Over the face and every folder, and under the keyboard rather than riding on top of it.
-            SongsMiniPlayer(state: state).ignoresSafeArea(.keyboard, edges: .bottom)
+            // Over the face and every folder, and under the keyboard rather than riding on top of it. Beside Now
+            // Playing, the record is in view already.
+            if padMode?.columns != true {
+                SongsMiniPlayer(state: state).ignoresSafeArea(.keyboard, edges: .bottom)
+            }
         }
         .overlay(alignment: .bottomTrailing) { SongsFloatingControls(state: state, riffle: riffle) }
         .sheet(isPresented: $state.showSettings) {

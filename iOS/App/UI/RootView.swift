@@ -39,8 +39,22 @@ struct RootView: View {
     /// without another update of both faces when the turn starts.
     @State private var settled: Face?
     @State private var settle: Task<Void, Never>?
+    /// An iPad's wide window, which can show the songs beside Now Playing (PadLayout).
+    @State private var pad = PadMode.atLaunch
 
     var body: some View {
+        Group {
+            if let pad, pad.columns {
+                PadColumns(mode: pad)
+            } else {
+                pages
+            }
+        }
+        .padMode($pad)
+    }
+
+    /// The player and the songs on the two sides of a page that turns.
+    @ViewBuilder private var pages: some View {
         let style = model.settings.pageTurn
         // 0 while the player is up, 1 while the songs are up; the spring moves it between the two.
         let progress = Self.frozenProgress ?? (model.face == .player ? 0.0 : 1.0)

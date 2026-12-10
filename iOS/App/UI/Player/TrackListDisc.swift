@@ -7,9 +7,11 @@ struct DiscTracks: ViewModifier {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
     let size: CGFloat
+    /// In a wide window the tracks show beside the disc (PadStage), which keeps the record facing up.
+    @Environment(\.padPlayer) private var pad
 
     func body(content: Content) -> some View {
-        let progress = Self.frozenProgress ?? (model.discFace == .tracks ? 1.0 : 0.0)
+        let progress = pad != nil ? 0 : Self.frozenProgress ?? (model.discFace == .tracks ? 1.0 : 0.0)
         content.modifier(DiscFlip(progress: progress, back: TrackListDisc(ui: ui, size: size)))
     }
 

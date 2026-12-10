@@ -7,10 +7,16 @@ struct PlayerFace: View {
     @State private var ui = PlayerUI()
     /// Room that the closed dock takes at the bottom, which the record stays above.
     @State private var dockRoom: CGFloat = 230
+    @Environment(\.padMode) private var padMode
+    @Environment(\.horizontalSizeClass) private var horizontal
+    @Environment(\.verticalSizeClass) private var vertical
 
     var body: some View {
         GeometryReader { space in
             let safeBottom = space.safeAreaInsets.bottom
+            // A wide window shows the lyrics or the tracks beside the record, and keeps the dock open when it fits.
+            let pad = PadPlayer(size: space.size, mode: padMode ?? PadMode(width: space.size.width, horizontal: horizontal, vertical: vertical))
+            let pinned = pad?.pinsDock == true
             ZStack(alignment: .top) {
                 VStack(spacing: 0) {
                     TopRow(ui: ui)
@@ -25,19 +31,19 @@ struct PlayerFace: View {
                             // of the lyrics takes one to the other.
                             LyricsZoom(ui: ui, progress: ui.zoomHold ?? (ui.lyricsFull && model.discFace == .lyrics ? 1 : 0),
                                        pinch: ui.pinch,
-                                       disc: Stage(ui: ui, fullWidth: space.size.width),
+                                       disc: stage(pad, width: space.size.width),
                                        full: FullLyrics(ui: ui))
                                 .transition(.opacity)
                         }
                     }
                     .padding(.bottom, dockRoom + 12)
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, pad == nil ? 16 : PadPlayer.margin)
 
                 Color.black
-                    .opacity(0.22 * ui.dock)
+                    .opacity(pinned ? 0 : 0.22 * ui.dock)
                     .ignoresSafeArea()
-                    .allowsHitTesting(ui.dock > 0.5)
+                    .allowsHitTesting(!pinned && ui.dock > 0.5)
                     .onTapGesture { model.dockOpen = false }
                     .accessibilityHidden(true)
 
@@ -46,12 +52,15 @@ struct PlayerFace: View {
                     .onGeometryChange(for: CGFloat.self) { proxy in
                         proxy.frame(in: .named("face")).minY
                     } action: { top in
-                        if ui.dock < 0.01 { dockRoom = max(0, space.size.height - top) }
+                        // The open dock that a wide window keeps open is part of the layout, and the stage sits above it.
+                        if ui.dock < 0.01 || pinned { dockRoom = max(0, space.size.height - top) }
                     }
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .ignoresSafeArea(edges: .bottom)
             }
             .coordinateSpace(name: "face")
+            .environment(\.padPlayer, pad)
+            .padSync(pad, ui: ui)
         }
         .background(Theme.background.ignoresSafeArea())
         // A title or a record that a finger slides is gone once its middle reaches the edge of the face.
@@ -70,6 +79,15 @@ struct PlayerFace: View {
             withAnimation(.timingCurve(0.3, 0.7, 0.2, 1, duration: 0.34)) { ui.dock = model.dockOpen ? 1 : 0 }
         }
         .task { await PlayerTestHooks.apply(model: model, ui: ui) }
+    }
+
+    /// The disc with the title under it, or in a wide window the disc with the lyrics or the tracks beside it.
+    @ViewBuilder private func stage(_ pad: PadPlayer?, width: CGFloat) -> some View {
+        if pad != nil {
+            PadStage(ui: ui)
+        } else {
+            Stage(ui: ui, fullWidth: width)
+        }
     }
 
     private func syncSpin() {

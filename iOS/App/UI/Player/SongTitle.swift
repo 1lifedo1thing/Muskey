@@ -8,6 +8,8 @@ import SwiftUI
 /// the record.
 struct SongTitle: View {
     @Environment(AppModel.self) private var model
+    /// In a wide window the lyrics show beside the record, which keeps its title at full size.
+    @Environment(\.padPlayer) private var pad
     let ui: PlayerUI
     let place: SongTitlePlace
     @ScaledMetric(relativeTo: .title) private var largeSize: CGFloat = 26
@@ -54,7 +56,7 @@ struct SongTitle: View {
 
     private func names(title: String, artist: String?) -> some View {
         let large = place == .below
-        let lyrics = large && model.discFace == .lyrics
+        let lyrics = large && model.discFace == .lyrics && pad == nil
         // A title or an artist too long for the width scrolls, so it can be read whole.
         return VStack(spacing: 2) {
             Marquee {

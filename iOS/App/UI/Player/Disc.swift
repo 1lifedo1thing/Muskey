@@ -9,16 +9,18 @@ struct Disc: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
     let size: CGFloat
+    /// In a wide window the lyrics show beside the disc (PadStage), and the record stays on it.
+    @Environment(\.padPlayer) private var pad
 
     var body: some View {
-        let lyrics = model.discFace == .lyrics
+        let lyrics = model.discFace == .lyrics && pad == nil
         ZStack {
             Glow(colors: ui.glow, size: size)
             ZStack {
                 // The lyrics lie on a plane above the record: they come down onto the disc from above, larger and out
                 // of focus, while the record sinks back a little, and they go back up the same way.
                 // The record stays on the front while the disc is turned over to the tracks (DiscTracks).
-                if model.discFace != .lyrics {
+                if !lyrics {
                     RecordView(ui: ui, size: size * Self.record)
                         .transition(.modifier(active: LowerPlane(depth: 1), identity: LowerPlane(depth: 0)))
                 } else {

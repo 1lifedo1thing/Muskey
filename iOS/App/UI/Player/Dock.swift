@@ -12,6 +12,8 @@ struct Dock: View {
     @State private var naturalMore: CGFloat = 340
     @State private var transportHeight: CGFloat = 160
     @State private var drag: HandleDrag?
+    /// A wide window with room for the open sheet keeps it open, without the handle (PadPlayer).
+    @Environment(\.padPlayer) private var padPlayer
 
     private struct HandleDrag {
         var startOpen: CGFloat
@@ -56,7 +58,9 @@ struct Dock: View {
         .padding(.bottom, 12 + (18 + safeBottom) * open)
         .background(Theme.background.opacity(0.6 * open), in: shape)
         .glassEffect(.regular, in: shape)
-        .overlay(alignment: .top) { handle }
+        .overlay(alignment: .top) {
+            if padPlayer?.pinsDock != true { handle }
+        }
         .padding(.horizontal, 10 * (1 - open))
         .padding(.bottom, (14 + safeBottom * 0.6) * (1 - open))
     }
@@ -84,6 +88,7 @@ struct Dock: View {
     }
 
     private func dragChanged(_ value: DragGesture.Value) {
+        if padPlayer?.pinsDock == true { return }
         if drag == nil { drag = HandleDrag(startOpen: ui.dock, lastY: value.location.y, lastTime: value.time) }
         guard var current = drag else { return }
         let travel = -value.translation.height
@@ -129,14 +134,22 @@ private struct DockDrag {
     let ended: (DragGesture.Value) -> Void
 }
 
-/// The open part of the dock: Tempo, Instruments and Transcribe.
+/// The open part of the dock: Tempo, Instruments and Transcribe. A wide window puts Tempo and Instruments side by side.
 private struct DockSheet: View {
     let ui: PlayerUI
+    @Environment(\.padPlayer) private var pad
 
     var body: some View {
         VStack(spacing: 14) {
-            TempoSection()
-            InstrumentsSection()
+            if pad != nil {
+                PadDockRow {
+                    TempoSection()
+                    InstrumentsSection()
+                }
+            } else {
+                TempoSection()
+                InstrumentsSection()
+            }
             TranscribeButton(ui: ui)
         }
     }
@@ -159,6 +172,7 @@ private struct Transport: View {
     let ui: PlayerUI
     let drag: DockDrag
     @State private var dismissedFailure = false
+    @Environment(\.padPlayer) private var pad
     /// How far the two skip buttons have turned, in degrees: a half turn for each flip between the pairs.
     @State private var skipTurn: Double?
 
@@ -184,7 +198,8 @@ private struct Transport: View {
 
     /// The lyrics face has Back 30 seconds and Forward 30 seconds under the disc, so the skip buttons change to the
     /// songs while it shows, whatever Skip buttons says.
-    private var singing: Bool { model.discFace == .lyrics && !ui.lyricsFull && ui.notes == nil }
+    /// A wide window shows the lyrics beside the record without the 30 second buttons, so the skip buttons stay.
+    private var singing: Bool { model.discFace == .lyrics && !ui.lyricsFull && ui.notes == nil && pad == nil }
 
     private var skipPair: SkipButtons { singing ? .songs : model.settings.skipButtons }
 

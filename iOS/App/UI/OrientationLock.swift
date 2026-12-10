@@ -2,12 +2,13 @@ import SwiftUI
 import UIKit
 
 /// Which ways the screen may turn. The songs face turns to landscape while nothing covers it; the player face, the
-/// recording screen and pairing stay upright, and a page turn to the player turns the screen back upright.
+/// recording screen and pairing stay upright, and a page turn to the player turns the screen back upright. An iPad
+/// turns every way on every screen.
 @MainActor
 enum OrientationLock {
     /// Screens over the songs face that keep it upright while they show, by name.
     private static var holds: Set<String> = []
-    private(set) static var mask: UIInterfaceOrientationMask = .portrait
+    private(set) static var mask: UIInterfaceOrientationMask = UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
 
     static func hold(_ name: String) {
         holds.insert(name)
@@ -31,6 +32,11 @@ enum OrientationLock {
 
     /// Asks iOS again which ways the screen may turn, after the face, the recording screen or a hold changed.
     static func update() {
+        // An iPad's window turns every way and can be any size, so each layout follows the window instead.
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            mask = .all
+            return
+        }
         let songs = AppModel.shared.map { $0.face == .songs && !$0.recordingScreen } ?? false
         let new: UIInterfaceOrientationMask = songs && holds.isEmpty ? [.portrait, .landscapeLeft, .landscapeRight] : .portrait
         guard new != mask else { return }

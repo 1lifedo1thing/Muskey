@@ -19,6 +19,8 @@ struct RecordView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The songs face covers the player: the record stops turning until it shows again.
     @Environment(\.pageCovered) private var covered
+    /// In a wide window the tracks show beside the record, which keeps turning.
+    @Environment(\.padPlayer) private var pad
     let ui: PlayerUI
     let size: CGFloat
     /// The previous or next glyph that a double tap shows on its side of the record.
@@ -36,8 +38,9 @@ struct RecordView: View {
         let drag = ui.drag
         let reach = ui.reach
         // Turned over to the tracks, or under the songs face, the record isn't seen, so it stops redrawing until it shows
-        // again. Its angle comes from the time, so it shows where it would have turned to.
-        let moving = model.discFace != .tracks && !covered
+        // again. Its angle comes from the time, so it shows where it would have turned to. A wide window shows the
+        // tracks beside the record, which keeps turning.
+        let moving = (model.discFace != .tracks || pad != nil) && !covered
             && ((player.isPlaying && !reduceMotion) || ui.spin.backspinning(at: .now) || flight != nil || drag.back != nil)
         TimelineView(.animation(paused: !moving)) { context in
             let angle = ui.spin.angle(at: context.date)
