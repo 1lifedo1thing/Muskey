@@ -54,6 +54,7 @@ final class KeepTests: XCTestCase {
             XCTAssertEqual(player.volumes[.vocals], 0, "\(song.title) plays without the vocals")
             XCTAssertEqual(player.volumes[.bass] ?? 1, 0.6, accuracy: 0.001)
             XCTAssertEqual(player.semitones, 0, "the key isn't kept")
+            XCTAssertNotEqual(player.stemsState, .none, "\(song.title) is separated, so its vocals can be muted")
             let engine = try XCTUnwrap(player.engine as? MockEngine)
             XCTAssertEqual(engine.speed, 0.9, accuracy: 0.001, "the engine plays at the kept tempo")
         }

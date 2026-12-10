@@ -842,11 +842,11 @@ struct KeyHints: View {
             [Hint(keys: ["←", "→"], name: loopEnd == .start ? "nudge A" : "nudge B"), Hint(keys: ["⌥", "←", "→"], name: "by a beat"),
              Hint(keys: ["R"], name: "region loop"), Hint(keys: ["⌘", "+", "−"], name: "zoom")]
         case _ where waveform:
-            // The band has no room for hold R left of the Keep pill, which the ⋯ menu lists as Loop Song.
+            // The band leaves out hold R, which the ⋯ menu lists as Loop Song.
             [Hint(keys: ["R"], name: "region loop")] + (style == .band ? [] : [Hint(keys: ["hold", "R"], name: "loop song")])
                 + (lanes ? [Hint(keys: ["hold", "W"], name: style == .footer ? "one waveform per instrument" : "per instrument")] : [])
                 // In a close-up, ⌘0 joins the zoom keys. The card splits these keys over two lines, which fit the whole
-                // name of ⌥W, while the band names it by its last words to keep the row left of the Keep pill.
+                // name of ⌥W, while the band names it by its last words to keep the row inside the bar.
                 + [Hint(keys: ["⌘", "+", "−"] + (zoomed ? ["0"] : []), name: "zoom"), Hint(keys: (seek ? ["←", "→"] : []) + ["scroll"], name: "move song")]
                 // The keys 1 to 9 show on the bars of the waveform, in keycaps of their own.
                 + (seek ? [Hint(keys: ["0"], name: loop ? "loop start" : "song start")] : [])

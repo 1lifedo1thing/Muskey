@@ -218,14 +218,21 @@ struct KeepToggle: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                if waiting {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(Theme.redText)
-                } else {
-                    Image(systemName: isOn ? "lock.fill" : "lock.open")
-                        .font(.system(size: 10, weight: .bold))
-                }
+                // The open lock is the wider glyph, and holds the place of the closed lock and the spinner, so the
+                // toggle keeps its width and the key row stays still when it turns on.
+                Image(systemName: "lock.open")
+                    .font(.system(size: 10, weight: .bold))
+                    .hidden()
+                    .overlay {
+                        if waiting {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .tint(Theme.redText)
+                        } else {
+                            Image(systemName: isOn ? "lock.fill" : "lock.open")
+                                .font(.system(size: 10, weight: .bold))
+                        }
+                    }
                 Text(title)
                     .font(Theme.font(13, .bold))
             }

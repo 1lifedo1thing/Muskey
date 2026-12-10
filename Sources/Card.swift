@@ -599,7 +599,15 @@ struct KeepControls: View {
 
     var body: some View {
         HStack(spacing: small ? 1 : 2) {
-            Label("Keep", systemImage: model.keepKey || model.keepTempo || model.keepInstruments ? "lock.fill" : "lock.open")
+            Label {
+                Text("Keep")
+            } icon: {
+                // The open lock is the wider one, and keeps its width while the closed lock shows, so the pill and the
+                // glass keep their sizes when a toggle turns on.
+                Image(systemName: "lock.open")
+                    .hidden()
+                    .overlay { Image(systemName: model.keepKey || model.keepTempo || model.keepInstruments ? "lock.fill" : "lock.open") }
+            }
                 .labelStyle(SpacedLabel(spacing: small ? 4 : 5))
                 .font(.system(size: small ? 11 : 13, weight: .semibold, design: .rounded))
                 .foregroundStyle(palette.muted)
