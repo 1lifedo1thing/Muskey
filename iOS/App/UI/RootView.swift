@@ -45,10 +45,10 @@ struct RootView: View {
             ZStack {
                 // Each face is drawn over its own background in this view, so the turn moves a view of this one
                 // rather than the face's UIKit view, which stopped short of the end and jumped there a moment later.
-                FaceHost(content: face(PlayerFace(), turnPage: turnPage), shown: model.face == .player)
+                FaceHost(content: face(PlayerFace(), turnPage: turnPage, shown: model.face == .player))
                     .background(Theme.background)
                     .modifier(PageSide(progress: progress, back: false, target: model.face == .player, direction: direction, style: style, size: size))
-                FaceHost(content: face(SongsFace(), turnPage: turnPage), shown: model.face == .songs)
+                FaceHost(content: face(SongsFace(), turnPage: turnPage, shown: model.face == .songs))
                     .background(Theme.background)
                     .modifier(PageSide(progress: progress, back: true, target: model.face == .songs, direction: direction, style: style, size: size))
             }
@@ -82,12 +82,18 @@ struct RootView: View {
     }
 
     /// What a face needs from the root, which its own host doesn't pass on.
-    private func face(_ content: some View, turnPage: TurnPageAction) -> some View {
+    /// `shown` is the face that the page shows, or turns to. `PageSide` hides the other face from VoiceOver and from
+    /// touches, but its modifiers stop at the face's hosting controller: the face that turned away kept its buttons, a
+    /// little smaller and lower behind the other face, where the UI tests and VoiceOver still found them. Inside the
+    /// host, the same modifiers reach every view of the face.
+    private func face(_ content: some View, turnPage: TurnPageAction, shown: Bool) -> some View {
         content
             .safeAreaPadding(insets)
             .environment(model)
             .environment(\.turnPage, turnPage)
             .testAnimationsOff()
+            .allowsHitTesting(shown)
+            .accessibilityHidden(!shown)
     }
 }
 
@@ -98,10 +104,6 @@ struct RootView: View {
 /// never during a turn.
 private struct FaceHost<Content: View>: UIViewControllerRepresentable {
     let content: Content
-    /// The face that the page shows, or turns to. `PageSide`'s `accessibilityHidden` and `allowsHitTesting` stop at
-    /// this host: the face that turned away kept its elements for VoiceOver and the UI tests at the place where the host
-    /// sits, since the turn moves a layer over it and not the host's view, so they are set on the host's view as well.
-    let shown: Bool
 
     func makeUIViewController(context: Context) -> UIHostingController<Content> {
         let host = UIHostingController(rootView: content)
@@ -112,8 +114,6 @@ private struct FaceHost<Content: View>: UIViewControllerRepresentable {
 
     func updateUIViewController(_ host: UIHostingController<Content>, context: Context) {
         host.rootView = content
-        host.view.accessibilityElementsHidden = !shown
-        host.view.isUserInteractionEnabled = shown
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiViewController: UIHostingController<Content>, context: Context) -> CGSize? {
