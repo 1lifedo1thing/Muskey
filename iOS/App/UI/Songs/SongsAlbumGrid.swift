@@ -239,8 +239,8 @@ private struct SongsSleeveTile: View {
     }
 }
 
-/// A record sleeve: the cover printed on thin card, with a paper edge, a soft shadow and the shade of its open side.
-/// The sleeves of the flow go without the shadow, since it would be drawn again on every frame that they move.
+/// A record sleeve: the cover printed on thin card, with a paper edge and a soft shadow. The sleeves of the flow go
+/// without the shadow, since it would be drawn again on every frame that they move.
 struct SongsSleeve: View {
     let song: Song?
     let side: CGFloat
@@ -258,9 +258,8 @@ struct SongsSleeve: View {
             // Card under the cover, so a sleeve without a cover hides its record like the others.
             .background { shape.fill(Theme.card) }
             .overlay {
-                // The light on printed card, and the shade inside the open side where the record comes out.
-                LinearGradient(stops: [.init(color: .white.opacity(0.1), location: 0), .init(color: .clear, location: 0.45),
-                                       .init(color: .clear, location: 0.93), .init(color: .black.opacity(0.16), location: 1)],
+                // The light on printed card. A dark shade by the open side read as a smudge on pale covers.
+                LinearGradient(stops: [.init(color: .white.opacity(0.1), location: 0), .init(color: .clear, location: 0.45)],
                                startPoint: .leading, endPoint: .trailing)
                     .clipShape(shape)
                     .allowsHitTesting(false)
