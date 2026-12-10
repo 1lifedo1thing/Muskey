@@ -460,6 +460,11 @@ struct WebNotes: Encodable {
                 return .text("Wrong origin", status: 403)
             }
         }
+        // The Synced folder is the iPhone app's alone, which holds the key itself, as for deleting songs. A browser that
+        // paired never reads or changes it, so an HTML file in that folder never opens at the remote's address either.
+        if parts.count >= 2, parts[0] == "api", parts[1] == "sync", !app {
+            return .text("The Synced folder is shared only with Muskey on iPhone", status: 403)
+        }
 
         // A route of two parts, with an ID as the third for the routes that take one.
         let route = parts.prefix(2).joined(separator: "/")
@@ -818,9 +823,12 @@ struct WebNotes: Encodable {
             }
             guard let upload else { return .text("No file", status: 400) }
             do {
-                return json(try await Task.detached(priority: .userInitiated) {
+                let file = try await Task.detached(priority: .userInitiated) {
                     try WebSync.receive(upload, at: path, modified: modified, hash: hash, replaces: replaces)
-                }.value)
+                }.value
+                // The file moved into the Synced folder, and the folder that it arrived in is empty.
+                try? FileManager.default.removeItem(at: upload.deletingLastPathComponent())
+                return json(file)
             } catch {
                 try? FileManager.default.removeItem(at: upload.deletingLastPathComponent())
                 return .text(error.localizedDescription, status: 409)
@@ -876,7 +884,11 @@ struct WebNotes: Encodable {
             let folder = fm.temporaryDirectory.appendingPathComponent("PackedStems", isDirectory: true)
             try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
             let target = folder.appendingPathComponent("\(source.deletingPathExtension().lastPathComponent)-\(size)-\(date).stemsaac")
-            if fm.fileExists(atPath: target.path) { return target.path }
+            if fm.fileExists(atPath: target.path) {
+                // Dated again, so the cleanup below, for another song, doesn't remove it while it is sent.
+                try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path)
+                return target.path
+            }
             for old in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
                 let modified = (try? old.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
                 if Date().timeIntervalSince(modified) > 3600 { try? fm.removeItem(at: old) }
