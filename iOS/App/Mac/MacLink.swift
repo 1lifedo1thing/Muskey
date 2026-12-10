@@ -140,7 +140,8 @@ final class MacLink: MacService {
         let currentID = defaults.string(forKey: "macCurrent")
         current = macs.first { $0.id == currentID } ?? macs.first
         for mac in macs { listings[mac.id] = Self.loadListing(mac.id) }
-        // Bonjour browsing starts once the app is active (becameActive), not during launch or a background refresh.
+        // Bonjour browsing starts once the app is active (becameActive), not during launch or a background refresh, and
+        // only with a paired Mac or once Pair a Mac opened.
         discovery.onChange = { [weak self] in self?.probeAll() }
         startSchedules()
         cache.sweep()
@@ -196,6 +197,7 @@ final class MacLink: MacService {
         macs.insert(mac, at: min(index, macs.endIndex))
         saveMacs()
         rememberStatuses()
+        browseWhileActive()
         current = mac
         onChange?()
         if !noSync { Task { try? await sync() } }
@@ -1418,8 +1420,25 @@ final class MacLink: MacService {
         startTicker(every: 300)
     }
 
+    /// Bonjour browsing makes iOS ask for Local Network access, so it starts only once a Mac is paired or Pair a Mac
+    /// opened, never on the first launch of an iPhone without a Mac.
+    private var pairingOpened = false
+    private var browses: Bool { pairingOpened || !macs.isEmpty }
+
+    /// Pair a Mac opened, and after its camera question, Bonjour browsing starts, with iOS's Local Network question.
+    func pairingStarted() {
+        guard !pairingOpened else { return }
+        pairingOpened = true
+        log.info("Bonjour browsing starts for pairing")
+        browseWhileActive()
+    }
+
+    private func browseWhileActive() {
+        if UIApplication.shared.applicationState == .active { discovery.start() }
+    }
+
     private func becameActive() {
-        discovery.start()
+        if browses { discovery.start() } else { log.info("Bonjour browsing waits for a paired Mac") }
         startTicker(every: 20)
         probeAll()
         cache.sweep()

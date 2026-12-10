@@ -69,7 +69,12 @@ struct PairingSheet: View {
         }
         .presentationBackground(Theme.background)
         .presentationDragIndicator(.visible)
-        .task { camera = await CameraAccess.request() }
+        .task {
+            camera = await CameraAccess.request()
+            // iOS asks for Local Network access once Bonjour browsing starts, so the question comes after the camera's,
+            // when someone is pairing, and never at the first launch.
+            model.macLink?.pairingStarted()
+        }
         // The camera's view is laid out upright, so pairing keeps the screen upright over the songs face.
         .onAppear { OrientationLock.hold("pairing") }
         .onDisappear { OrientationLock.release("pairing") }

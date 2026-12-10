@@ -1,5 +1,8 @@
 import Foundation
 import Network
+import os
+
+private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "MacLink")
 
 /// Finds Macs on the local network by the `_muskey._tcp` service that a Mac advertises while its remote is on, and the
 /// address that each one answers at. The TXT record carries the Mac's id, so a renamed Mac is still found.
@@ -21,6 +24,7 @@ final class MacDiscovery {
 
     func start() {
         guard browser == nil else { return }
+        log.info("Bonjour browsing started")
         let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_muskey._tcp", domain: nil), using: NWParameters())
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             MainActor.assumeIsolated { self?.update(results) }
