@@ -21,7 +21,7 @@ struct TopRow: View {
                 GlassRoundButton(systemImage: "xmark", label: "Close full screen") { ui.setLyricsFull(false) }
                     .accessibilityIdentifier("closeLyrics")
             } else {
-                // The page turns down, as the slide down on the record turns it.
+                // The page turns down: its top edge comes over the bottom.
                 GlassRoundButton(systemImage: "music.note.list", label: "Songs") { turnPage(.down) }
                     .accessibilityIdentifier("songsButton")
             }
@@ -31,7 +31,7 @@ struct TopRow: View {
                 let busy = model.player.activity != nil
                 // The full screen lyrics hide the record and what is under it, so the title moves up here.
                 let shown = model.settings.songTitle == .top || full
-                SongTitle(place: .top)
+                SongTitle(ui: ui, place: .top)
                     .opacity(shown && !busy ? 1 : 0)
                     .accessibilityHidden(!shown || busy)
                 ActivityPill()

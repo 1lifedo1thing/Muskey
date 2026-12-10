@@ -3,8 +3,9 @@ import SwiftUI
 /// The lyrics in the place of the disc, with the ring hidden, floating over the cover's glow without a background, the
 /// way Apple Music shows them: the current line in honey, the others dimmer and blurred the further they are from it,
 /// and fading out at the top and the bottom. A tap on a line plays the song from a second before that line, a tap
-/// anywhere else plays or pauses, a swipe left or right brings the record back, and a pinch out (on the disc, which
-/// holds the pinch) zooms into the full screen lyrics on the line in the middle.
+/// anywhere else plays or pauses, and a pinch out (on the disc, which holds the pinch) zooms into the full screen
+/// lyrics on the line in the middle. The lyrics come down onto the disc from above after a slide down on the record,
+/// and a swipe left or right sends them back up and away and brings the record back (`HigherPlane` in Disc.swift).
 struct LyricsDisc: View {
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
@@ -34,7 +35,7 @@ struct LyricsDisc: View {
                             return
                         }
                         guard abs(dx) > abs(dy) * 1.3, abs(dx) > 50 || abs(value.predictedEndTranslation.width) > 120 else { return }
-                        ui.showDiscFace(.record, of: model, finger: dx < 0 ? -1 : 1)
+                        ui.showDiscFace(.record, of: model)
                     }
             )
             .accessibilityElement(children: .contain)

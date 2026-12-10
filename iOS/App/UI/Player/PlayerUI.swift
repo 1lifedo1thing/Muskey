@@ -25,9 +25,11 @@ final class PlayerUI {
     let wave = WaveModel()
     var cover: UIImage?
     var glow: (vivid: Color, average: Color)?
-    /// Which way the finger went on the last swipe between the record and the lyrics: -1 left, 1 right. The face that
-    /// leaves goes that way and the other one comes in from the opposite side, as a page that the finger pushes.
-    var slide: CGFloat = -1
+    /// The last skip made with a swipe or a double tap, while its title and record are still on their way.
+    var flight: SkipFlight?
+    /// A finger slides the record sideways, or it springs back after one, so it is drawn over the ring.
+    var recordRaised = false
+    @ObservationIgnored private var flights = 0
     /// The lyrics fill the room of the disc in a rectangle, without the ring, after a pinch out on the lyrics face.
     var lyricsFull = false
     /// The scale that a pinch shows on the lyrics while it lasts, already held within its limits: above 1 the lyrics on
@@ -58,19 +60,55 @@ final class PlayerUI {
 
     // MARK: Record and lyrics
 
-    /// Shows the record or the lyrics, sliding the way the finger went. The direction is set a moment before the face
-    /// changes, so that the face that leaves already carries the new direction when it is removed.
-    func showDiscFace(_ face: DiscFace, of model: AppModel, finger direction: CGFloat? = nil) {
+    /// Shows the record or the lyrics. The lyrics come down onto the disc from above and go back up when the record
+    /// returns (`HigherPlane`).
+    func showDiscFace(_ face: DiscFace, of model: AppModel) {
         guard model.discFace != face else { return }
         // Without a loaded song there are no lyrics to show.
         if face == .lyrics, model.player.song == nil { return }
         Haptics.tick()
-        guard let direction, direction != slide else {
-            model.discFace = face
-            return
+        model.discFace = face
+    }
+
+    // MARK: Skips
+
+    /// Plays the next or the previous song after a swipe or a double tap, and sends the title and the record flying
+    /// (see `SkipFlight`). `titleFrom` and `recordFrom` are where the finger left them. Next on the last song does
+    /// nothing, so the caller springs back what it dragged.
+    func skip(forward: Bool, of model: AppModel, titleFrom: CGFloat = 0, recordFrom: CGFloat = 0) {
+        let player = model.player
+        guard let song = player.song, !forward || player.hasNext else { return }
+        if !UIAccessibility.isReduceMotionEnabled {
+            flights += 1
+            // Only one skip back, which is as far as anyone sees: older ones had settled by then.
+            let before = self.flight.flatMap { $0.settled ? nil : $0 }
+            let flight = SkipFlight(
+                id: flights, way: forward ? -1 : 1, clock: FlightClock(), title: song.title, artist: song.artist,
+                cover: cover, titleFrom: titleFrom, recordFrom: recordFrom,
+                before: before.map { [$0.alone] } ?? [], beforeAt: before?.clock.elapsed ?? 0
+            )
+            self.flight = flight
+            // Once it settled, the record's timeline can stop again while the song is paused. Frames that came late
+            // made it take longer than its duration, so it is checked again until it settled, for a few seconds at most.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(SkipFlight.duration))
+                for _ in 0 ..< 20 where !flight.settled {
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+                if self.flight?.id == flight.id { self.flight = nil }
+            }
         }
-        slide = direction
-        Task { @MainActor in model.discFace = face }
+        let clock = UIAccessibility.isReduceMotionEnabled ? nil : flight?.clock
+        Task { @MainActor in
+            // Opening the next song keeps the main thread busy for a few frames. Started once the old title and record
+            // are gone, that pause falls where nothing is on screen to stop, rather than right after the finger lifts
+            // (see FlightClock).
+            if let clock {
+                try? await Task.sleep(for: .seconds(SkipFlight.leaving))
+                clock.opened = .now
+            }
+            if forward { await player.next() } else { await player.previous() }
+        }
     }
 
     // MARK: Full screen lyrics

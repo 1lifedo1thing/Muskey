@@ -85,10 +85,9 @@ struct PlayerFace: View {
         let image = await model.artwork.image(for: song) ?? PlayerTestHooks.mockCover(for: song)
         guard model.player.song?.id == song.id else { return }
         let colors = image?.glowColors()
-        withAnimation(.easeInOut(duration: 0.6)) {
-            ui.cover = image
-            ui.glow = colors
-        }
+        // After a skip, the record comes in with its new cover at once, rather than fading from the old one.
+        withAnimation(ui.flight == nil ? .easeInOut(duration: 0.6) : nil) { ui.cover = image }
+        withAnimation(.easeInOut(duration: 0.6)) { ui.glow = colors }
     }
 }
 
@@ -110,7 +109,7 @@ private struct Stage: View {
                     Disc(ui: ui, size: disc)
                     // The title and the buttons under the lyrics streak too while the lyrics zoom to the full screen.
                     if below {
-                        SongTitle(place: .below)
+                        SongTitle(ui: ui, place: .below)
                             .lyricsZoomBlur()
                             .padding(.top, 8)
                     }

@@ -455,7 +455,7 @@ struct VocalsButton: View {
     /// The long press: the vocals off, the song from its beginning, and the lyrics on the disc.
     private func singAlong() {
         model.player.vocalsOffFromBeginning()
-        ui?.showDiscFace(.lyrics, of: model, finger: -1)
+        ui?.showDiscFace(.lyrics, of: model)
     }
 
     var body: some View {

@@ -7,37 +7,54 @@ import UIKit
 ///
 /// A tap plays or pauses as soon as the finger lifts. A second tap soon after it acts as soon as it presses, by where
 /// it lands: on the left half it plays the previous song, on the right half the next one, each with its glyph, and on
-/// the label in the middle it starts the song over calmly. A long press turns Repeat song on or off, a slide down turns
-/// the page to the songs, a slide up turns the disc over to the songs of the album, and a swipe left or right shows
-/// the lyrics.
+/// the label in the middle it starts the song over calmly. A long press turns Repeat song on or off.
+///
+/// A slide down brings the lyrics down onto the disc and a slide up turns the disc over to the songs of the album. The
+/// record follows a finger that slides it sideways. Released towards the left, it plays the next song, and released
+/// towards the right, the previous one, as the title does. The record then flies off that way, smearing into a blur at
+/// the edge of the screen, and the next song's record comes in from the other side and settles slowly (`SkipFlight`).
+/// A skip with a double tap flies the same way.
 struct RecordView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.turnPage) private var turnPage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let ui: PlayerUI
     let size: CGFloat
     /// The previous or next glyph that a double tap shows on its side of the record.
     @State private var skip: SkipFlash?
+    /// How far a finger slid the record sideways.
+    @State private var dragged: CGFloat = 0
+
+    /// The longest smear on each side of the record, in points.
+    private var smear: CGFloat { size * 0.4 }
 
     var body: some View {
         let player = model.player
         let place = model.settings.songTitle
         let onCover = place == .cover
         let label = size * (place == .grooves ? 0.44 : 0.54)
+        let flight = ui.flight
         // Turned over to the tracks, the record isn't seen, so it stops redrawing until it shows again.
-        let moving = model.discFace != .tracks && ((player.isPlaying && !reduceMotion) || ui.spin.backspinning(at: .now))
+        let moving = model.discFace != .tracks
+            && ((player.isPlaying && !reduceMotion) || ui.spin.backspinning(at: .now) || flight != nil)
         TimelineView(.animation(paused: !moving)) { context in
             let angle = ui.spin.angle(at: context.date)
             let rewinding = ui.spin.backspinning(at: context.date)
+            let pose = flight?.pose(of: .record, at: context.date, distance: size * 1.05, smear: smear) ?? .rest
+            // While it leaves, the record keeps the cover and the title of the song that it showed, which already
+            // changed.
+            let leaving = pose.leaving ? flight : nil
+            let cover = leaving.map(\.cover) ?? ui.cover
+            let title = leaving?.title ?? player.song?.title ?? "Nothing playing"
+            let artist = leaving.map(\.artist) ?? player.song?.artist
             ZStack {
-                if onCover, let cover = ui.cover {
+                if onCover, let cover {
                     CoverDisc(image: cover, size: size)
                         .rotationEffect(.degrees(angle))
                 } else {
                     Vinyl(size: size)
                 }
                 if !onCover {
-                    RecordLabel(image: ui.cover, size: label, state: labelState(rewinding: rewinding))
+                    RecordLabel(image: cover, size: label, state: labelState(rewinding: rewinding))
                         .rotationEffect(.degrees(angle))
                     Circle()
                         .fill(Color(white: 0.95).shadow(.inner(color: .black.opacity(0.5), radius: 1, y: 1)))
@@ -46,11 +63,11 @@ struct RecordView: View {
                 }
                 Sheen()
                 if onCover {
-                    CoverTitle(size: size)
+                    CoverTitle(title: title, artist: artist, size: size)
                         .opacity(rewinding || ui.hot ? 0 : 1)
                 }
                 if place == .grooves {
-                    GrooveTitle(size: size)
+                    GrooveTitle(title: title, artist: artist, size: size)
                 }
                 glyph(label: label, onCover: onCover, rewinding: rewinding)
                 if player.repeatSong {
@@ -66,6 +83,10 @@ struct RecordView: View {
                 }
             }
             .frame(width: size, height: size)
+            // Only what SwiftUI draws moves and flies: the touches below stay in place, and a layer effect can't draw
+            // a UIKit view anyway.
+            .modifier(FlightEffect(pose: pose, reach: smear))
+            .offset(x: dragged)
         }
         .frame(width: size, height: size)
         .overlay {
@@ -97,13 +118,13 @@ struct RecordView: View {
                     case .left:
                         Haptics.tick()
                         skip = SkipFlash(forward: false, id: (skip?.id ?? 0) + 1)
-                        Task { await player.previous() }
+                        ui.skip(forward: false, of: model)
                     case .right:
                         // Next on the last song does nothing.
                         guard player.hasNext else { return }
                         Haptics.tick()
                         skip = SkipFlash(forward: true, id: (skip?.id ?? 0) + 1)
-                        Task { await player.next() }
+                        ui.skip(forward: true, of: model)
                     }
                 },
                 longPress: {
@@ -111,14 +132,11 @@ struct RecordView: View {
                     withAnimation(.snappy(duration: 0.25)) { player.repeatSong.toggle() }
                     Haptics.flip()
                 },
-                slide: { edge in
-                    switch edge {
-                    case .top: ui.showTracks(true, of: model)
-                    case .bottom: turnPage(.down)
-                    case .leading: ui.showDiscFace(.lyrics, of: model, finger: -1)
-                    case .trailing: ui.showDiscFace(.lyrics, of: model, finger: 1)
-                    }
+                slide: { down in
+                    if down { ui.showDiscFace(.lyrics, of: model) } else { ui.showTracks(true, of: model) }
                 },
+                drag: { follow($0) },
+                release: { released(at: $0, speed: $1) },
                 hot: { down in
                     withAnimation(.easeOut(duration: 0.2)) { ui.hot = down }
                 }
@@ -137,6 +155,28 @@ struct RecordView: View {
         .accessibilityAction(named: "Tracks") { ui.showTracks(true, of: model) }
         .accessibilityAction(named: "Next song") { Task { await player.next() } }
         .accessibilityAction(named: "Previous song") { Task { await player.previous() } }
+    }
+
+    /// The record follows a finger that slides it sideways. On the last song there is no next one, so it gives only
+    /// a little to the left.
+    private func follow(_ dx: CGFloat) {
+        if !ui.recordRaised { ui.recordRaised = true }
+        dragged = dx < 0 && !model.player.hasNext ? dx * 0.25 : dx
+    }
+
+    /// Far or fast enough, a slide sideways skips and the record flies off from where the finger left it, in the same
+    /// update that takes the drag away. Otherwise the record springs back.
+    private func released(at dx: CGFloat, speed: CGFloat) {
+        let player = model.player
+        let forward = (abs(dx) > 40 ? dx : speed) < 0
+        guard player.song != nil, abs(dx) > 40 || abs(speed) > 400, !forward || player.hasNext else {
+            withAnimation(.spring(duration: 0.35, bounce: 0)) { dragged = 0 } completion: { ui.recordRaised = false }
+            return
+        }
+        Haptics.tap()
+        ui.skip(forward: forward, of: model, recordFrom: dragged)
+        dragged = 0
+        ui.recordRaised = false
     }
 
     private func labelState(rewinding: Bool) -> RecordLabel.State {
@@ -269,17 +309,17 @@ private struct Sheen: View {
 
 /// On cover: the title and the artist over the dimmed cover.
 private struct CoverTitle: View {
-    @Environment(AppModel.self) private var model
+    let title: String
+    let artist: String?
     let size: CGFloat
 
     var body: some View {
-        let song = model.player.song
         VStack(spacing: 3) {
-            Text(song?.title ?? "Nothing playing")
+            Text(title)
                 .font(Theme.font(min(22, size * 0.08), .heavy))
                 .lineLimit(3)
                 .multilineTextAlignment(.center)
-            if let artist = song?.artist, !artist.isEmpty {
+            if let artist, !artist.isEmpty {
                 Text(artist)
                     .font(Theme.font(min(16, size * 0.06), .semibold))
                     .lineLimit(1)
@@ -296,16 +336,16 @@ private struct CoverTitle: View {
 
 /// Grooves: the title along the top of the grooves and the artist along the bottom, as the web remote's text paths.
 private struct GrooveTitle: View {
-    @Environment(AppModel.self) private var model
+    let title: String
+    let artist: String?
     let size: CGFloat
 
     var body: some View {
-        let song = model.player.song
         let fontSize = size * 0.074
         ZStack {
-            ArcText(text: song?.title ?? "Nothing playing", radius: size * 0.355, size: fontSize, weight: .bold,
+            ArcText(text: title, radius: size * 0.355, size: fontSize, weight: .bold,
                     tracking: fontSize * 0.07, top: true, color: .white.opacity(0.92))
-            if let artist = song?.artist, !artist.isEmpty {
+            if let artist, !artist.isEmpty {
                 ArcText(text: artist, radius: size * 0.355, size: fontSize, weight: .semibold,
                         tracking: fontSize * 0.07, top: false, color: .white.opacity(0.62))
             }
@@ -385,7 +425,12 @@ private struct RecordTouch: UIViewRepresentable {
     /// A second tap in the same zone, at its press. Quick taps after it on the same side skip again.
     var doubleTap: (Zone) -> Void
     var longPress: () -> Void
-    var slide: (Edge) -> Void
+    /// A slide up or down, with true for down.
+    var slide: (Bool) -> Void
+    /// A slide sideways, as far as the finger went.
+    var drag: (CGFloat) -> Void
+    /// The end of a slide sideways: how far the finger went and how fast it moved when it lifted.
+    var release: (CGFloat, CGFloat) -> Void
     var hot: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -466,14 +511,35 @@ private struct RecordTouch: UIViewRepresentable {
             parent.longPress()
         }
 
+        /// Whether the slide that is under way went sideways when it started. Only a sideways one moves the record.
+        private var sideways = false
+
         @objc func panned(_ recognizer: UIPanGestureRecognizer) {
-            guard recognizer.state == .ended, let view = recognizer.view as? CircleTouchView, !view.tookPress else { return }
-            last = nil
+            guard let view = recognizer.view as? CircleTouchView, !view.tookPress else { return }
             let moved = recognizer.translation(in: view), speed = recognizer.velocity(in: view)
-            if abs(moved.y) > abs(moved.x) {
-                if abs(moved.y) > 40 || abs(speed.y) > 400 { parent.slide(moved.y < 0 ? .top : .bottom) }
-            } else if abs(moved.x) > 40 || abs(speed.x) > 400 {
-                parent.slide(moved.x < 0 ? .leading : .trailing)
+            switch recognizer.state {
+            case .began:
+                last = nil
+                // The translation can still be zero when the slide begins, and the finger's speed already says which
+                // way it goes.
+                let way = moved == .zero ? speed : moved
+                sideways = abs(way.x) > abs(way.y)
+                guard sideways else { return }
+                // The record that moves under the finger shows its cover, without the dimmed look of a press.
+                parent.hot(false)
+                parent.drag(moved.x)
+            case .changed:
+                if sideways { parent.drag(moved.x) }
+            case .ended:
+                if sideways {
+                    parent.release(moved.x, speed.x)
+                } else if abs(moved.y) > 40 || abs(speed.y) > 400 {
+                    parent.slide(moved.y > 0)
+                }
+            case .cancelled, .failed:
+                if sideways { parent.release(0, 0) }
+            default:
+                break
             }
         }
 
