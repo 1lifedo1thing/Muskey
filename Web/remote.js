@@ -424,6 +424,9 @@
     let relative = false;
     let speed = 1;
     let muted = new Set();
+    /** Keep Key, Keep Tempo and Keep Instruments on the Mac: the next songs get the key, the tempo or the instruments. */
+    let keeps = { keepKey: false, keepTempo: false, keepInstruments: false };
+    const keepsOf = (state) => ({ keepKey: Boolean(state?.keepKey), keepTempo: Boolean(state?.keepTempo), keepInstruments: Boolean(state?.keepInstruments) });
     let sheet = null;
     /** A change made here a moment ago, which the next answers about the Mac's state don't undo. */
     let touched = 0;
@@ -809,6 +812,7 @@
         speed = state.speed;
         muted = new Set(state.mutedStems || []);
         volumes = { ...(state.stemVolumes || {}) };
+        keeps = keepsOf(state);
         touched = 0;
         songCover = undefined;
         shared = null;
@@ -940,13 +944,16 @@
             const stems = new Set(state.mutedStems || []);
             const levels = state.stemVolumes || {};
             const sameLevels = STEMS.every((s) => Math.abs((levels[s.name] ?? 1) - volumeOf(s.name)) < 0.001);
+            const kept = keepsOf(state);
             const changed = shift !== state.shift || relative !== state.relative || Math.abs(speed - state.speed) > 0.001
-                || stems.size !== muted.size || [...stems].some((name) => !muted.has(name)) || drawnKey !== (state.key ?? null) || !sameLevels;
+                || stems.size !== muted.size || [...stems].some((name) => !muted.has(name)) || drawnKey !== (state.key ?? null) || !sameLevels
+                || Object.keys(kept).some((name) => kept[name] !== keeps[name]);
             shift = state.shift;
             relative = state.relative;
             speed = state.speed;
             muted = stems;
             volumes = { ...levels };
+            keeps = kept;
             if (changed) drawAll();
         }
     }
@@ -1005,8 +1012,16 @@
         drawKeys();
         drawSpeed();
         drawStems();
+        drawKeeps();
         drawSaveAndNotes();
     }
+
+    /** The Keep buttons: Keep key beside the key once the song's key is known, Keep in the Tempo and Instruments heads. */
+    function drawKeeps() {
+        for (const [id, name] of KEEPS) $(id).setAttribute("aria-pressed", String(keeps[name]));
+        $("keep-key").hidden = !state?.key && !keeps.keepKey;
+    }
+    const KEEPS = [["keep-key", "keepKey"], ["keep-tempo", "keepTempo"], ["keep-instruments", "keepInstruments"]];
 
     // MARK: Key
 
@@ -5432,6 +5447,14 @@
     ringGestures();
     $("speed-reset").onclick = () => setSpeed(1);
     $("key-reset").onclick = () => setKey(0, false);
+    // The Mac applies the kept key, tempo and instruments to every song that starts after this one.
+    for (const [id, name] of KEEPS) {
+        $(id).onclick = () => {
+            keeps = { ...keeps, [name]: !keeps[name] };
+            drawKeeps();
+            live({ [name]: keeps[name] });
+        };
+    }
     // Every instrument plays again, at 100%.
     $("play-all").onclick = () => {
         for (const s of STEMS) {

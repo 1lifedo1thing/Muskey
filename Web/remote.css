@@ -929,6 +929,13 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 .sec { display: grid; gap: 8px; }
 .sec-head { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 2px; }
 .sec-label { font-size: 13px; font-weight: 650; color: color-mix(in srgb, var(--muted) 80%, transparent); }
+.label-main { display: inline-flex; align-items: center; gap: 8px; }
+/* Keep Key, Keep Tempo and Keep Instruments: a capsule with a lock, red while the next songs get the change */
+.keep { position: relative; display: inline-flex; align-items: center; gap: 4px; flex: none; height: 24px; padding: 0 9px; border-radius: 12px; background: var(--fill); color: var(--muted); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.keep::before { content: ""; position: absolute; inset: -10px 0; }
+.keep .icon { width: 11px; height: 11px; --symbol: url(/api/symbol/lock.open); }
+.keep[aria-pressed="true"] { background: var(--red-tint); color: var(--red-text); }
+.keep[aria-pressed="true"] .icon { --symbol: url(/api/symbol/lock.fill); }
 
 /* Tempo: one capsule with steps of 1% and 5% on each side of the tempo, which a slide changes smoothly */
 .wide-step { display: flex; align-items: center; height: 52px; padding: 4px; gap: 3px; border-radius: 18px; background: var(--fill); }
