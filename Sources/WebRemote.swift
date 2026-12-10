@@ -153,7 +153,7 @@ struct WebNotes: Encodable {
         var rewindAgo: Double?
         /// The song steps back soon: stems or lyrics are prepared while it plays, and the phone asks more often.
         var rewindSoon = false
-        /// Keep Key, Keep Tempo and Keep Instruments: the next songs get the key, the tempo or the instruments of this one.
+        /// Lock Key, Lock Tempo and Lock Instruments: the next songs get the key, the tempo or the instruments of this one.
         var keepKey = false
         var keepTempo = false
         var keepInstruments = false
@@ -1029,7 +1029,7 @@ struct WebNotes: Encodable {
         var key: String?
         var speed: Double?
         var stems: [String]?
-        /// Keep Key, Keep Tempo and Keep Instruments, which change at once and wait for nothing.
+        /// Lock Key, Lock Tempo and Lock Instruments, which change at once and wait for nothing.
         var keepKey: Bool?
         var keepTempo: Bool?
         var keepInstruments: Bool?
@@ -1047,8 +1047,8 @@ struct WebNotes: Encodable {
         var notes: String?
         /// m4a for the changed song, json for its notes.
         var format: String?
-        /// The iPhone app sets the key, the tempo and the instruments of the song itself, so the Mac's Keep Key, Keep
-        /// Tempo and Keep Instruments leave the song alone.
+        /// The iPhone app sets the key, the tempo and the instruments of the song itself, so the Mac's Lock Key, Lock
+        /// Tempo and Lock Instruments leave the song alone.
         var ownChanges: Bool?
     }
 

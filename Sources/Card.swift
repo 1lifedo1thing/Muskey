@@ -345,7 +345,7 @@ private struct IdleButton: View {
     }
 }
 
-/// The pills under the title: the song's tempo, then the change of key with its shift (red when Keep Key made it), or
+/// The pills under the title: the song's tempo, then the change of key with its shift (red when Lock Key made it), or
 /// the kept key that a new song waits for. A pitch change that failed takes the place of all of them.
 struct ShiftPills: View {
     @ObservedObject var model: HUDModel
@@ -416,11 +416,11 @@ struct ShiftPills: View {
 
     @ViewBuilder private var keyPills: some View {
         if let pending = model.pending {
-            // In the red of Keep Key, which turns it into the move once the song's key is found.
+            // In the red of Lock Key, which turns it into the move once the song's key is found.
             KeyMovePill(from: nil, to: pending, hue: .red, waiting: true, palette: palette, expanded: $keyExpanded)
                 .transition(.opacity)
         } else if let moved = model.moved {
-            // In the red of Keep Key, which made the change.
+            // In the red of Lock Key, which made the change.
             KeyMovePill(from: moved.from, to: moved.to, shift: model.shift, hue: .red, palette: palette, expanded: $keyExpanded)
                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
         } else if model.shift != 0 {
@@ -569,18 +569,18 @@ struct FailedSpeedPill: View {
     }
 }
 
-/// The Keep pill, and Stop Pitch Change while a pitch change runs or a new song waits to be moved. The card puts the
-/// two on rows of their own, with `stop` or `keep` false.
+/// The lock, and Stop Pitch Change while a pitch change runs or a new song waits to be moved. The card puts the lock at
+/// the left end of its row, apart from Stop Pitch Change, with `lock` false.
 struct PitchControls: View {
     @ObservedObject var model: HUDModel
     let palette: Palette
     var small = false
-    var keep = true
+    var lock = true
     var stop = true
 
     var body: some View {
         HStack(spacing: small ? 6 : 8) {
-            if keep { KeepControls(model: model, palette: palette, small: small) }
+            if lock { LockPill(model: model, palette: palette, small: small) }
             // Also while a new song plays in its own key and waits for the move: the pitch change still runs.
             if stop, model.shift != 0 || model.pending != nil {
                 HUDButton(title: "Stop Pitch Change", symbol: "stop.fill", palette: palette, small: small, action: model.onStop)
@@ -590,9 +590,87 @@ struct PitchControls: View {
     }
 }
 
-/// Keep Key, Keep Tempo and Keep Instruments in one pill: what every next song gets from the song that plays now. Each
-/// toggle shows its key, and turns to the red of a kept key while it is on.
-struct KeepControls: View {
+/// Lock Key, Lock Tempo and Lock Instruments, folded into a lock that turns red while any of them is on. The lock opens
+/// into the pill of the three toggles while the pointer rests on it, or after K, which then takes K, T or I for one of
+/// them. The open pill is drawn over what is beside the lock, so nothing moves and the glass keeps its size: over the
+/// hints to its left in the band, and over Stop Pitch Change to its right in the card (`opensLeft` false).
+struct LockPill: View {
+    @ObservedObject var model: HUDModel
+    let palette: Palette
+    var small = false
+    var opensLeft = true
+    @State private var expanding: Task<Void, Never>?
+
+    var body: some View {
+        LockGlyph(on: false, palette: palette, action: {})
+            .hidden()
+            .overlay(alignment: opensLeft ? .trailing : .leading) {
+                Group {
+                    if model.lockOpen {
+                        LockControls(model: model, palette: palette, small: small)
+                            .transition(.opacity)
+                    } else {
+                        LockGlyph(on: model.anyLock, palette: palette) {
+                            expanding?.cancel()
+                            model.lockHovered = true
+                        }
+                        .help("Lock the key, the tempo or the instruments for the next songs (K)")
+                        .accessibilityLabel("Lock")
+                        .accessibilityValue(model.lockedNames)
+                        .transition(.opacity)
+                    }
+                }
+                .onHover { on in
+                    expanding?.cancel()
+                    guard on else { return model.lockHovered = false }
+                    // Open already, after K: the pointer keeps it open past the time that K gives it.
+                    guard !model.lockOpen else { return model.lockHovered = true }
+                    // Waits for the pointer to rest, so a pointer that crosses the lock doesn't cover the hints.
+                    expanding = Task { @MainActor in
+                        try? await Task.sleep(for: KeyMovePill.expandDelay)
+                        guard !Task.isCancelled else { return }
+                        model.lockHovered = true
+                    }
+                }
+            }
+            .animation(.easeOut(duration: 0.12), value: model.lockOpen)
+            .onDisappear {
+                expanding?.cancel()
+                model.lockHovered = false
+            }
+    }
+}
+
+/// The lock while it is folded: open and grey while every lock is off, closed and red while any of them is on.
+private struct LockGlyph: View {
+    let on: Bool
+    let palette: Palette
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button(action: action) {
+            // The open lock is the wider glyph, and holds the place of the closed one.
+            Image(systemName: "lock.open")
+                .hidden()
+                .overlay { Image(systemName: on ? "lock.fill" : "lock.open") }
+                .font(.system(size: HUDButton.questionSize * 0.45, weight: .bold))
+                .foregroundStyle(on ? StripColors.text(.red, colorScheme) : hovering ? palette.ink : palette.muted)
+                .frame(width: HUDButton.questionSize, height: HUDButton.questionSize)
+                .background(Circle().fill(on ? StripColors.tint(.red, strong: true, colorScheme) : palette.ink.opacity(hovering ? 0.08 : 0)))
+                .overlay(Circle().strokeBorder(palette.ink.opacity(on ? 0 : 0.22), lineWidth: 1))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// Lock Key, Lock Tempo and Lock Instruments in one pill: what every next song gets from the song that plays now. Each
+/// toggle shows the key that follows K for it, and turns to the red of a locked key while it is on.
+struct LockControls: View {
     @ObservedObject var model: HUDModel
     let palette: Palette
     var small = false
@@ -600,13 +678,12 @@ struct KeepControls: View {
     var body: some View {
         HStack(spacing: small ? 1 : 2) {
             Label {
-                Text("Keep")
+                Text("Lock")
             } icon: {
-                // The open lock is the wider one, and keeps its width while the closed lock shows, so the pill and the
-                // glass keep their sizes when a toggle turns on.
+                // The open lock is the wider one, and keeps its width while the closed lock shows.
                 Image(systemName: "lock.open")
                     .hidden()
-                    .overlay { Image(systemName: model.keepKey || model.keepTempo || model.keepInstruments ? "lock.fill" : "lock.open") }
+                    .overlay { Image(systemName: model.anyLock ? "lock.fill" : "lock.open") }
             }
                 .labelStyle(SpacedLabel(spacing: small ? 4 : 5))
                 .font(.system(size: small ? 11 : 13, weight: .semibold, design: .rounded))
@@ -615,13 +692,13 @@ struct KeepControls: View {
                 .padding(.leading, small ? 8 : 10)
                 .padding(.trailing, small ? 2 : 3)
                 .accessibilityHidden(true)
-            KeepToggle(title: "Key", accessibility: "Keep Key", key: "K", isOn: model.keepKey, small: small, palette: palette, action: model.onKeep)
-                .help(model.heard.map { "Play the next songs in \($0.name) (K)" } ?? "Keep Key (K)")
-            KeepToggle(title: "Tempo", accessibility: "Keep Tempo", key: "\\", isOn: model.keepTempo, small: small, palette: palette, action: model.onKeepTempo)
-                .help("Play the next songs at \(Int((model.speed * 100).rounded()))% tempo (\\)")
-            KeepToggle(title: "Instruments", accessibility: "Keep Instruments", key: "I", isOn: model.keepInstruments, small: small, palette: palette,
+            LockToggle(title: "Key", accessibility: "Lock Key", key: "K", isOn: model.keepKey, small: small, palette: palette, action: model.onKeep)
+                .help(model.heard.map { "Play the next songs in \($0.name) (K K)" } ?? "Lock Key (K K)")
+            LockToggle(title: "Tempo", accessibility: "Lock Tempo", key: "T", isOn: model.keepTempo, small: small, palette: palette, action: model.onKeepTempo)
+                .help("Play the next songs at \(Int((model.speed * 100).rounded()))% tempo (K T)")
+            LockToggle(title: "Instruments", accessibility: "Lock Instruments", key: "I", isOn: model.keepInstruments, small: small, palette: palette,
                        action: model.onKeepInstruments)
-                .help("Play the next songs with these instruments (I)")
+                .help("Play the next songs with these instruments (K I)")
         }
         .padding(2)
         .background(Capsule().fill(palette.ink.opacity(0.08)))
@@ -629,7 +706,7 @@ struct KeepControls: View {
     }
 }
 
-private struct KeepToggle: View {
+private struct LockToggle: View {
     let title: LocalizedStringKey
     let accessibility: LocalizedStringKey
     let key: String
@@ -670,7 +747,7 @@ private struct KeepToggle: View {
 }
 
 /// The single card: the record in the middle, with a ring around it that fills as the listen goes on, and from the
-/// first estimate the twelve keys around it by fifths. The title, the pills and the song go under it, and the Keep pill and
+/// first estimate the twelve keys around it by fifths. The title, the pills and the song go under it, and the lock and
 /// Stop Pitch Change along the bottom, with a ? button for the shortcuts, which take the place of the whole card.
 struct HUDCard: View {
     @ObservedObject var model: HUDModel
@@ -802,22 +879,22 @@ struct HUDCard: View {
             }
 
             if showsKeys {
-                VStack(spacing: 8) {
-                    // The Keep pill is wider than the card's row beside Stop Pitch Change, so it has a row of its own.
-                    PitchControls(model: model, palette: palette, small: true, stop: false)
+                HStack(spacing: 8) {
+                    // As wide as the ? button, so Stop Pitch Change sits in the middle. The open lock covers it.
+                    LockPill(model: model, palette: palette, small: true, opensLeft: false)
                         .modifier(FocusDim(on: true))
-                    HStack(spacing: 8) {
-                        // As wide as the ? button, so Stop Pitch Change sits in the middle.
-                        Color.clear.frame(width: HUDButton.questionSize, height: 1)
-                        Spacer(minLength: 0)
-                        PitchControls(model: model, palette: palette, small: true, keep: false)
-                            .modifier(FocusDim(on: true))
-                        Spacer(minLength: 0)
-                        RoundButton(symbol: "questionmark", help: "Shortcuts (?)", isOn: model.shortcuts, size: HUDButton.questionSize, palette: palette) { model.shortcuts.toggle() }
-                    }
-                    // The row keeps its height while Stop Pitch Change isn't there, so the card doesn't change height.
-                    .frame(height: HUDButton.smallHeight)
+                        .zIndex(1)
+                    Spacer(minLength: 0)
+                    PitchControls(model: model, palette: palette, small: true, lock: false)
+                        .modifier(FocusDim(on: true))
+                        .opacity(model.lockOpen ? 0 : 1)
+                        .allowsHitTesting(!model.lockOpen)
+                    Spacer(minLength: 0)
+                    RoundButton(symbol: "questionmark", help: "Shortcuts (?)", isOn: model.shortcuts, size: HUDButton.questionSize, palette: palette) { model.shortcuts.toggle() }
                 }
+                // The row keeps its height while Stop Pitch Change isn't there, so the card doesn't change height.
+                .frame(height: HUDButton.smallHeight)
+                .animation(.easeOut(duration: 0.12), value: model.lockOpen)
                 .padding(.top, 14)
                 .transition(.opacity)
             }
@@ -825,7 +902,7 @@ struct HUDCard: View {
         .padding(.horizontal, 18)
         .padding(.top, 16)
         .padding(.bottom, showsKeys ? 12 : 18)
-        // Wide enough for the Keep pill, and for Stop Pitch Change between the two 20-point ends of the bottom row.
+        // Wide enough for Stop Pitch Change between the two 20-point ends of the bottom row, and for the open lock.
         .frame(width: ring + 84)
         .animation(.snappy(duration: 0.25), value: model.lyricsShown)
         .animation(.snappy(duration: 0.3), value: model.relativeKeys)

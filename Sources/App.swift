@@ -201,13 +201,24 @@ final class HUDModel: ObservableObject {
     @Published var captureReminder: CaptureFeature?
     var onCaptureSettings: () -> Void = {}
     var onCaptureDismiss: () -> Void = {}
-    /// A key is kept, and every song that starts playing gets moved to it. Keep Key shows red only then.
+    /// A key is locked, and every song that starts playing gets moved to it. Lock Key shows red only then.
     @Published var keepKey = false
-    /// Keep Tempo: every song that starts playing gets the speed that was kept.
+    /// Lock Tempo: every song that starts playing gets the speed that was locked.
     @Published var keepTempo = false
-    /// Keep Instruments: every song that starts playing gets the muted instruments and the volumes that were kept.
+    /// Lock Instruments: every song that starts playing gets the muted instruments and the volumes that were locked.
     @Published var keepInstruments = false
-    /// The key that Keep Key moved a new song from, and the key it moved it to: G♯ minor to C minor.
+    /// The pointer rested on the lock, or clicked it, and it shows the pill of the three locks.
+    @Published var lockHovered = false
+    /// K opened the lock, and K, T or I toggles one of the locks for a moment.
+    @Published var lockChord = false
+    var lockOpen: Bool { lockHovered || lockChord }
+    var anyLock: Bool { keepKey || keepTempo || keepInstruments }
+    /// The locks that are on, for VoiceOver: `Key, Tempo`, or `Off`.
+    var lockedNames: String {
+        let names = [keepKey ? "Key" : nil, keepTempo ? "Tempo" : nil, keepInstruments ? "Instruments" : nil].compactMap { $0 }
+        return names.isEmpty ? "Off" : names.joined(separator: ", ")
+    }
+    /// The key that Lock Key moved a new song from, and the key it moved it to: G♯ minor to C minor.
     @Published var moved: KeyMove?
     /// The kept key that a new song is going to. Until the first estimate of the song's own key, the song plays in
     /// that key, and the HUD shows where it is going with a spinner.
@@ -857,7 +868,7 @@ struct HUDView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: focus ? .center : model.card ? .bottom : .top)
     }
 
-    /// The key beside the record, with the hint bar along the bottom, which has the Keep pill and Stop Pitch Change at
+    /// The key beside the record, with the hint bar along the bottom, which has the lock and Stop Pitch Change at
     /// its right end.
     private func wide(_ palette: Palette) -> some View {
         VStack(spacing: 0) {
@@ -920,15 +931,20 @@ struct HUDView: View {
             .padding(.bottom, showsStrip ? 16 : 22)
 
             if showsStrip, let key = model.key {
-                // The ? button sits as close to the Keep pill as Stop Pitch Change does.
-                HStack(spacing: 6) {
-                    // The stem picker of T has its own keys under it, and the keys of the key row don't work while it shows.
-                    BandKeys(wave: model.wave, seek: model.seekable, loop: model.loop != nil, hintsOpacity: model.notesPicking == nil ? model.hintsOpacity : 0, palette: palette) {
+                HStack(spacing: 16) {
+                    // The stem picker of T has its own keys under it, and the keys of the key row don't work while it
+                    // shows. The open lock is drawn over the hints, which fade out under it.
+                    WaveformKeysSwap(wave: model.wave, alignment: .leading, seek: model.seekable, loop: model.loop != nil, palette: palette) {
                         KeyHints(lyrics: model.lyricsShown, vocals: model.stemsAvailable, seek: model.seekable, restart: model.restartable, chords: !model.chords.isEmpty, otherMode: key.minor != model.relative ? "major" : "minor", palette: palette)
-                    } controls: {
-                        PitchControls(model: model, palette: palette, small: true)
                     }
-                    RoundButton(symbol: "questionmark", help: "Shortcuts (?)", isOn: model.shortcuts, size: HUDButton.questionSize, palette: palette) { model.shortcuts.toggle() }
+                    .opacity(model.notesPicking == nil && !model.lockOpen ? model.hintsOpacity : 0)
+                    .animation(.easeOut(duration: 0.12), value: model.lockOpen)
+                    Spacer(minLength: 0)
+                    // The ? button sits as close to the lock as Stop Pitch Change does.
+                    HStack(spacing: 6) {
+                        PitchControls(model: model, palette: palette, small: true)
+                        RoundButton(symbol: "questionmark", help: "Shortcuts (?)", isOn: model.shortcuts, size: HUDButton.questionSize, palette: palette) { model.shortcuts.toggle() }
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.leading, 20)
@@ -1862,8 +1878,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Files opened before the app finished launching, as with Open With.
     private var openedEarly: [URL]?
     private var launched = false
-    /// The key that every song gets moved to when it starts playing: set while Keep Key is on, from the key that
-    /// was heard when a key was picked or Keep Key was turned on.
+    /// The key that every song gets moved to when it starts playing: set while Lock Key is on, from the key that
+    /// was heard when a key was picked or Lock Key was turned on.
     private var keptKey: DetectedKey? {
         didSet {
             // The button shows the lock itself, so it is never red while no key is kept, as after a relaunch.
@@ -1872,7 +1888,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             refreshStatus()
         }
     }
-    /// The speed that every song gets when it starts playing: set while Keep Tempo is on, from the tempo that played
+    /// The speed that every song gets when it starts playing: set while Lock Tempo is on, from the tempo that played
     /// when it was turned on, and from every change of the tempo after that.
     private var keptSpeed: Double? {
         didSet {
@@ -1880,7 +1896,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if keptSpeed != oldValue { refreshStatus() }
         }
     }
-    /// The muted instruments and the volumes that every song gets when it starts playing: set while Keep Instruments
+    /// The muted instruments and the volumes that every song gets when it starts playing: set while Lock Instruments
     /// is on, from the instruments as they played when it was turned on, and from every change of them after that.
     private var keptStems: KeptStems? {
         didSet {
@@ -1945,8 +1961,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Settings > General > Pause timeout: once the song has been paused that long with the HUD hidden, the pitch change,
-    /// the tempo change and the stems stop, as Stop Pitch Change and the original tempo would have them. Keep Key,
-    /// Keep Tempo and Keep Instruments turn off too, and nothing comes back when the song plays again.
+    /// the tempo change and the stems stop, as Stop Pitch Change and the original tempo would have them. Lock Key,
+    /// Lock Tempo and Lock Instruments turn off too, and nothing comes back when the song plays again.
     private var pauseStopWork: DispatchWorkItem?
 
     private var pauseStopWaits: Bool {
@@ -2571,10 +2587,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var follow: DetectedKey?
     /// The first estimate of that listen has moved the song, and the key and shift hold until the listen ends.
     private var followApplied = false
-    /// The key to follow was picked by a person during a listen, not kept by Keep Key: the final estimate keeps that
+    /// The key to follow was picked by a person during a listen, not kept by Lock Key: the final estimate keeps that
     /// key, and the HUD shows no red pill for it.
     private var followByPerson = false
-    /// A new song plays in its original key for at least this long before Keep Key moves it.
+    /// A new song plays in its original key for at least this long before Lock Key moves it.
     private static let originalKeyFor: TimeInterval = 3
     private var songChangedAt = Date.distantPast
     private let keyCache = KeyCache()
@@ -2594,7 +2610,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var redetecting = false
     /// The HUD was opened by a person (the hotkey, the menu, a click, an opened song), or showed already when the song
     /// changed, so it stays up after the result until it is closed, unless Auto-hide is on. A HUD that a song change
-    /// opened with Keep Key on closes after the period of Auto-hide either way.
+    /// opened with Lock Key on closes after the period of Auto-hide either way.
     private var stayOpen = false
     private let keyLookup = KeyLookup()
     private var keyMonitor: Any?
@@ -2626,7 +2642,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var seconds: Double { Self.stringOption("--seconds").flatMap(Double.init) ?? Double(prefs.listenSeconds) }
     private let silenceAfter = KeyAnalyzer.firstEstimateAfter + 0.5
     /// How long a result stays up before the HUD closes, or nil when it stays up until it is closed. With Auto-hide
-    /// off, only a HUD that a song change opened with Keep Key on closes by itself. `--show SECONDS` sets the period
+    /// off, only a HUD that a song change opened with Lock Key on closes by itself. `--show SECONDS` sets the period
     /// for tests.
     private var resultHideDelay: TimeInterval? {
         guard prefs.autoHide || !stayOpen else { return nil }
@@ -3501,7 +3517,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Plays the inputs of the tool in the HUD, or listens to the song that plays now, and applies the changes once
     /// the song plays and its key is known: the key, the speed, the region loop, the stems and the notes window.
     @MainActor private func cliPlay(_ request: CLIRequest, job: CLIJob) {
-        // Keep Key, Keep Tempo and Keep Instruments change at once: they are for the next songs, which need no listen.
+        // Lock Key, Lock Tempo and Lock Instruments change at once: they are for the next songs, which need no listen.
         if request.changesKeeps {
             if let error = setKeeps(key: request.keepKey, tempo: request.keepTempo, instruments: request.keepInstruments) { return job.fail(error) }
             if request.onlyKeeps { return job.finish(keptMessage) }
@@ -6110,7 +6126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log("the song plays again, and so does the listen")
     }
 
-    /// A song whose key a full listen found before shows that key at once, with no listen, unless Keep Key has to move
+    /// A song whose key a full listen found before shows that key at once, with no listen, unless Lock Key has to move
     /// it, which waits for the listen. A song with only Noiseblend's key starts on that key: the HUD shows it with its
     /// row right away, the listen still runs, and only its final estimate can change the key. Runs again on each Now
     /// Playing update until the first estimate, since the helper that reads the song starts with the HUD, and once
@@ -6691,6 +6707,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if code == kVK_Escape { model.shortcuts = false }
             return true
         }
+        // After K, the lock is open, and K, T or I toggles Lock Key, Lock Tempo or Lock Instruments, ahead of what
+        // those keys do alone: T opens the notes picker only when K came before it. Escape folds the lock, and any
+        // other key folds it and does what it does alone.
+        if model.lockChord {
+            if !shift, !option, let toggle = [kVK_ANSI_K: toggleKeep, kVK_ANSI_T: toggleKeepTempo, kVK_ANSI_I: toggleKeepInstruments][code] {
+                toggle()
+                openLockChord()
+                return true
+            }
+            closeLockChord()
+            if code == kVK_Escape { return true }
+        }
         // The stem picker of T takes the numbers, Return and Escape, and leaves Space to play or pause.
         if model.notesPicking != nil {
             switch code {
@@ -6793,9 +6821,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case kVK_ANSI_L: toggleLyrics()
             // Karaoke has no layout button, and the layout under it would change out of sight.
             case kVK_ANSI_S where !model.lyricsFocus: toggleLayout()
-            case kVK_ANSI_K: toggleKeep()
-            case kVK_ANSI_Backslash: toggleKeepTempo()
-            case kVK_ANSI_I: toggleKeepInstruments()
+            case kVK_ANSI_K: openLockChord()
             // Karaoke changes the key with the keys of the key row, which shows while the pointer is over the key
             // at the top. Delete in the original key has nothing to undo, and leaves karaoke as it is.
             case kVK_Delete where model.lyricsFocus && model.shift == 0 && !model.relative && model.pending == nil: break
@@ -6811,9 +6837,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // In the original key, with no move waiting for a new song's key, there is nothing to undo: close the HUD.
         case kVK_Delete where model.shift == 0 && !model.relative && model.pending == nil: closeHUD()
         case kVK_Delete: change(to: 0, relative: false)
-        case kVK_ANSI_K: toggleKeep()
-        case kVK_ANSI_Backslash: toggleKeepTempo()
-        case kVK_ANSI_I: toggleKeepInstruments()
+        case kVK_ANSI_K: openLockChord()
         case kVK_ANSI_S: toggleLayout()
         default: return handlePitchKey(code, shift: shift, option: option)
         }
@@ -7616,24 +7640,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setShift(semitones, relative: relative)
     }
 
-    /// Keep Key in the HUD, the K key, the menu and the phone: the key that is heard now is the one every next song gets.
+    /// Folds the lock again after K, when no second key came in time.
+    private var lockChordTimer: Timer?
+
+    /// K opens the lock for a second key: K, T or I toggles one of the locks. Each of them gives the next one the same
+    /// time, so K T I turns on two locks.
+    private func openLockChord() {
+        lockChordTimer?.invalidate()
+        lockChordTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in
+            DispatchQueue.main.async { self?.closeLockChord() }
+        }
+        guard !model.lockChord else { return }
+        model.lockChord = true
+        updateHoverKeys()
+    }
+
+    private func closeLockChord() {
+        lockChordTimer?.invalidate()
+        lockChordTimer = nil
+        guard model.lockChord else { return }
+        model.lockChord = false
+        updateHoverKeys()
+    }
+
+    /// Lock Key in the HUD, K K, the menu and the phone: the key that is heard now is the one every next song gets.
     private func toggleKeep() {
         if !model.picking, state != .idle { pickKey() }
         if keptKey == nil {
             let base = state == .idle ? shiftBase : model.key ?? shiftBase
-            guard let base else { return log("no key to keep yet") }
+            guard let base else { return log("no key to lock yet") }
             keptKey = model.shown(base.transposed(by: model.shift))
-            log("keeping \(keptKey!.name) for the next songs")
+            log("locking \(keptKey!.name) for the next songs")
         } else {
             keptKey = nil
             follow = nil
             model.pending = nil
-            log("not keeping a key for the next songs")
+            log("not locking a key for the next songs")
             if !pitchWanted, !model.picking, pitch.running { pitch.stopSmoothly { [self] in logShift() } }
         }
     }
 
-    /// Keep Tempo in the HUD, the \ key, the menu and the phone: the tempo that plays now is the one every next song gets.
+    /// Lock Tempo in the HUD, K T, the menu and the phone: the tempo that plays now is the one every next song gets.
     private func toggleKeepTempo() {
         if !model.picking, state != .idle { pickKey() }
         keepTempo(keptSpeed == nil)
@@ -7642,10 +7689,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func keepTempo(_ on: Bool) {
         guard on != (keptSpeed != nil) else { return }
         keptSpeed = on ? currentSpeed : nil
-        log(on ? String(format: "keeping the tempo at %.0f%% for the next songs", currentSpeed * 100) : "not keeping the tempo for the next songs")
+        log(on ? String(format: "locking the tempo at %.0f%% for the next songs", currentSpeed * 100) : "not locking the tempo for the next songs")
     }
 
-    /// Keep Instruments in the HUD, the I key, the menu and the phone: the instruments as they play now are the ones
+    /// Lock Instruments in the HUD, K I, the menu and the phone: the instruments as they play now are the ones
     /// every next song gets.
     private func toggleKeepInstruments() {
         if !model.picking, state != .idle { pickKey() }
@@ -7655,38 +7702,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func keepInstruments(_ on: Bool) {
         guard on != (keptStems != nil) else { return }
         keptStems = on ? KeptStems(muted: model.stemsMuted, volumes: model.stemVolumes) : nil
-        log(on ? "keeping the instruments for the next songs (\(model.stemsMuted.count) muted, \(model.stemVolumes.count) at another volume)"
-            : "not keeping the instruments for the next songs")
+        log(on ? "locking the instruments for the next songs (\(model.stemsMuted.count) muted, \(model.stemVolumes.count) at another volume)"
+            : "not locking the instruments for the next songs")
     }
 
-    /// A change of the instruments by a person while Keep Instruments is on is the one that the next songs get.
+    /// A change of the instruments by a person while Lock Instruments is on is the one that the next songs get.
     private func syncKeptStems() {
         guard keptStems != nil, !applyingKept else { return }
         keptStems = KeptStems(muted: model.stemsMuted, volumes: model.stemVolumes)
     }
 
-    /// The keep toggles from the `muskey` tool and the web remote. An error when there is no key to keep yet.
+    /// The locks from the `muskey` tool and the web remote. An error when there is no key to lock yet.
     @MainActor private func setKeeps(key: Bool?, tempo: Bool?, instruments: Bool?) -> String? {
         if let tempo { keepTempo(tempo) }
         if let instruments { keepInstruments(instruments) }
         if let key, key != (keptKey != nil) {
             toggleKeep()
-            if key, keptKey == nil { return "no key to keep yet" }
+            if key, keptKey == nil { return "no key to lock yet" }
         }
         return nil
     }
 
-    /// What the tool prints after it changed the keep toggles.
+    /// What the tool prints after it changed the locks.
     private var keptMessage: String {
         let kept = [keptKey.map { "the key (\($0.name))" }, keptSpeed.map { String(format: "the tempo (%.0f%%)", $0 * 100) },
                     keptStems == nil ? nil : "the instruments"].compactMap { $0 }
-        guard let last = kept.last else { return "Not keeping the key, the tempo or the instruments for the next songs" }
-        return "Keeping \(kept.count == 1 ? last : kept.dropLast().joined(separator: ", ") + " and " + last) for the next songs"
+        guard let last = kept.last else { return "Not locking the key, the tempo or the instruments for the next songs" }
+        return "Locking \(kept.count == 1 ? last : kept.dropLast().joined(separator: ", ") + " and " + last) for the next songs"
     }
 
-    /// Keep Tempo and Keep Instruments on a song that starts playing: the kept tempo and instruments win over the ones
+    /// Lock Tempo and Lock Instruments on a song that starts playing: the kept tempo and instruments win over the ones
     /// that the last song played with. With both off, a new song plays on at the last song's tempo and with its
-    /// instruments, as it always did. Keep Key runs in `songChanged`, which waits for the new song's key.
+    /// instruments, as it always did. Lock Key runs in `songChanged`, which waits for the new song's key.
     /// A song change never asks for System Audio Recording, so another app's song only gets them with it granted.
     private func applyKept() {
         if keptSkipped {
@@ -9231,6 +9278,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hoverKeysForQueue = false
     private var hoverKeysForRecents = false
     private var hoverKeysForChords = false
+    private var hoverKeysForLockChord = false
     private var hoverKeysForLoopEnd = false
     private var hoverKeysForNotes = false
     private var hoverKeysForKey = false
@@ -9277,7 +9325,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 || hoverKeysForRestart != model.restartable || hoverKeysForSave != model.savable
                 || hoverKeysForRecord != model.overRecord || hoverKeysForWaveform != model.wave.hovered || hoverKeysForBars != waveformNumbersBars
                 || hoverKeysForQueue != model.queueShown || hoverKeysForRecents != model.recentsFlipped || hoverKeysForLoopEnd != (model.wave.loopEnd != nil)
-                || hoverKeysForChords != !model.chords.isEmpty || hoverKeysForNotes != (model.notesPicking != nil) || hoverKeysLock != lock || hoverKeysQuestion != LayoutKey.questionMark))
+                || hoverKeysForChords != !model.chords.isEmpty || hoverKeysForNotes != (model.notesPicking != nil) || hoverKeysLock != lock || hoverKeysQuestion != LayoutKey.questionMark
+                || hoverKeysForLockChord != model.lockChord))
         else { return }
         if Self.logKeys, wanted == hoverKeys.isEmpty { log("keys over the HUD \(wanted ? "on" : "off")", .debug) }
         guard wanted else { return hoverKeys = [:] }
@@ -9308,6 +9357,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hoverKeysForRecents = model.recentsFlipped
         hoverKeysForLoopEnd = model.wave.loopEnd != nil
         hoverKeysForChords = !model.chords.isEmpty
+        hoverKeysForLockChord = model.lockChord
         hoverKeysForNotes = model.notesPicking != nil
         hoverKeysLock = lock
         hoverKeysQuestion = LayoutKey.questionMark
@@ -9338,7 +9388,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let modifiers = [0, shiftKey, optionKey, optionKey | shiftKey]
         // ? shows the shortcuts.
         var keys: [(Int, Int)] = [kVK_Escape, kVK_Space, kVK_ANSI_N, kVK_ANSI_P].map { ($0, 0) } + question
-        if keyed { keys += [kVK_ANSI_K, kVK_ANSI_Backslash, kVK_ANSI_I, kVK_ANSI_L, kVK_ANSI_S].map { ($0, 0) } + [(kVK_ANSI_W, 0), (kVK_ANSI_W, optionKey)] }
+        if keyed { keys += [kVK_ANSI_K, kVK_ANSI_L, kVK_ANSI_S].map { ($0, 0) } + [(kVK_ANSI_W, 0), (kVK_ANSI_W, optionKey)] }
+        // After K, the second key of a lock: K, T or I, which karaoke takes too.
+        if model.lockChord { keys += [kVK_ANSI_K, kVK_ANSI_T, kVK_ANSI_I].map { ($0, 0) } }
         if model.seekable || model.loop != nil { keys += [(kVK_ANSI_R, 0), (kVK_ANSI_R, optionKey), (kVK_ANSI_R, shiftKey)] }
         // Over the tab of an end of the region loop, the arrows nudge it.
         if model.loop != nil, model.wave.loopEnd != nil { keys += [kVK_LeftArrow, kVK_RightArrow].flatMap { [($0, 0), ($0, optionKey)] } }
@@ -9544,7 +9596,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             slow.setSpeed(target, track: player)
         }
         log(String(format: "tempo %.0f%%", target * 100))
-        // A change of the tempo while Keep Tempo is on is the one that the next songs get.
+        // A change of the tempo while Lock Tempo is on is the one that the next songs get.
         if keptSpeed != nil { keptSpeed = target }
         syncSpeed()
     }
@@ -9810,7 +9862,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshStatus()
     }
 
-    /// ⌘⌫: the song as it was, at once: its key, its tempo and every stem, with Keep Key, Keep Tempo and Keep
+    /// ⌘⌫: the song as it was, at once: its key, its tempo and every stem, with Lock Key, Lock Tempo and Keep
     /// Instruments off. The HUD stays up.
     private func resetAll() {
         log("⌘⌫: the key, the tempo and the stems back to the original")
@@ -10507,7 +10559,7 @@ extension EnvironmentValues {
     if only == nil || only?.hasPrefix("mini") == true { renderMiniPreviews(to: dir) }
     let csm = EKResult(pitchClass: 1, minor: 1, strength: 0.8)
     let a = EKResult(pitchClass: 9, minor: 0, strength: 0.8)
-    // Name, phase, key, progress, shift, picking, relative, Keep Key.
+    // Name, phase, key, progress, shift, picking, relative, Lock Key.
     let states: [(String, HUDModel.Phase, EKResult?, Double, Int, Bool, Bool, Bool)] = [
         ("listening-start", .listening, nil, 0.1, 0, false, false, false),
         ("listening-Csm", .listening, csm, 0.5, 0, false, false, false),
@@ -10557,7 +10609,7 @@ extension EnvironmentValues {
         // Two states once more without the relative keys, once more with Option held, and once with the lyrics.
         for variant in ["", "-clean", "-option", "-lyrics", "-lyrics-estimated", "-lyrics-heard", "-lyrics-downloading", "-lyrics-loading",
                         "-lyrics-missing", "-lyrics-instrumental", "-lyrics-failed", "-lyrics-nosong", "-stems", "-stems-solo", "-stems-volume", "-stems-waiting",
-                        "-stems-failed", "-stems-button", "-stems-option", "-skip", "-skip-paused", "-tempo", "-tempo-return", "-keep", "-keep-off", "-saving", "-recording", "-mic", "-mic-fallback", "-mic-recording", "-mic-processing", "-lyrics-focus-skip", "-labels", "-lyrics-stems", "-lyrics-stems-button", "-lyrics-focus", "-lyrics-focus-stems", "-lyrics-focus-separate", "-lyrics-focus-keys", "-paused", "-lyrics-focus-paused", "-lyrics-waiting", "-lyrics-focus-waiting", "-lyrics-focus-rewind", "-lyrics-focus-restart", "-lyrics-focus-loading", "-lyrics-focus-ending", "-arriving", "-lyrics-focus-arriving", "-stems-idle", "-lyrics-idle", "-lyrics-focus-idle", "-key-hover", "-waveform-off", "-waveform-strip", "-waveform-zoom", "-waveform-lanes", "-waveform-streamed", "-waveform-stems", "-waveform-hover", "-waveform-hover-zoom", "-waveform-hover-loop-zoom", "-lanes-hover-loop-zoom", "-waveform-hover-loop", "-waveform-hover-stems", "-lanes-one", "-lanes-four", "-lanes-zoom", "-lanes-loop", "-lanes-loop-zoom", "-lanes-stems", "-lanes-loop-hover", "-lanes-separating", "-loop", "-loop-armed", "-loop-zoom", "-loop-hover", "-stems-loop-hover", "-lyrics-loop", "-lyrics-focus-loop", "-lyrics-chords", "-lyrics-focus-chords", "-lyrics-seek", "-lyrics-stems-seek", "-lyrics-stems-chords", "-queue", "-queue-labels", "-queue-drop", "-queue-drop-next", "-queue-drop-now", "-drop-live", "-notes-picker", "-notes-picker-region", "-notes-picker-whole", "-notes-outside-region", "-notes-outside-region-whole", "-notes-download", "-notes-outside", "-notes-outside-none", "-notes-outside-long", "-shift", "-lyrics-fix", "-lyrics-fix-working", "-lyrics-fix-checking", "-lyrics-fix-found", "-lyrics-fix-applied", "-lyrics-fix-ontime", "-lyrics-fix-unknown", "-lyrics-fix-failed", "-lyrics-focus-fix-found", "-lyrics-fix-hover", "-lyrics-fix-found-hover", "-lyrics-fix-applied-hover", "-lyrics-fix-idle", "-lyrics-fix-idle-hover", "-lyrics-fix-nudged", "-lyrics-focus-fix-found-hover"] {
+                        "-stems-failed", "-stems-button", "-stems-option", "-skip", "-skip-paused", "-tempo", "-tempo-return", "-lock", "-lock-off", "-lock-hover", "-lock-chord", "-saving", "-recording", "-mic", "-mic-fallback", "-mic-recording", "-mic-processing", "-lyrics-focus-skip", "-labels", "-lyrics-stems", "-lyrics-stems-button", "-lyrics-focus", "-lyrics-focus-stems", "-lyrics-focus-separate", "-lyrics-focus-keys", "-paused", "-lyrics-focus-paused", "-lyrics-waiting", "-lyrics-focus-waiting", "-lyrics-focus-rewind", "-lyrics-focus-restart", "-lyrics-focus-loading", "-lyrics-focus-ending", "-arriving", "-lyrics-focus-arriving", "-stems-idle", "-lyrics-idle", "-lyrics-focus-idle", "-key-hover", "-waveform-off", "-waveform-strip", "-waveform-zoom", "-waveform-lanes", "-waveform-streamed", "-waveform-stems", "-waveform-hover", "-waveform-hover-zoom", "-waveform-hover-loop-zoom", "-lanes-hover-loop-zoom", "-waveform-hover-loop", "-waveform-hover-stems", "-lanes-one", "-lanes-four", "-lanes-zoom", "-lanes-loop", "-lanes-loop-zoom", "-lanes-stems", "-lanes-loop-hover", "-lanes-separating", "-loop", "-loop-armed", "-loop-zoom", "-loop-hover", "-stems-loop-hover", "-lyrics-loop", "-lyrics-focus-loop", "-lyrics-chords", "-lyrics-focus-chords", "-lyrics-seek", "-lyrics-stems-seek", "-lyrics-stems-chords", "-queue", "-queue-labels", "-queue-drop", "-queue-drop-next", "-queue-drop-now", "-drop-live", "-notes-picker", "-notes-picker-region", "-notes-picker-whole", "-notes-outside-region", "-notes-outside-region-whole", "-notes-download", "-notes-outside", "-notes-outside-none", "-notes-outside-long", "-shift", "-lyrics-fix", "-lyrics-fix-working", "-lyrics-fix-checking", "-lyrics-fix-found", "-lyrics-fix-applied", "-lyrics-fix-ontime", "-lyrics-fix-unknown", "-lyrics-fix-failed", "-lyrics-focus-fix-found", "-lyrics-fix-hover", "-lyrics-fix-found-hover", "-lyrics-fix-applied-hover", "-lyrics-fix-idle", "-lyrics-fix-idle-hover", "-lyrics-fix-nudged", "-lyrics-focus-fix-found-hover"] {
             // The stems once without a record too, where the key column sets the height of the wide glass.
             let noRecord = suffix.isEmpty && layout.isEmpty && ["-stems", "-stems-button"].contains(variant)
             // Karaoke's record once more with a long title, and with no cover.
@@ -10761,10 +10813,13 @@ extension EnvironmentValues {
             // A song in Muskey Player at 85 % of its speed.
             model.speedAdjustable = variant.hasPrefix("-tempo")
             model.speed = variant == "-tempo" ? 0.85 : 1
-            // Keep Tempo and Keep Instruments on beside Keep Key, or every keep toggle off.
-            model.keepTempo = variant == "-keep"
-            model.keepInstruments = variant == "-keep"
-            if variant == "-keep-off" { model.keepKey = false }
+            // Lock Tempo and Lock Instruments on beside Lock Key, or every lock off. The lock opens as a pointer that
+            // rests on it opens it, and as K opens it, with Lock Instruments off then.
+            model.keepTempo = ["-lock", "-lock-hover", "-lock-chord"].contains(variant)
+            model.keepInstruments = ["-lock", "-lock-hover"].contains(variant)
+            if variant == "-lock-off" { model.keepKey = false }
+            model.lockHovered = variant == "-lock-hover"
+            model.lockChord = variant == "-lock-chord"
             // A slowed song on its way back to 100 %, with the ring on the tempo pill part filled.
             model.tempoReturn = variant == "-tempo-return" ? 0.6 : nil
             // A save of the song in progress, rendered or recorded, which covers the HUD.
@@ -10788,7 +10843,7 @@ extension EnvironmentValues {
             model.playing = !variant.hasSuffix("-paused")
             if variant.hasSuffix("-paused") { model.playFlash = PlayFlash(playing: false, id: 1) }
             if variant.hasSuffix("-skip") { model.playFlash = PlayFlash(playing: true, id: 1, skip: 1) }
-            // The pill that Keep Key shows after it moved a new song.
+            // The pill that Lock Key shows after it moved a new song.
             if name == "picking-A-to-Cm" { model.moved = KeyMove(from: DetectedKey(pitchClass: 9, minor: false), to: DetectedKey(pitchClass: 0, minor: true)) }
             if name == "listening-waiting-Cm" { model.pending = DetectedKey(pitchClass: 0, minor: true) }
             let view = HUDView(model: model)

@@ -83,7 +83,7 @@ struct CLIRequest: Codable {
     var headless: Bool?
     /// The folder that `--add -o` writes the albums into, instead of the synced folder.
     var folder: String?
-    /// Keep Key, Keep Tempo and Keep Instruments: on or off, or nil to leave them as they are.
+    /// Lock Key, Lock Tempo and Lock Instruments: on or off, or nil to leave them as they are.
     var keepKey: Bool?
     var keepTempo: Bool?
     var keepInstruments: Bool?
