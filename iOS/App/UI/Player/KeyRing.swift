@@ -19,22 +19,34 @@ struct KeyRing: View {
 
     var body: some View {
         let player = model.player
-        ZStack {
-            ForEach(0 ..< FifthsRing.slots, id: \.self) { step in
-                RingSlot(step: step, key: player.originalKey, shift: player.semitones, relative: ui.relative,
-                         relatives: ui.ringRelatives, pressed: drag?.pressed == step, unit: unit, size: size,
-                         reduceMotion: reduceMotion)
+        let flight = ui.flight
+        // A skip shrinks the ring into a line at its outer edge and grows the next song's ring back from it
+        // (`SkipFlight.ringPose`). The timeline only runs during a skip.
+        TimelineView(.animation(paused: flight == nil)) { context in
+            let pose = flight?.ringPose(at: context.date) ?? .rest
+            // While it shrinks away, the ring keeps the keys of the song that leaves, which already changed.
+            let old = pose.leaving ? flight : nil
+            let key = old.map(\.key) ?? player.originalKey
+            ZStack {
+                ForEach(0 ..< FifthsRing.slots, id: \.self) { step in
+                    RingSlot(step: step, key: key, shift: old?.shift ?? player.semitones, relative: ui.relative,
+                             relatives: ui.ringRelatives, pressed: drag?.pressed == step, unit: unit, size: size,
+                             reduceMotion: reduceMotion, collapse: pose.collapse)
+                }
+                if let suggested = model.suggestedShift {
+                    let angle = Double(FifthsRing.slot(ofShift: suggested)) * .pi / 6
+                    Circle()
+                        .fill(Color(Theme.honey))
+                        .frame(width: 7 * unit, height: 7 * unit)
+                        .padding(1.5)
+                        .background(Theme.background, in: .circle)
+                        .position(x: size / 2 + sin(angle) * 158 * unit, y: size / 2 - cos(angle) * 158 * unit)
+                        .opacity(max(0, 1 - pose.collapse * 2))
+                        .accessibilityHidden(true)
+                }
             }
-            if let suggested = model.suggestedShift {
-                let angle = Double(FifthsRing.slot(ofShift: suggested)) * .pi / 6
-                Circle()
-                    .fill(Color(Theme.honey))
-                    .frame(width: 7 * unit, height: 7 * unit)
-                    .padding(1.5)
-                    .background(Theme.background, in: .circle)
-                    .position(x: size / 2 + sin(angle) * 158 * unit, y: size / 2 - cos(angle) * 158 * unit)
-                    .accessibilityHidden(true)
-            }
+            .rotationEffect(.degrees(pose.rotation))
+            .opacity(pose.opacity)
         }
         .frame(width: size, height: size)
         .contentShape(Annulus(inner: 111 * unit, outer: 155 * unit), eoFill: true)
@@ -141,6 +153,8 @@ private struct RingSlot: View {
     let unit: CGFloat
     let size: CGFloat
     let reduceMotion: Bool
+    /// How far a skip shrank the ring towards its outer edge: 0 whole, 1 only a line.
+    let collapse: Double
 
     private var offset: Int { FifthsRing.shift(ofSlot: step) }
     private var angle: Double { Double(step) * .pi / 6 }
@@ -158,7 +172,11 @@ private struct RingSlot: View {
 
     var body: some View {
         let shown = look(second: relatives)
-        let slice = SliceShape(step: step, inner: 113 * unit, outer: 151 * unit)
+        // The inner edge closes in on the outer one, and the name rides in the middle of what is left, shrinking and
+        // fading well before the band becomes a line.
+        let inner = (113 + 37 * collapse) * unit
+        let middle = (inner + 151 * unit) / 2
+        let slice = SliceShape(step: step, inner: inner, outer: 151 * unit)
         ZStack {
             slice.fill(fill(shown))
             if pressed { slice.fill(Color.black.opacity(0.07)) }
@@ -169,7 +187,9 @@ private struct RingSlot: View {
                                    back: face(second: true)))
                 .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.42, bounce: 0.28).delay(Double(step) * 0.022),
                            value: relatives)
-                .position(x: size / 2 + sin(angle) * 132 * unit, y: size / 2 - cos(angle) * 132 * unit)
+                .scaleEffect(1 - 0.35 * collapse)
+                .opacity(max(0, 1 - collapse * 2.2))
+                .position(x: size / 2 + sin(angle) * middle, y: size / 2 - cos(angle) * middle)
         }
         .frame(width: size, height: size)
         .animation(.snappy(duration: 0.18), value: shown)

@@ -3,7 +3,7 @@ import SwiftUI
 /// The title and the artist below the record or in the top row. The title follows a finger that slides it sideways.
 /// Released towards the left, it plays the next song, and released towards the right, the previous one. The title
 /// then flies off that way and smears into a blur at the edge of the screen, and the next song's title comes in from
-/// the other side and settles slowly (`SkipFlight`). Released after a short slide, it springs back. The title on the
+/// the other side and settles (`SkipFlight`). Released after a short slide, it springs back. The title on the
 /// cover and along the grooves is drawn by the record.
 struct SongTitle: View {
     @Environment(AppModel.self) private var model
@@ -44,7 +44,7 @@ struct SongTitle: View {
             .modifier(FlightEffect(pose: pose, reach: Self.smear))
         }
         .offset(x: dragged)
-        .animation(springing ? .spring(duration: 0.35, bounce: 0) : nil, value: dragged)
+        .animation(springing ? .spring(duration: 0.25, bounce: 0) : nil, value: dragged)
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .contentShape(Rectangle())
@@ -76,7 +76,8 @@ struct SongTitle: View {
     }
 
     private var swipe: some Gesture {
-        DragGesture(minimumDistance: 16)
+        // A short start distance, so that the title moves with the finger almost from the moment it moves.
+        DragGesture(minimumDistance: 10)
             .onChanged { value in
                 guard abs(value.translation.width) > abs(value.translation.height) else { return }
                 let dx = value.translation.width
@@ -94,8 +95,10 @@ struct SongTitle: View {
                     return
                 }
                 Haptics.tap()
-                // The flight starts where the finger left the title, in the same update that takes the drag away.
-                ui.skip(forward: forward, of: model, titleFrom: dragged)
+                // The flight starts where the finger left the title, in the same update that takes the drag away, and
+                // as fast as the finger was moving the way of the skip.
+                let speed = value.velocity.width
+                ui.skip(forward: forward, of: model, titleFrom: dragged, speed: max(0, forward ? -speed : speed))
                 dragged = 0
             }
     }

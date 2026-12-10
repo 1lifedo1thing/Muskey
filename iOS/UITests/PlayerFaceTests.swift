@@ -423,6 +423,22 @@ final class PlayerRingTests: PlayerFaceTestCase {
         waitFor { title.label.contains("Paper Lanterns") }
     }
 
+    /// A flick of the record with animations on: the record flies off, the ring shrinks into a line and grows back for
+    /// the next song, and its keys answer again once it is whole.
+    func testFlickOnRecordFliesToTheNextSong() {
+        launch("--animations")
+        let record = element("record")
+        let title = element("title")
+        waitFor { title.label.contains("Paper Lanterns") }
+        record.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
+            .press(forDuration: 0.02, thenDragTo: record.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)),
+                   withVelocity: .fast, thenHoldForDuration: 0)
+        waitFor(timeout: 2) { title.label.contains("Salt and Cedar") }
+        sleep(2)
+        point(on: element("ring"), slot: 1).tap()
+        waitFor { self.element("resetKey").exists }
+    }
+
     func testTitleInTopRow() {
         launch("--title=top")
         XCTAssertTrue(element("topTitle").appears(within: 3))

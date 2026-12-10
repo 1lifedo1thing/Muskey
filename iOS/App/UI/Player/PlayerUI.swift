@@ -75,7 +75,8 @@ final class PlayerUI {
     /// Plays the next or the previous song after a swipe or a double tap, and sends the title and the record flying
     /// (see `SkipFlight`). `titleFrom` and `recordFrom` are where the finger left them. Next on the last song does
     /// nothing, so the caller springs back what it dragged.
-    func skip(forward: Bool, of model: AppModel, titleFrom: CGFloat = 0, recordFrom: CGFloat = 0) {
+    /// `speed` is how fast the finger moved the way of the skip when it lifted, in points per second.
+    func skip(forward: Bool, of model: AppModel, titleFrom: CGFloat = 0, recordFrom: CGFloat = 0, speed: CGFloat = 0) {
         let player = model.player
         guard let song = player.song, !forward || player.hasNext else { return }
         if !UIAccessibility.isReduceMotionEnabled {
@@ -83,15 +84,16 @@ final class PlayerUI {
             // Only one skip back, which is as far as anyone sees: older ones had settled by then.
             let before = self.flight.flatMap { $0.settled ? nil : $0 }
             let flight = SkipFlight(
-                id: flights, way: forward ? -1 : 1, clock: FlightClock(), title: song.title, artist: song.artist,
-                cover: cover, titleFrom: titleFrom, recordFrom: recordFrom,
+                id: flights, way: forward ? -1 : 1, clock: FlightClock(leaving: SkipFlight.leaving(speed: speed)),
+                title: song.title, artist: song.artist, cover: cover, key: player.originalKey, shift: player.semitones,
+                titleFrom: titleFrom, recordFrom: recordFrom, speed: speed,
                 before: before.map { [$0.alone] } ?? [], beforeAt: before?.clock.elapsed ?? 0
             )
             self.flight = flight
             // Once it settled, the record's timeline can stop again while the song is paused. Frames that came late
             // made it take longer than its duration, so it is checked again until it settled, for a few seconds at most.
             Task { @MainActor in
-                try? await Task.sleep(for: .seconds(SkipFlight.duration))
+                try? await Task.sleep(for: .seconds(flight.duration))
                 for _ in 0 ..< 20 where !flight.settled {
                     try? await Task.sleep(for: .milliseconds(200))
                 }
@@ -104,7 +106,7 @@ final class PlayerUI {
             // are gone, that pause falls where nothing is on screen to stop, rather than right after the finger lifts
             // (see FlightClock).
             if let clock {
-                try? await Task.sleep(for: .seconds(SkipFlight.leaving))
+                try? await Task.sleep(for: .seconds(clock.leaving))
                 clock.opened = .now
             }
             if forward { await player.next() } else { await player.previous() }

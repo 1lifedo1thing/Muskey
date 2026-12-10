@@ -12,7 +12,7 @@ import UIKit
 /// A slide down brings the lyrics down onto the disc and a slide up turns the disc over to the songs of the album. The
 /// record follows a finger that slides it sideways. Released towards the left, it plays the next song, and released
 /// towards the right, the previous one, as the title does. The record then flies off that way, smearing into a blur at
-/// the edge of the screen, and the next song's record comes in from the other side and settles slowly (`SkipFlight`).
+/// the edge of the screen, and the next song's record comes in from the other side and settles (`SkipFlight`).
 /// A skip with a double tap flies the same way.
 struct RecordView: View {
     @Environment(AppModel.self) private var model
@@ -91,7 +91,7 @@ struct RecordView: View {
             // a UIKit view anyway.
             .modifier(FlightEffect(pose: pose, reach: smear))
             .offset(x: dragged)
-            .animation(springing ? .spring(duration: 0.35, bounce: 0) : nil, value: dragged)
+            .animation(springing ? .spring(duration: 0.25, bounce: 0) : nil, value: dragged)
         }
         .frame(width: size, height: size)
         .overlay {
@@ -198,7 +198,8 @@ struct RecordView: View {
             return
         }
         Haptics.tap()
-        ui.skip(forward: forward, of: model, recordFrom: dragged)
+        // Only a finger still moving the way of the skip carries its speed into the flight.
+        ui.skip(forward: forward, of: model, recordFrom: dragged, speed: max(0, forward ? -speed : speed))
         dragged = 0
         ui.recordRaised = false
     }
@@ -610,7 +611,7 @@ private struct SkipGlyph: View {
                 // would jump to its end. So the glyph waits until the next song's record is drawn coming in, for a
                 // second at most.
                 for _ in 0 ..< 40 {
-                    guard let flight = ui.flight, flight.clock.elapsed < SkipFlight.leaving + 0.05 else { break }
+                    guard let flight = ui.flight, flight.clock.elapsed < flight.leaving + 0.05 else { break }
                     try? await Task.sleep(for: .milliseconds(25))
                 }
                 gone = true
