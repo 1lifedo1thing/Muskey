@@ -50,9 +50,9 @@ final class SleeveStylesTests: XCTestCase {
     }
 
     func testStrengthsAreThePickedOnes() {
-        let picked: [SleeveStyle: Double] = [.bevel: 0.95, .bow: 0.7, .cockle: 0.75, .crease: 0.7, .dogear: 0.5, .fingerprint: 1,
-                                             .gloss: 0.7, .linen: 0.75, .matte: 0.35, .offset: 0.85, .pencil: 1, .ringwear: 0.85,
-                                             .shelfwear: 1, .shrink: 0.7, .sticker: 0.95, .sunfade: 0.8, .wrinkles: 0.4]
+        let picked: [SleeveStyle: Double] = [.bevel: 0.95, .bow: 0.7, .cockle: 0.75, .cracked: 0.7, .crease: 0.7, .dogear: 0.5,
+                                             .fingerprint: 1, .gloss: 0.7, .linen: 0.75, .matte: 0.35, .offset: 0.85, .pencil: 1,
+                                             .ringwear: 0.85, .shelfwear: 1, .shrink: 0.7, .sticker: 0.95, .sunfade: 0.8]
         XCTAssertEqual(SleeveStyle.allCases.count, 17)
         for style in SleeveStyle.allCases { XCTAssertEqual(style.strength, picked[style], style.rawValue) }
     }

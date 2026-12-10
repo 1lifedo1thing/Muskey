@@ -6,7 +6,7 @@ import SwiftUI
 /// one is drawn at a single strength and lands in a different place on each album, so that two sleeves with the same
 /// style still differ.
 enum SleeveStyle: String, CaseIterable, Sendable {
-    case crease, wrinkles, shrink, dogear, ringwear, matte, linen, gloss, bow, cockle, bevel, sticker, sunfade, fingerprint,
+    case crease, cracked, shrink, dogear, ringwear, matte, linen, gloss, bow, cockle, bevel, sticker, sunfade, fingerprint,
          shelfwear, offset, pencil
 
     /// How worn the style is drawn, from 0 (clean) to 1 (clearly worn, never wrecked).
@@ -15,6 +15,7 @@ enum SleeveStyle: String, CaseIterable, Sendable {
         case .bevel: 0.95
         case .bow: 0.7
         case .cockle: 0.75
+        case .cracked: 0.7
         case .crease: 0.7
         case .dogear: 0.5
         case .fingerprint: 1
@@ -28,7 +29,6 @@ enum SleeveStyle: String, CaseIterable, Sendable {
         case .shrink: 0.7
         case .sticker: 0.95
         case .sunfade: 0.8
-        case .wrinkles: 0.4
         }
     }
 
@@ -36,11 +36,11 @@ enum SleeveStyle: String, CaseIterable, Sendable {
     var stock: Bool { self == .matte || self == .linen || self == .cockle }
 
     /// A change that reads at a glance on a sleeve. The others are subtle, like the print or a coating, and are always
-    /// drawn next to a large change. The dogear and the wrinkles count as subtle: they cover only a corner or an edge,
-    /// and a sleeve with only one of them would look clean.
+    /// drawn next to a large change. The dogear and the cracked print count as subtle: they cover only a corner or an
+    /// edge, and a sleeve with only one of them would look clean.
     var large: Bool {
         switch self {
-        case .matte, .linen, .cockle, .gloss, .bevel, .offset, .dogear, .wrinkles: false
+        case .matte, .linen, .cockle, .gloss, .bevel, .offset, .dogear, .cracked: false
         default: true
         }
     }
@@ -50,7 +50,7 @@ enum SleeveStyle: String, CaseIterable, Sendable {
     static let subtleOnes = allCases.filter { !$0.large && !$0.stock }
 
     /// The order the styles are drawn in: the print and the card first, then marks on the card, then the coatings over it.
-    static let drawingOrder: [SleeveStyle] = [.sunfade, .offset, .matte, .linen, .cockle, .bow, .ringwear, .crease, .wrinkles,
+    static let drawingOrder: [SleeveStyle] = [.sunfade, .offset, .matte, .linen, .cockle, .bow, .ringwear, .crease, .cracked,
                                               .sticker, .pencil, .shelfwear, .fingerprint, .gloss, .bevel, .shrink, .dogear]
 
     /// With mocks, `--sleeve-style=crease` draws one style on every sleeve, `--sleeve-style=crease,linen` a pair, and

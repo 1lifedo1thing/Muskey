@@ -2,7 +2,6 @@ import CoreGraphics
 import CoreText
 import Foundation
 import os
-import simd
 
 private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "Sleeves")
 
@@ -95,7 +94,7 @@ private struct SleevePen {
     func draw(_ style: SleeveStyle, _ r: SleeveDice, k: CGFloat) {
         switch style {
         case .crease: crease(r, k)
-        case .wrinkles: wrinkles(r, k)
+        case .cracked: cracked(r, k)
         case .shrink: shrink(r, k)
         case .dogear: dogear(r, k)
         case .ringwear: ringwear(r, k)
@@ -342,105 +341,75 @@ private struct SleevePen {
         }
     }
 
-    /// Card crumpled by one edge and pressed flat again, with a small tear there that shows the paper under the print.
-    /// The crumple is a mesh of small flat facets, each tilted its own way, that flatten out away from the torn spot. Each
-    /// facet catches the light from the top left by its tilt, so the folds show where two facets meet.
-    func wrinkles(_ r: SleeveDice, _ k: CGFloat) {
-        guard let data = g.data?.assumingMemoryBound(to: UInt8.self) else { return }
-        let n = g.width, row = g.bytesPerRow
-        let edge = Int(r() * 4), t = 0.12 + r() * 0.76
-        let (ox, oy, inx, iny): (CGFloat, CGFloat, CGFloat, CGFloat) = switch edge {
-        case 0: (t * C, 0, 0, 1)
-        case 1: (C, t * C, -1, 0)
-        case 2: (t * C, C, 0, -1)
-        default: (0, t * C, 1, 0)
+    /// A corner bent back and pressed flat again. The print cracked along the bend into fine hairlines that branch and
+    /// join, with the card showing white through them, and the paper tore a little where the bend meets the edge.
+    func cracked(_ r: SleeveDice, _ k: CGFloat) {
+        let (cx, cy, sx, sy) = cornerAt(Int(r() * 4))
+        let reach = C * (0.26 + 0.24 * r())
+        // The bend runs from one edge of the corner to the other, at a slant.
+        let a = CGPoint(x: cx + sx * reach * (0.7 + r() * 0.6), y: cy)
+        let b = CGPoint(x: cx, y: cy + sy * reach * (0.7 + r() * 0.6))
+        let length = hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / length, uy = (b.y - a.y) / length
+        let along = atan2(uy, ux)
+        func at(_ t: CGFloat, _ o: CGFloat) -> CGPoint {
+            CGPoint(x: a.x + (b.x - a.x) * t - uy * o, y: a.y + (b.y - a.y) * t + ux * o)
         }
-        let R = C * (0.16 + 0.14 * k) * (0.85 + r() * 0.3)
 
-        // The mesh: a grid around the torn spot with its points moved at random and each cell cut along a random
-        // diagonal. Points are raised or sunk most near the torn spot, and not at all past the crumple's reach, which
-        // wanders.
-        let cells = 12, cell = Float(2.4 * R) / Float(cells), left = Float(ox - 1.2 * R), top = Float(oy - 1.2 * R)
-        let reachNoise = SleeveNoise(r, 7), lift = cell * Float(0.22 + 0.2 * k)
-        var points: [SIMD3<Float>] = []
-        for j in 0 ... cells {
-            for i in 0 ... cells {
-                let inside = i > 0 && j > 0 && i < cells && j < cells
-                let jx = inside ? Float(r() - 0.5) * 0.8 : 0, jy = inside ? Float(r() - 0.5) * 0.8 : 0
-                let x = left + (Float(i) + jx) * cell, y = top + (Float(j) + jy) * cell
-                let dx = CGFloat(x) - ox, dy = CGFloat(y) - oy, dist = hypot(dx, dy)
-                let across = (dx * -iny + dy * inx) / max(dist, 0.001), inward = (dx * inx + dy * iny) / max(dist, 0.001)
-                let reach = R * (0.6 + 0.8 * reachNoise(atan2(across, inward) / .pi + 0.5, 0.5))
-                let f = Float(min(1, dist / reach)), fade = 1 - f * f * (3 - 2 * f)
-                points.append(SIMD3(x, y, inside ? Float(r() + r() - 1) * 2 * lift * fade : 0))
+        // A faint bend in the card, so a pale cover, where the cracks barely show, still has the corner's wear.
+        let bend = wander(r, at(-0.05, 0), at(1.05, 0), C * 0.004, 30)
+        let side: CGFloat = r() < 0.5 ? 1 : -1
+        band(bend, side * C * 0.018, (255, 255, 255), 0.05 + 0.12 * k, .softLight)
+        band(bend, -side * C * 0.018, (0, 0, 0), 0.05 + 0.12 * k, .softLight)
+
+        let dk = SleeveLight.darkness(light.at((a.x + b.x) / 2 / C, (a.y + b.y) / 2 / C))
+        let width = max(0.8 * px, C * 0.0014), spread = C * (0.015 + 0.03 * k)
+        g.setLineJoin(.round)
+        g.setLineCap(.round)
+        let cracks = 4 + Int(r() * 3 + k * 3)
+        for i in 0 ..< cracks {
+            let start = i == 0 ? at(0.5, 0) : at(r(), (r() - 0.5) * 2 * spread)
+            let heading = along + (r() < 0.5 ? 0 : .pi) + (r() - 0.5) * 0.5
+            grow(r, start, heading, C * (0.12 + r() * 0.28), width * (i == 0 ? 1.3 : 1), 0.7 + 0.3 * k, dk, branches: 2)
+        }
+        let onTop = r() < 0.5
+        tear(r, k, onTop ? a : b, onTop ? CGVector(dx: 0, dy: sy) : CGVector(dx: sx, dy: 0))
+    }
+
+    /// A crack that runs in short steps, turning a little at each one and drifting back to its course, and now and then
+    /// splits off a branch at a slant. It stops at the cover's edge.
+    func grow(_ r: SleeveDice, _ from: CGPoint, _ heading: CGFloat, _ length: CGFloat, _ width: CGFloat, _ a: CGFloat,
+              _ dk: CGFloat, branches: Int) {
+        let step = C * 0.004, bounds = all.insetBy(dx: -2, dy: -2)
+        var p = from, h = heading, pts = [from]
+        for _ in 0 ..< max(2, Int(length / step)) {
+            h += (r() - 0.5) * 0.35 + (heading - h) * 0.08
+            let jitter = (r() - 0.5) * C * 0.0012
+            p = CGPoint(x: p.x + cos(h) * step - sin(h) * jitter, y: p.y + sin(h) * step + cos(h) * jitter)
+            guard bounds.contains(p) else { break }
+            pts.append(p)
+            if branches > 0, r() < 0.045 {
+                grow(r, p, h + (r() < 0.5 ? 1 : -1) * (0.4 + r() * 0.8), length * (0.2 + r() * 0.35), width * 0.8, a * 0.85,
+                     dk, branches: branches - 1)
             }
         }
-        let light = simd_normalize(SIMD3<Float>(-0.5, -0.6, 0.62))
-        let x0 = max(0, Int(left)), x1 = min(n - 1, Int(left + Float(cells) * cell))
-        let y0 = max(0, Int(top)), y1 = min(n - 1, Int(top + Float(cells) * cell))
-        guard x0 < x1, y0 < y1 else { return }
-        let w = x1 - x0 + 1
-        var shade = [Float](repeating: 0, count: w * (y1 - y0 + 1))
-        func facet(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>) {
-            var normal = simd_normalize(simd_cross(b - a, c - a))
-            if normal.z < 0 { normal = -normal }
-            let s = simd_dot(normal, light) - light.z
-            let lo = SIMD2(max(x0, Int(min(a.x, b.x, c.x))), max(y0, Int(min(a.y, b.y, c.y))))
-            let hi = SIMD2(min(x1, Int(max(a.x, b.x, c.x)) + 1), min(y1, Int(max(a.y, b.y, c.y)) + 1))
-            guard lo.x <= hi.x, lo.y <= hi.y else { return }
-            func side(_ p: SIMD2<Float>, _ u: SIMD3<Float>, _ v: SIMD3<Float>) -> Float {
-                (v.x - u.x) * (p.y - u.y) - (v.y - u.y) * (p.x - u.x)
-            }
-            let turn = side(SIMD2(c.x, c.y), a, b) < 0 ? Float(-1) : 1
-            for y in lo.y ... hi.y {
-                for x in lo.x ... hi.x {
-                    let p = SIMD2(Float(x) + 0.5, Float(y) + 0.5)
-                    if side(p, a, b) * turn >= 0, side(p, b, c) * turn >= 0, side(p, c, a) * turn >= 0 {
-                        shade[(y - y0) * w + x - x0] = s
-                    }
-                }
-            }
+        crack(r, pts, width, a, dk)
+    }
+
+    /// One crack in the print: the card in it, open wider in some places than in others and nearly closed in a few, and
+    /// a dark hairline on its lower side where the print's edge stands up. The dark line shows on light covers, where
+    /// the card in the crack barely does.
+    func crack(_ r: SleeveDice, _ pts: [CGPoint], _ width: CGFloat, _ a: CGFloat, _ dk: CGFloat) {
+        let lip = max(0.6 * px, C * 0.001)
+        var i = 0
+        while i < pts.count - 1 {
+            let n = 3 + Int(r() * 10), run = Array(pts[i ... min(pts.count - 1, i + n)])
+            i += n
+            let alpha = a * (r() < 0.15 ? 0.25 : 0.6 + r() * 0.4), w = width * (0.6 + r() * 0.7)
+            mode(.multiply)
+            stroke(polyline(run.map { CGPoint(x: $0.x + lip, y: $0.y + lip) }), black(alpha * (0.06 + 0.08 * (1 - dk))), w)
+            mode(.normal)
+            stroke(polyline(run), ink(card.0, card.1, card.2, alpha * (0.7 + 0.3 * dk)), w)
         }
-        for j in 0 ..< cells {
-            for i in 0 ..< cells {
-                let p00 = points[j * (cells + 1) + i], p10 = points[j * (cells + 1) + i + 1]
-                let p01 = points[(j + 1) * (cells + 1) + i], p11 = points[(j + 1) * (cells + 1) + i + 1]
-                if r() < 0.5 {
-                    facet(p00, p10, p11)
-                    facet(p00, p11, p01)
-                } else {
-                    facet(p00, p10, p01)
-                    facet(p10, p11, p01)
-                }
-            }
-        }
-        // Card never folds to a knife edge, so the folds are softened over a pixel or so.
-        let h = y1 - y0 + 1
-        var soft = shade
-        for y in 1 ..< h - 1 {
-            for x in 1 ..< w - 1 {
-                var sum: Float = 0
-                for dy in -1 ... 1 {
-                    for dx in -1 ... 1 { sum += shade[(y + dy) * w + x + dx] }
-                }
-                soft[y * w + x] = sum / 9
-            }
-        }
-        let gain = Float(0.6 + 0.9 * k)
-        for y in y0 ... y1 {
-            let line = data + y * row
-            for x in x0 ... x1 {
-                let v = min(0.4, max(-0.3, soft[(y - y0) * w + x - x0] * gain))
-                guard v != 0 else { continue }
-                let o = x * 4
-                for c in 0 ..< 3 {
-                    let value = Float(line[o + c])
-                    // Matte card catches little light, and its shaded side stays lit by the room.
-                    line[o + c] = UInt8(min(255, max(0, v > 0 ? value + (255 - value) * v * 0.7 : value * (1 + v * 0.8))))
-                }
-            }
-        }
-        tear(r, k, CGPoint(x: ox, y: oy), CGVector(dx: inx, dy: iny))
     }
 
     /// A small split at the edge, torn into the sleeve: the paper shows white between its two torn edges, widest at the
