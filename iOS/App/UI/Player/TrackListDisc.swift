@@ -236,8 +236,11 @@ struct TrackListDisc: View {
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                key(of: song, current: current)
-                    .frame(width: 34, alignment: .trailing)
+                // The key takes only its own width, and none without a key, so the title gets the rest of the row and
+                // scrolls only when it really doesn't fit. Keys still line up on the right, against the lengths.
+                if song.key != nil || model.keys.working.contains(song.id) || model.keys.waiting.contains(song.id) {
+                    key(of: song, current: current)
+                }
                 Text(song.duration > 0 ? timeText(song.duration) : "")
                     .font(Theme.font(12, .semibold))
                     .monospacedDigit()
