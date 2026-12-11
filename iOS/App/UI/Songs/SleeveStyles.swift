@@ -183,7 +183,7 @@ struct SleeveSheen: View {
         } else {
             Color.clear
                 .allowsHitTesting(false)
-                .task(id: song?.albumID) {
+                .task(id: song?.coverID) {
                     guard let song else { return }
                     covered = await model.artwork.thumbnail(for: song) != nil
                 }

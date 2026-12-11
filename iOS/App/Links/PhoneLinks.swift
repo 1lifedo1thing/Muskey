@@ -14,6 +14,8 @@ protocol PhoneLinkService: AnyObject {
     func details(of link: URL) async throws -> MacWire.LinkDetails
     /// Downloads a link's song into the iPhone's Muskey folder, tagged with `names` when given.
     func download(link: URL, names: MacWire.LinkNames?, progress: @Sendable @escaping (Double) -> Void) async throws -> URL
+    /// The links of the albums that YouTube Music finds for an artist and an album's title, best first.
+    func albumLinks(searching query: String) async throws -> [URL]
     /// Add Album without a Mac: downloads the songs of an album that `known` doesn't have into the Muskey folder, in
     /// the same layout and with the same tags as the Mac writes, which the folder sync then carries to the Mac.
     /// `previous` is the status of an earlier add of the album that stopped, which this one goes on from.
@@ -49,6 +51,12 @@ final class PhoneLinks: PhoneLinkService {
 
     func download(link: URL, names: MacWire.LinkNames?, progress: @Sendable @escaping (Double) -> Void) async throws -> URL {
         try await timedDownload(link: link, names: names, progress: progress).file
+    }
+
+    func albumLinks(searching query: String) async throws -> [URL] {
+        let background = UIApplication.shared.beginBackgroundTask(withName: "Search for an album") {}
+        defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
+        return try await YTDLP.shared.albumLinks(searching: query, limit: FullAlbums.candidates)
     }
 
     /// Finds the song's audio, downloads it with URLSession (or with yt-dlp for a stream without a single file), writes

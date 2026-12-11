@@ -103,7 +103,7 @@ enum MacWire {
             return Song(id: "mac:\(macID):\(path)", source: .mac(macID: macID, songID: path), title: title,
                         artist: artist ?? folder, album: album ?? folder, trackNumber: track, discNumber: max(disc, 1),
                         duration: duration, size: size, key: key, bpm: bpm, melodyLow: melodyLow, melodyHigh: melodyHigh, contentHash: hash,
-                        untagged: artist == nil)
+                        untagged: artist == nil, albumFromFolder: artist != nil && album == nil)
         }
     }
 

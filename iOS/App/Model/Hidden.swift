@@ -59,11 +59,12 @@ struct HiddenSet: Equatable, Sendable {
 
     var isEmpty: Bool { songIDs.isEmpty && albumIDs.isEmpty && artists.isEmpty && folders.isEmpty }
 
-    func hides(_ song: Song) -> Bool {
+    /// `shelf` is the id of the Singles or Live that lists the song, which hiding that album hides with it.
+    func hides(_ song: Song, shelf: String? = nil) -> Bool {
         guard !isEmpty else { return false }
         if songIDs.contains(song.id) { return true }
         if let hash = song.contentHash, hashes.contains(hash) { return true }
-        if !albumIDs.isEmpty, albumIDs.contains(song.albumID) { return true }
+        if !albumIDs.isEmpty, albumIDs.contains(song.albumID) || shelf.map(albumIDs.contains) == true { return true }
         if !artists.isEmpty, artists.contains(song.artist.lowercased()) { return true }
         if !folders.isEmpty, let place = Self.place(of: song) { return hides(place: place) }
         return false

@@ -125,6 +125,25 @@ enum YTDLPParse {
                                    count: max(page.playlistCount ?? songs.count, songs.count), entries: songs)
     }
 
+    /// YouTube Music's search for albums, which yt-dlp reads as a list of the albums' links.
+    static func albumSearch(_ query: String) -> URL? {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        var components = URLComponents(string: "https://music.youtube.com/search")
+        components?.queryItems = [URLQueryItem(name: "q", value: text)]
+        components?.fragment = "albums"
+        return components?.url
+    }
+
+    /// The album links of a search's answer, in its order.
+    static func albumLinks(_ page: YTDLPPage?, limit: Int) -> [URL] {
+        let links = (page?.entries ?? []).compactMap { entry -> URL? in
+            guard let text = entry.url ?? entry.webpageURL, AlbumNames.kind(of: text) == .youtubeMusicAlbum else { return nil }
+            return URL(string: text)
+        }
+        return Array(links.prefix(limit))
+    }
+
     /// The title and artist of a song. Music sites name the track and the artist. A video names the artist in its
     /// title, as `Artist - Title (Official Video)`, or by its channel.
     static func song(_ page: YTDLPPage) -> (title: String?, artist: String?) {
@@ -329,6 +348,14 @@ actor YTDLP {
         }
         guard let file = answer.file else { throw Failure.failed("no file") }
         return (URL(fileURLWithPath: file), answer.page)
+    }
+
+    /// The albums that YouTube Music finds for `query`, best first, as links that Add Album takes. The search names only
+    /// their links, so each one has to be read to learn its title and its songs.
+    func albumLinks(searching query: String, limit: Int = 3) async throws -> [URL] {
+        guard let search = YTDLPParse.albumSearch(query) else { return [] }
+        let answer = try await updating { try await self.run("read", ["url": search.absoluteString, "limit": limit]) }
+        return YTDLPParse.albumLinks(answer.page, limit: limit)
     }
 
     private func run(_ function: String, _ request: [String: Any]) async throws -> YTDLPAnswer {

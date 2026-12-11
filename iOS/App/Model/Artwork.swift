@@ -42,16 +42,16 @@ final class ArtworkStore {
     }
 
     /// The large cover, when it is in memory already.
-    func cached(_ song: Song) -> UIImage? { large.object(forKey: song.albumID as NSString) }
+    func cached(_ song: Song) -> UIImage? { large.object(forKey: song.coverID as NSString) }
 
     /// The small cover, or the large one, when either is in memory already.
     func cachedThumbnail(_ song: Song) -> UIImage? {
-        small.object(forKey: song.albumID as NSString) ?? cached(song)
+        small.object(forKey: song.coverID as NSString) ?? cached(song)
     }
 
     /// The cover at up to `largePixels`, for the record, the lock screen and CarPlay.
     func image(for song: Song) async -> UIImage? {
-        let key = song.albumID
+        let key = song.coverID
         if let image = large.object(forKey: key as NSString) { return image }
         if missing.contains(key) { return nil }
         if let task = pending[key] { return await task.value }
@@ -85,7 +85,7 @@ final class ArtworkStore {
 
     /// The cover at up to `smallPixels`, for song rows, album sleeves and the mini player.
     func thumbnail(for song: Song) async -> UIImage? {
-        let key = song.albumID
+        let key = song.coverID
         if let image = small.object(forKey: key as NSString) { return image }
         if missing.contains(key) { return nil }
         if let task = pendingSmall[key] { return await task.value }
@@ -127,7 +127,7 @@ final class ArtworkStore {
         return image
     }
 
-    private static func wornKey(_ song: Song, _ wear: SleeveWear) -> String { song.albumID + "\u{1F}" + wear.id }
+    private static func wornKey(_ song: Song, _ wear: SleeveWear) -> String { song.coverID + "\u{1F}" + wear.id }
 
     /// The encoded cover: from the file's tags, or from the Mac.
     private static func source(of song: Song, mac: MacService?) async -> Data? {

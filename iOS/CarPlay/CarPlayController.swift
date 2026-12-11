@@ -333,7 +333,7 @@ final class CarPlayController: NSObject {
     /// Plays an album from its first song that can play. An album that already plays only shows Now Playing, as on the
     /// iPhone.
     func playAlbum(_ album: Album) {
-        if model.player.song?.albumID == album.id {
+        if model.player.song.map(model.library.albumID(of:)) == album.id {
             showNowPlaying()
             return
         }
@@ -691,9 +691,9 @@ final class CarPlayController: NSObject {
     private func cover(for song: Song?, size: CGSize) -> UIImage {
         let placeholder = { CarPlayArt.tile(symbol: "music.note", size: size, scale: self.scale) }
         guard let song else { return placeholder() }
-        let key = "\(song.albumID)@\(Int(size.width))x\(Int(size.height))"
+        let key = "\(song.coverID)@\(Int(size.width))x\(Int(size.height))"
         if let image = covers[key] { return image }
-        if !noCover.contains(song.albumID), coverLoads.insert(key).inserted {
+        if !noCover.contains(song.coverID), coverLoads.insert(key).inserted {
             coverQueue.append((key, song, size))
             loadCovers()
         }
@@ -715,7 +715,7 @@ final class CarPlayController: NSObject {
                     scheduleRefresh()
                 } else if job.song.isLocal || model.macStatuses[job.song.macID ?? ""] == .connected {
                     // A Mac that doesn't answer wasn't asked, so its covers are asked again once it answers.
-                    noCover.insert(job.song.albumID)
+                    noCover.insert(job.song.coverID)
                 }
                 loadCovers()
             }

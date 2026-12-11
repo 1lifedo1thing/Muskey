@@ -71,7 +71,7 @@ extension Library {
     /// (`synced`) holds the iPhone's own songs, which the iPhone row counts, so it has no row of its own, and a folder
     /// whose songs are all hidden has none either.
     func macFolders(macID: String, synced: String? = nil) -> [(root: String, count: Int)] {
-        let roots = macSongs.filter { $0.macID == macID && !hidden.hides($0) }.compactMap(Self.macRoot).filter { $0 != synced }
+        let roots = macSongs.filter { $0.macID == macID && !hides($0) }.compactMap(Self.macRoot).filter { $0 != synced }
         return Dictionary(grouping: roots, by: { $0 })
             .map { (root: $0.key, count: $0.value.count) }
             .sorted { $0.root.localizedStandardCompare($1.root) == .orderedAscending }
@@ -83,7 +83,7 @@ extension Library {
         case .iPhone: localSongs
         case let .mac(macID, root): macSongs.filter { $0.macID == macID && Self.macRoot(of: $0) == root }
         }
-        return hidden.isEmpty ? songs : songs.filter { !hidden.hides($0) }
+        return hidden.isEmpty ? songs : songs.filter { !hides($0) }
     }
 
     /// The iPhone's Muskey folder is hidden as a whole, so the iPhone row leaves the Folders section.

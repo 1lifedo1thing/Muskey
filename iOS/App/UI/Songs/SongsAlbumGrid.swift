@@ -191,7 +191,7 @@ private struct SongsSleeveTile: View {
     private var expanded: Bool { state.expandedAlbumID == album.id }
 
     var body: some View {
-        let playing = model.player.song?.albumID == album.id
+        let playing = model.player.song.map(model.library.albumID(of:)) == album.id
         // Every song of the album waits for a Mac that doesn't answer: the sleeve is dimmed, and a tap opens its songs.
         let waiting = !album.songs.contains(where: model.canPlay)
         let side = layout.sleeve
@@ -307,6 +307,19 @@ struct SongsShadow: ViewModifier {
 /// adds the album to the Queue, and the More menu, which hides or deletes the album or its artist. The sleeves keep
 /// their long press for opening the album, so these actions live here. A Delete that failed shows its red pill here in
 /// place of Queue and More.
+/// Queue's icon and name, or its icon alone in a crowded heading.
+private struct QueueLabelStyle: LabelStyle {
+    let compact: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        if compact {
+            configuration.icon
+        } else {
+            Label(configuration)
+        }
+    }
+}
+
 struct SongsOpenAlbumHeader: View {
     let album: Album
     let state: SongsState
@@ -322,9 +335,13 @@ struct SongsOpenAlbumHeader: View {
                 SongsControlFailure(failure: failure) { state.clearFailure(control) }
             } else if controls.contains(where: state.working.contains) {
                 ProgressView().controlSize(.small)
+            } else if FullAlbums.shared.failures[album.id] != nil {
+                // Like the failures above, a failed Full Album search takes the place of the other buttons.
+                SongsFullAlbumButton(album: album, state: state)
             } else {
+                SongsFullAlbumButton(album: album, state: state)
                 SongsAnalyzeButton(songs: album.songs)
-                queueButton
+                queueButton(compact: crowded)
                 SongsMoreMenu {
                     Button { state.hide(.album(album)) } label: { Label("Hide Album", systemImage: "eye.slash") }
                     if !album.untagged {
@@ -347,11 +364,15 @@ struct SongsOpenAlbumHeader: View {
         .frame(minHeight: 28)
     }
 
-    private var queueButton: some View {
+    /// Full Album beside Queue leaves no width for Queue's name on an iPhone, so Queue shows its icon alone.
+    private var crowded: Bool { state.showsFullAlbum(album) }
+
+    private func queueButton(compact: Bool) -> some View {
         Button {
             state.queueAlbum(album)
         } label: {
             Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
+                .labelStyle(QueueLabelStyle(compact: compact))
                 .font(Theme.font(12, .semibold))
                 .foregroundStyle(Theme.ink)
                 .padding(.horizontal, 10)

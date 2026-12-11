@@ -318,7 +318,7 @@ private struct TrackList {
             name = (path as NSString).lastPathComponent
             showsArtist = true
         case .search, .single:
-            if let song = player.song, let album = library.album(id: song.albumID) {
+            if let song = player.song, let album = library.album(of: song) {
                 name = album.title
                 artist = album.artist
                 songs = album.songs

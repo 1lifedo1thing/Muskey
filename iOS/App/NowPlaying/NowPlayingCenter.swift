@@ -10,7 +10,7 @@ final class NowPlayingCenter {
     private weak var model: AppModel?
     private var commandTargets: [(MPRemoteCommand, Any)] = []
     private var last: Snapshot?
-    private var artwork: (albumID: String, artwork: MPMediaItemArtwork)?
+    private var artwork: (coverID: String, artwork: MPMediaItemArtwork)?
     private var artworkTask: Task<Void, Never>?
     let infoCenter: MPNowPlayingInfoCenter
 
@@ -42,14 +42,14 @@ final class NowPlayingCenter {
             last = nil
             return
         }
-        if artwork?.albumID != song.albumID { loadArtwork(for: song, model: model) }
+        if artwork?.coverID != song.coverID { loadArtwork(for: song, model: model) }
         let snapshot = Snapshot(songID: song.id, albumLine: NowPlayingText.albumLine(player), duration: player.duration,
-                                playing: player.isPlaying, speed: player.speed, hasArtwork: artwork?.albumID == song.albumID)
+                                playing: player.isPlaying, speed: player.speed, hasArtwork: artwork?.coverID == song.coverID)
         // The system moves the elapsed time by the rate, so a new dictionary is only needed when something else
         // changed or the clock jumped (a seek, a loop, From the start).
         if snapshot == last, !clockJumped(player) { return }
         last = snapshot
-        if let artwork, artwork.albumID == song.albumID { info[MPMediaItemPropertyArtwork] = artwork.artwork }
+        if let artwork, artwork.coverID == song.coverID { info[MPMediaItemPropertyArtwork] = artwork.artwork }
         infoCenter.nowPlayingInfo = info
         lastWrite = Date()
         infoCenter.playbackState = player.isPlaying ? .playing : .paused
@@ -70,7 +70,7 @@ final class NowPlayingCenter {
         artworkTask?.cancel()
         artworkTask = Task { [weak self] in
             guard let image = await model.artwork.image(for: song), !Task.isCancelled, let self else { return }
-            self.artwork = (song.albumID, MPMediaItemArtwork(boundsSize: image.size) { _ in image })
+            self.artwork = (song.coverID, MPMediaItemArtwork(boundsSize: image.size) { _ in image })
             self.last = nil
             self.update(model)
         }

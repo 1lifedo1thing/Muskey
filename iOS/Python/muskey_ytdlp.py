@@ -313,7 +313,9 @@ def read(request):
     import yt_dlp
 
     url = request['url']
-    options = _options(extract_flat='in_playlist', playlist_items=f'1:{MAX_ENTRIES}', noplaylist=_mix_link(url))
+    # A search reads only its first results, rather than page after page of them.
+    limit = min(int(request.get('limit') or MAX_ENTRIES), MAX_ENTRIES)
+    options = _options(extract_flat='in_playlist', playlist_items=f'1:{limit}', noplaylist=_mix_link(url))
 
     def work():
         with yt_dlp.YoutubeDL(options) as ydl:

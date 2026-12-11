@@ -793,7 +793,7 @@ struct SongsSleeveFlow: View {
         ZStack(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
                 SleeveFlowStage(albums: albums, flow: flow, layout: layout, expandedID: state.expandedAlbumID,
-                                playingID: model.player.song?.albumID, spinning: model.player.isPlaying, waitingID: waitingID,
+                                playingID: model.player.song.map(model.library.albumID(of:)), spinning: model.player.isPlaying, waitingID: waitingID,
                                 flippedID: flipped == nil ? nil : flippedID)
                     .transaction { $0.animation = nil }
                 // In an overlay of a flexible view, so the layer effect never changes the size that the flow measures.

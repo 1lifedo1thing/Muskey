@@ -47,6 +47,7 @@ enum MockServices {
         default: break
         }
         if ProcessInfo.processInfo.arguments.contains("--synced-folder") { syncedFolder(model) }
+        if ProcessInfo.processInfo.arguments.contains("--shelves") { shelves(model) }
         // `--album-order=smart|random` opens the songs face with the albums in that order, as a column of sleeves.
         if let order = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--album-order=") })
             .flatMap({ AlbumOrder(rawValue: String($0.dropFirst(14))) }) {

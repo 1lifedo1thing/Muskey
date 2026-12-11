@@ -156,6 +156,16 @@ final class Library {
     private(set) var artists: [(name: String, albums: [Album])] = []
     /// Every song by id, local songs first, rebuilt with `artists`.
     private var byID: [String: Song] = [:]
+    /// The id of the Singles or Live that lists each song in one, by song id, rebuilt with `artists`.
+    private var shelfIDs: [String: String] = [:]
+    /// The track numbers of the songs of albums whose whole album was read, by album id and the song's match key, for
+    /// the songs that were downloaded one at a time before it and have no number of their own.
+    var trackHints: [String: [String: Int]] = [:] {
+        didSet {
+            UserDefaults.standard.set(trackHints, forKey: "albumTrackHints")
+            songsChanged()
+        }
+    }
     /// What the last scan read from each file of the Muskey folder, by path.
     @ObservationIgnored private var index: [String: ScannedFile]?
     /// Ids of recently played songs, newest first.
@@ -172,18 +182,27 @@ final class Library {
         recentIDs = UserDefaults.standard.stringArray(forKey: "recents") ?? []
         albumPlays = UserDefaults.standard.dictionary(forKey: "albumPlays") as? [String: Int] ?? [:]
         queueIDs = UserDefaults.standard.stringArray(forKey: "queue") ?? []
+        trackHints = UserDefaults.standard.dictionary(forKey: "albumTrackHints") as? [String: [String: Int]] ?? [:]
     }
 
     var allSongs: [Song] { localSongs + macSongs }
 
     /// The songs that aren't hidden, and the iPhone's among them.
-    var visibleSongs: [Song] { hidden.isEmpty ? allSongs : allSongs.filter { !hidden.hides($0) } }
-    var visibleLocalSongs: [Song] { hidden.isEmpty ? localSongs : localSongs.filter { !hidden.hides($0) } }
+    var visibleSongs: [Song] { hidden.isEmpty ? allSongs : allSongs.filter { !hides($0) } }
+    var visibleLocalSongs: [Song] { hidden.isEmpty ? localSongs : localSongs.filter { !hides($0) } }
 
     func song(id: String) -> Song? { byID[id] }
 
-    var recents: [Song] { recentIDs.compactMap { song(id: $0) }.filter { !hidden.hides($0) } }
+    var recents: [Song] { recentIDs.compactMap { song(id: $0) }.filter { !hides($0) } }
     var queue: [Song] { queueIDs.compactMap { song(id: $0) } }
+
+    /// A hidden song, or one of a hidden album, artist or folder, Singles and Live included.
+    func hides(_ song: Song) -> Bool { hidden.hides(song, shelf: shelfIDs[song.id]) }
+
+    /// The album that lists the song: its Singles or Live, or the album of its tags.
+    func albumID(of song: Song) -> String { shelfIDs[song.id] ?? song.albumID }
+
+    func album(of song: Song) -> Album? { album(id: albumID(of: song)) }
 
     private func songsChanged() {
         let all = allSongs
@@ -191,7 +210,13 @@ final class Library {
         // The copies are matched against every iPhone song, hidden ones too, so hiding the iPhone's copy of a synced
         // song hides the Mac's copy with it.
         let shown = localSongs + Self.withoutCopies(macSongs, of: localSongs)
-        artists = Self.artists(of: hidden.isEmpty ? shown : shown.filter { !hidden.hides($0) })
+        // Shelves are found among all the songs, hidden ones too, so hiding one song of an album doesn't move the
+        // others of it to Singles.
+        let shelves = AlbumShelves.shelves(of: shown)
+        shelfIDs = shelves.reduce(into: [:]) { ids, entry in
+            if let song = byID[entry.key] { ids[entry.key] = AlbumShelves.id(artist: song.artist, shelf: entry.value) }
+        }
+        artists = Self.artists(of: hidden.isEmpty ? shown : shown.filter { !hides($0) }, shelves: shelves, hints: trackHints)
         generation += 1
     }
 
@@ -217,14 +242,34 @@ final class Library {
         return "\((path as NSString).lastPathComponent)\u{1F}\(song.size)"
     }
 
-    private static func artists(of songs: [Song]) -> [(name: String, albums: [Album])] {
-        let byAlbum = Dictionary(grouping: songs, by: \.albumID)
-        let albums = byAlbum.map { id, songs in
-            Album(id: id, title: songs[0].album, artist: songs[0].artist,
-                  songs: songs.sorted { ($0.discNumber, $0.trackNumber, $0.title) < ($1.discNumber, $1.trackNumber, $1.title) })
+    /// The albums of the songs under their artists. A song in `shelves` is listed in its artist's Singles or Live, by
+    /// title, which come after the artist's albums. A song without a track number takes the one that `hints` holds
+    /// for it in its album.
+    static func artists(of songs: [Song], shelves: [String: AlbumShelf] = [:],
+                        hints: [String: [String: Int]] = [:]) -> [(name: String, albums: [Album])] {
+        let byAlbum = Dictionary(grouping: songs) { song in
+            shelves[song.id].map { AlbumShelves.id(artist: song.artist, shelf: $0) } ?? song.albumID
+        }
+        let albums = byAlbum.map { id, songs -> Album in
+            if let shelf = shelves[songs[0].id] {
+                return Album(id: id, title: shelf.title, artist: songs[0].artist,
+                             songs: songs.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }, shelf: shelf)
+            }
+            let albumHints = hints[id] ?? [:]
+            func track(_ song: Song) -> Int {
+                guard song.trackNumber == 0, !albumHints.isEmpty else { return song.trackNumber }
+                return albumHints[AlbumNames.matchKey(song.title, artist: song.artist)] ?? 0
+            }
+            return Album(id: id, title: songs[0].album, artist: songs[0].artist,
+                         songs: songs.sorted { ($0.discNumber, track($0), $0.title) < ($1.discNumber, track($1), $1.title) })
         }
         return Dictionary(grouping: albums, by: \.artist)
-            .map { (name: $0.key, albums: $0.value.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }) }
+            .map { (name: $0.key, albums: $0.value.sorted { a, b in
+                // The albums of the tags first, then Singles, then Live.
+                func place(_ album: Album) -> Int { album.shelf.flatMap { AlbumShelf.allCases.firstIndex(of: $0) }.map { $0 + 1 } ?? 0 }
+                if place(a) != place(b) { return place(a) < place(b) }
+                return a.title.localizedStandardCompare(b.title) == .orderedAscending
+            }) }
             .sorted { a, b in
                 let (aFolder, bFolder) = (a.albums.allSatisfy(\.untagged), b.albums.allSatisfy(\.untagged))
                 if aFolder != bFolder { return bFolder }
@@ -241,7 +286,7 @@ final class Library {
         recentIDs.removeAll { $0 == song.id }
         recentIDs.insert(song.id, at: 0)
         if recentIDs.count > 50 { recentIDs.removeLast(recentIDs.count - 50) }
-        albumPlays[song.albumID, default: 0] += 1
+        albumPlays[albumID(of: song), default: 0] += 1
     }
 
     /// How often an album played: its counted plays, and at least one for an album with a song in Recents, which
@@ -249,7 +294,7 @@ final class Library {
     func plays(of album: Album) -> Int {
         let counted = albumPlays[album.id] ?? 0
         if counted > 0 { return counted }
-        return recents.contains { $0.albumID == album.id } ? 1 : 0
+        return recents.contains { albumID(of: $0) == album.id } ? 1 : 0
     }
 
     func enqueue(_ songs: [Song]) { queueIDs.append(contentsOf: songs.map(\.id)) }
@@ -404,7 +449,7 @@ final class Library {
                     artist: artist.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : artist,
                     album: album.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : album,
                     trackNumber: track, discNumber: disc, duration: duration.isFinite ? duration : 0, size: size,
-                    contentHash: ContentHash.of(file), untagged: artist.isEmpty)
+                    contentHash: ContentHash.of(file), untagged: artist.isEmpty, albumFromFolder: !artist.isEmpty && album.isEmpty)
     }
 }
 
@@ -910,7 +955,11 @@ final class Player {
     /// Songs of the list that the current song was started from.
     var contextSongs: [Song] {
         switch context {
-        case let .album(id): library.album(id: id)?.songs ?? []
+        // A song that moved between Singles and its album since it started, or since a launch saved the album's id,
+        // goes on with the album that lists it now.
+        case let .album(id):
+            if let album = library.album(id: id), song.map({ song in album.songs.contains { $0.id == song.id } }) ?? true { album.songs }
+            else { song.flatMap(library.album(of:))?.songs ?? [] }
         case let .artist(name): library.songs(ofArtist: name)
         case .recents: library.recents
         // Sorted by file name, as the songs face lists a folder, so the next song is the next row.
@@ -1209,8 +1258,8 @@ final class AppModel {
     /// couldn't be asked from a Mac that didn't answer is asked again once it does.
     func coverRequest(_ song: Song?) -> String {
         guard let song else { return "" }
-        guard let id = song.macID else { return song.albumID }
-        return song.albumID + (macStatuses[id] == .connected ? "|answers" : "|away")
+        guard let id = song.macID else { return song.coverID }
+        return song.coverID + (macStatuses[id] == .connected ? "|answers" : "|away")
     }
 
     /// The song can play now: a song of the iPhone, a Mac song with a copy on the iPhone, or a song of a Mac that

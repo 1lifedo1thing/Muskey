@@ -17,6 +17,8 @@ enum SongsFailure: Equatable {
     case siteNotReachable
     /// yt-dlp on the iPhone failed to read a pasted link, for a reason that has no pill of its own.
     case readFailed
+    /// Full Album found no album on YouTube Music.
+    case albumNotFound
     /// The Mac answered Delete or Remove, and didn't do it.
     case deleteFailed
     case removeFailed
@@ -35,6 +37,7 @@ enum SongsFailure: Equatable {
         case .noSongs: "No songs found"
         case .siteNotReachable: "Site not reachable"
         case .readFailed: "Reading failed"
+        case .albumNotFound: "Album not found"
         }
     }
 

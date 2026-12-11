@@ -348,7 +348,7 @@ final class SongsState {
     /// turns the page back, as the row of the song that plays does. An album whose songs all wait for a Mac that
     /// doesn't answer opens its songs under `row` instead, where each one says so on a tap.
     func playAlbum(_ album: Album, row: String? = nil) {
-        if model.player.song?.albumID == album.id, model.player.activity?.failed != true {
+        if model.player.song.map(library.albumID(of:)) == album.id, model.player.activity?.failed != true {
             flipToPlayer()
             return
         }
@@ -526,8 +526,7 @@ final class SongsState {
         Haptics.tap()
         let queueBefore = library.queueIDs
         model.hide(item)
-        let hidden = library.hidden
-        let queue = library.queueIDs.filter { id in !(library.song(id: id).map(hidden.hides) ?? false) }
+        let queue = library.queueIDs.filter { id in !(library.song(id: id).map(library.hides) ?? false) }
         if queue != library.queueIDs { library.queueIDs = queue }
         closeWhatLeft()
         show(SongsToast(text: "Hidden", actionLabel: "Undo", action: { [weak self] in

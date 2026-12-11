@@ -187,6 +187,13 @@ final class MockPhoneLinks: PhoneLinkService {
                                             failing: MockServices.failing.contains("phone-album"), onIPhone: true, progress: progress)
     }
 
+    /// A search finds the mock playlist as an album of YouTube Music. `--fail=phone-search` finds nothing.
+    func albumLinks(searching query: String) async throws -> [URL] {
+        try await Task.sleep(for: .milliseconds(500))
+        if MockServices.failing.contains("phone-search") { return [] }
+        return [URL(string: "https://music.youtube.com/playlist?list=OLAK5uy_mock")!]
+    }
+
     func details(of link: URL) async throws -> MacWire.LinkDetails {
         try await Task.sleep(for: .milliseconds(MockLinks.holdsReading ? 600_000 : 900))
         if MockServices.failing.contains("phone-details") { throw YTDLP.Failure.network("The Internet connection appears to be offline.") }
