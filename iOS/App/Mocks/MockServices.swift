@@ -31,6 +31,9 @@ enum MockServices {
         case "library":
             library(model)
         case "playing", nil:
+            // `--albums=N` adds N more Mac albums here too, for the iPad's rail of albums beside Now Playing.
+            model.library.macSongs += manyAlbums()
+            (model.mac as? MockMac)?.songList = model.library.macSongs
             Task { await model.player.play(songs[0], context: .album(id: songs[0].albumID)) }
         case "songs":
             Task { await model.player.play(songs[0], context: .album(id: songs[0].albumID)) }

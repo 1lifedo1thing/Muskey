@@ -55,6 +55,15 @@ final class PadLayoutRuleTests: XCTestCase {
         XCTAssertNil(pad?.rail)
     }
 
+    func testSidewaysToolsSitSideBySideOnlyInAWideEnoughWindow() {
+        // The 13-inch iPad's stage is 1320 points wide, and the card past a 560-point column takes 696.
+        XCTAssertTrue(PadSideLayout(width: 1320, height: 720, under: 130, bandBottom: 716).toolsRow)
+        // The iPad mini's is 1077, an 11-inch iPad's 1124: Tempo sits above Instruments, whatever the height.
+        XCTAssertFalse(PadSideLayout(width: 1077, height: 420, under: 130, bandBottom: 360).toolsRow)
+        XCTAssertFalse(PadSideLayout(width: 1124, height: 560, under: 130, bandBottom: 200).toolsRow)
+        XCTAssertFalse(PadSideLayout(width: 1124, height: 560, under: 130, bandBottom: 600).toolsRow)
+    }
+
     func testSidewaysDiscFitsOverTheDocksCards() {
         // An iPad mini: the height over the cards sets the disc, and the transport keeps its narrowest width.
         let mini = PadSideLayout(width: 1077, height: 420, under: 130, bandBottom: 360)

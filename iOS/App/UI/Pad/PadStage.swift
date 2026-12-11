@@ -70,6 +70,10 @@ struct PadSideLayout: Equatable {
 
     /// The lowest point of the lyrics' band, above the card of Tempo and Instruments, from the top of the stage.
     let bandBottom: CGFloat
+    /// Tempo beside Instruments in the card under the lyrics, or above them. Only the window's width picks it: the
+    /// card's height sets the disc, the disc sets the card's width, and a pick by the card's width could go back and
+    /// forth between the two.
+    let toolsRow: Bool
 
     /// `height` is the stage's room over the transport, `under` the title and the key under the record, and
     /// `bandBottom` the top of the card under the lyrics, all from the top of the stage.
@@ -80,6 +84,9 @@ struct PadSideLayout: Equatable {
         self.bandBottom = bandBottom
         column = max(disc, Self.narrowestColumn)
         font = min(30, max(22, (disc * 0.055).rounded()))
+        // The card is as wide as the stage past the widest column that this width allows, less its own margins.
+        let widest = max(Self.narrowestColumn, min(((width - PadPlayer.gap) * 0.45).rounded(), Self.largestDisc))
+        toolsRow = width - PadPlayer.gap - 2 * 16 - widest >= PadDockRow.narrowest
     }
 
     /// The lyrics' band beside the record: from the middle of the ring to the right edge, and from a little above
@@ -166,6 +173,7 @@ struct PadSideCard: View {
                     .frame(width: layout.column)
             } else {
                 DockSheet(ui: ui)
+                    .environment(\.padToolsRow, layout.toolsRow)
                     .padding(16)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -241,9 +249,20 @@ private struct PadSync: ViewModifier {
                     if model.discFace == .lyrics, !ui.lyricsFull { model.discFace = .record }
                 }
             }
+            // Upright, the lyrics in the rail are as tall as the screen already, and the full screen would show them
+            // twice.
+            .onChange(of: "\(beside && pad?.upright == true) \(ui.lyricsFull)", initial: true) {
+                if beside, pad?.upright == true, ui.lyricsFull { ui.setLyricsFull(false) }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .muskeyLyrics)) { _ in
                 guard model.player.song != nil else { return }
                 showPlayer()
+                // Upright, the lyrics come and go in the rail, which is as tall as the screen.
+                if pad?.upright == true {
+                    if ui.lyricsFull { ui.setLyricsFull(false) }
+                    withAnimation(PadRail.spring) { PadRailState.shared.lyrics.toggle() }
+                    return
+                }
                 if beside, model.discFace != .tracks {
                     ui.setLyricsFull(!ui.lyricsFull)
                 } else {

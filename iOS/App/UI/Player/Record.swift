@@ -162,9 +162,12 @@ struct RecordView: View {
         .accessibilityAction(named: "Previous song") { Task { await player.previous() } }
     }
 
-    /// A slide down brings the lyrics, and a slide up turns the record over to the tracks.
+    /// A slide down brings the lyrics, and a slide up turns the record over to the tracks. Upright, where the rail shows
+    /// the lyrics already, a slide down does nothing more.
     private func slide(down: Bool) {
-        if down { ui.showLyrics(of: model, beside: pad?.lyricsBeside == true) } else { ui.showTracks(true, of: model) }
+        guard down else { return ui.showTracks(true, of: model) }
+        if pad?.lyricsBeside == true, pad?.upright == true { return }
+        ui.showLyrics(of: model, beside: pad?.lyricsBeside == true)
     }
 
     /// Where the shared slide puts the record, which the title shares (`SkipDrag`).

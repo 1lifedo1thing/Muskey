@@ -401,7 +401,11 @@ struct SleeveFlowLayout: Equatable {
     /// otherwise cover the corner of the last sleeves.
     static let rowBottom: CGFloat = 78
 
-    init(size: CGSize, vertical: Bool, insets: EdgeInsets = EdgeInsets()) {
+    /// The most space between two stacked sleeves in the iPad's rail, where the small sleeves would otherwise stack
+    /// short of the rail's ends: the most sleeves that a stack draws, at the screen's spacing, reach only a little way.
+    static let railStep = 0.4
+
+    init(size: CGSize, vertical: Bool, insets: EdgeInsets = EdgeInsets(), rail: Bool = false) {
         let w = max(size.width, 120), h = max(size.height, 120)
         self.size = CGSize(width: w, height: h)
         self.vertical = vertical
@@ -422,20 +426,20 @@ struct SleeveFlowLayout: Equatable {
         self.centre = centre
         // The farther edge of the screen from the front sleeve, along the flow.
         let reach = vertical ? max(centre.y - side / 2, h - centre.y - side / 2) : max(centre.x - side / 2, w - centre.x - side / 2)
-        (step, range) = Self.stack(side: side, vertical: vertical, reach: reach)
+        (step, range) = Self.stack(side: side, vertical: vertical, reach: reach, widest: rail ? Self.railStep : 0.12)
     }
 
     /// The spacing and the number of stacked sleeves that make a stack end at `reach` points past the front sleeve:
     /// the sleeve before the last, half faded, ends at the edge of the screen, and the last one goes past it. Stacks
     /// that would spread wider than `widestStep` draw more sleeves instead.
-    static func stack(side: CGFloat, vertical: Bool, reach: CGFloat) -> (step: Double, range: Double) {
+    static func stack(side: CGFloat, vertical: Bool, reach: CGFloat, widest: Double = 0.12) -> (step: Double, range: Double) {
         var range = SleeveFlowGeometry.screenRange
         while true {
             let d = range - 1
             let none = end(side: side, vertical: vertical, step: 0, d: d)
             let tenth = end(side: side, vertical: vertical, step: 0.1, d: d)
             let step = tenth > none ? 0.1 * Double(reach - none) / Double(tenth - none) : 0.05
-            if step <= widestStep || range >= SleeveFlowGeometry.maxScreenRange { return (min(max(step, 0.03), 0.12), range) }
+            if step <= widestStep || range >= SleeveFlowGeometry.maxScreenRange { return (min(max(step, 0.03), widest), range) }
             range += 1
         }
     }
@@ -780,7 +784,8 @@ struct SongsSleeveFlow: View {
 
     var body: some View {
         let vertical = rail != nil || (!Self.forcedRow && verticalSizeClass != .compact)
-        let layout = SleeveFlowLayout(size: size == .zero ? CGSize(width: 402, height: 874) : size, vertical: vertical, insets: insets)
+        let layout = SleeveFlowLayout(size: size == .zero ? CGSize(width: 402, height: 874) : size, vertical: vertical, insets: insets,
+                                      rail: rail != nil)
         let front = albums.indices.contains(flow.front) ? albums[flow.front] : albums.first
         let waitingID = front.flatMap { waiting($0) ? $0.id : nil }
         let flippedID = flow.flippedID

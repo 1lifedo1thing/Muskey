@@ -25,6 +25,9 @@ struct PadMode: Equatable {
 extension EnvironmentValues {
     /// Now Playing's wide layout, or nil for the iPhone's.
     @Entry var padPlayer: PadPlayer?
+    /// Sideways, whether Tempo and Instruments sit side by side in the card under the lyrics; elsewhere the dock's
+    /// width picks it.
+    @Entry var padToolsRow: Bool?
 }
 
 extension SongsState {

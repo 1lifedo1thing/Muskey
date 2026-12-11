@@ -30,8 +30,10 @@ struct Dock: View {
 
     var body: some View {
         let open = ui.dock
+        // Beside the rail, the open dock keeps floating with its corners round, as the rail does.
+        let floating: CGFloat = padPlayer?.rail != nil ? 1 : 1 - open
         let pad = 12 + 16 * open
-        let corner = 34 * (1 - open)
+        let corner = 34 * floating
         let shape = UnevenRoundedRectangle(topLeadingRadius: 34, bottomLeadingRadius: corner, bottomTrailingRadius: corner,
                                            topTrailingRadius: 34, style: .continuous)
         VStack(spacing: 4) {
@@ -55,14 +57,14 @@ struct Dock: View {
         }
         .padding(.top, 24)
         .padding(.horizontal, pad)
-        .padding(.bottom, 12 + (18 + safeBottom) * open)
+        .padding(.bottom, 12 + (18 + safeBottom * (1 - floating)) * open)
         .background(Theme.background.opacity(0.6 * open), in: shape)
         .glassEffect(.regular, in: shape)
         .overlay(alignment: .top) {
             if padPlayer?.pinsDock != true { handle }
         }
-        .padding(.horizontal, 10 * (1 - open))
-        .padding(.bottom, (14 + safeBottom * 0.6) * (1 - open))
+        .padding(.horizontal, 10 * floating)
+        .padding(.bottom, (14 + safeBottom * 0.6) * floating)
     }
 
     private var handle: some View {
@@ -142,26 +144,36 @@ struct DockDrag {
 struct DockSheet: View {
     let ui: PlayerUI
     @Environment(\.padPlayer) private var pad
+    @Environment(\.padToolsRow) private var toolsRow
 
     var body: some View {
         VStack(spacing: 14) {
-            if pad != nil {
+            if let toolsRow {
+                if toolsRow { row } else { stack }
+            } else if pad != nil {
                 ViewThatFits(in: .horizontal) {
-                    PadDockRow {
-                        TempoSection()
-                        InstrumentsSection()
-                    }
-                    .frame(minWidth: PadDockRow.narrowest)
-                    VStack(spacing: 14) {
-                        TempoSection()
-                        InstrumentsSection()
-                    }
+                    row.frame(minWidth: PadDockRow.narrowest)
+                    stack
                 }
             } else {
                 TempoSection()
                 InstrumentsSection()
             }
             TranscribeButton(ui: ui)
+        }
+    }
+
+    private var row: some View {
+        PadDockRow {
+            TempoSection()
+            InstrumentsSection()
+        }
+    }
+
+    private var stack: some View {
+        VStack(spacing: 14) {
+            TempoSection()
+            InstrumentsSection()
         }
     }
 }

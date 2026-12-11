@@ -84,6 +84,9 @@ struct PlayerFace: View {
                     if let notes = ui.notes {
                         NotesRoll(sheet: notes)
                             .padding(.top, 8)
+                            // Sideways, the card of Tempo and Instruments is taller than the transport, and the notes
+                            // end above it.
+                            .padding(.bottom, side == nil ? 0 : max(0, toolsRoom - dockRoom))
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     } else {
                         // The disc and the full screen lyrics share the room, and a zoom on the line in the middle
