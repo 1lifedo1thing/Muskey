@@ -326,9 +326,9 @@ private struct SongsLinkListHeader: View {
         let album = state.addingAlbum?.url == url ? state.addingAlbum : nil
         let albumFailed = album?.failed == true
         VStack(alignment: .leading, spacing: 10) {
-            // The title has the whole width of the row beside the cover, so a long name breaks between words. The
-            // buttons go on their own row under it, lined up with the title.
-            HStack(spacing: 12) {
+            // The buttons stack on the right of the title, where the row has room, and a long name breaks between
+            // words in the width that is left.
+            HStack(alignment: .top, spacing: 12) {
                 SongsLinkCover(address: details.cover, size: 64, radius: 12)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(details.title)
@@ -336,13 +336,7 @@ private struct SongsLinkListHeader: View {
                         .foregroundStyle(failed || albumFailed ? Theme.failedText : Theme.ink)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
-                    if failed {
-                        Pill(text: SongsFailure.downloadFailed.text, tint: Theme.redTint, textColor: Theme.redText)
-                            .accessibilityIdentifier("link-failure")
-                    } else if let album, albumFailed {
-                        Pill(text: album.failure, tint: Theme.redTint, textColor: Theme.redText)
-                            .accessibilityIdentifier("link-album-failure")
-                    } else if let artist = details.artist, !artist.isEmpty {
+                    if let artist = details.artist, !artist.isEmpty {
                         Marquee {
                             Text(artist)
                                 .font(Theme.font(14))
@@ -351,28 +345,33 @@ private struct SongsLinkListHeader: View {
                     }
                     Pill(text: count).accessibilityIdentifier("link-count")
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .trailing, spacing: 8) { buttons(job: job, failed: failed, album: album) }
+                    .fixedSize()
             }
-            // Side by side when they fit, one under the other with larger text.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { buttons(job: job, failed: failed, album: album) }
-                VStack(alignment: .leading, spacing: 8) { buttons(job: job, failed: failed, album: album) }
+            // What failed goes under the whole row, from the cover's edge, because Retry or Resume and the ✕ take the
+            // room on the right of the title and the pill would break over two lines beside them.
+            if failed {
+                Pill(text: SongsFailure.downloadFailed.text, tint: Theme.redTint, textColor: Theme.redText)
+                    .accessibilityIdentifier("link-failure")
+            } else if let album, albumFailed {
+                Pill(text: album.failure, tint: Theme.redTint, textColor: Theme.redText)
+                    .accessibilityIdentifier("link-album-failure")
             }
-            .padding(.leading, 76)
-            // Whether the add keeps going when Muskey leaves the screen, which depends on where it runs.
+            // Whether the add keeps going when Muskey leaves the screen, which depends on where it runs. It spans the
+            // whole row from the cover's edge, dimmer than the artist, since it only says where the work happens.
             if let album, album.running {
                 Text(album.placeLine)
                     .font(Theme.font(13))
-                    .foregroundStyle(Theme.muted.opacity(0.8))
+                    .foregroundStyle(Theme.muted.opacity(0.5))
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 76)
                     .accessibilityIdentifier("link-album-place")
             }
             // A Mac without a synced folder keeps the album in its Downloads folder, which the iPhone doesn't get. The
-            // pill goes under the whole row, lined up with the title, so the Mac's name fits on one line.
+            // pill goes under the whole row, from the cover's edge like the line above, so the Mac's name fits on one
+            // line.
             if let album, album.added, album.status?.synced == false {
                 Pill(text: "In Downloads on \(album.mac ?? "the Mac")", tint: Theme.honeyTint, textColor: Theme.honeyText)
-                    .padding(.leading, 76)
                     .accessibilityIdentifier("link-album-downloads")
             }
         }
@@ -382,7 +381,7 @@ private struct SongsLinkListHeader: View {
         .accessibilityIdentifier("link-list")
     }
 
-    /// Play all, or its progress, or Retry and an ✕ after it failed; then the control for adding the album.
+    /// Play all, or its progress, or Retry and an ✕ after it failed; then the control for adding the album, under it.
     @ViewBuilder private func buttons(job: LinkJob?, failed: Bool, album: AlbumAdding?) -> some View {
         HStack(spacing: 8) {
             if failed {

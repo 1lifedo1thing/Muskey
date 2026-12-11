@@ -4503,8 +4503,7 @@
         place.id = "link-album-place";
         place.hidden = true;
         if (details.album) actions.append(albumButton(read.link, pills, rows, place));
-        names.append(place);
-        head.append(linkCover(details.cover, true), names, actions);
+        head.append(linkCover(details.cover, true), names, actions, place);
         box.replaceChildren(head, ...rows);
     }
 

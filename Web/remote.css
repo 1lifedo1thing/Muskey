@@ -493,12 +493,14 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 #link-details[hidden] { display: none; }
 /* Play all and Add Album sit under the album's name, beside nothing, so a long name has the whole width and breaks
    between words. They line up with the name, past the cover, and go under each other when one line is too narrow. */
-.link-head { --inset: 14px; padding: 10px 14px; flex-wrap: wrap; row-gap: 10px; }
+/* The buttons stack on the right of the title, and the line about the Mac spans the whole row under them, from the
+   cover's edge. */
+.link-head { --inset: 14px; padding: 10px 14px; flex-wrap: wrap; row-gap: 10px; align-items: flex-start; }
 .link-head .song-title { font-size: 17px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .link-head .pills { margin-top: 5px; }
-.link-place { margin-top: 6px; font-size: 13px; color: var(--muted); white-space: normal; }
+.link-place { flex: 1 0 100%; font-size: 13px; color: var(--muted); opacity: 0.55; white-space: normal; }
 .link-head.failed .song-artist { color: var(--failed); font-weight: 600; }
-.link-actions { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 0 100%; padding-left: 76px; }
+.link-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex: 0 0 auto; }
 .link-actions .button { justify-content: center; }
 #link-add-album { font-variant-numeric: tabular-nums; min-width: 112px; }
 #link-add-album.added { background: var(--sage-tint); color: var(--sage-text); opacity: 1; }
