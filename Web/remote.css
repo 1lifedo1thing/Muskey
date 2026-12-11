@@ -941,6 +941,9 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 .keep.small { gap: 3px; height: 20px; padding: 0 7px; border-radius: 10px; font-size: 11px; }
 .keep.small::before { inset: -12px 0; }
 .keep.small .icon { width: 9px; height: 9px; }
+/* Transcribe after the wide button showed three times: a pill beside Instruments that opens the wide button again. */
+.keep.transcribe-pill { color: var(--ink); }
+.keep.transcribe-pill[hidden], .transcribe[hidden], #notes-section[hidden] { display: none; }
 
 /* Tempo: one capsule with steps of 1% and 5% on each side of the tempo, which a slide changes smoothly */
 .wide-step { display: flex; align-items: center; height: 52px; padding: 4px; gap: 3px; border-radius: 18px; background: var(--fill); }

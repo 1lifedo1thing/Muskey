@@ -45,35 +45,21 @@ extension Stem {
 /// 150%, a tap mutes or plays, a double tap sets 100%, and a long press plays that instrument alone.
 struct InstrumentsSection: View {
     @Environment(AppModel.self) private var model
+    let ui: PlayerUI
 
     var body: some View {
         let player = model.player
         let changed = player.volumes.values.contains { abs($0 - 1) > 0.001 }
         VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                SectionLabel(text: "Instruments")
-                // The progress sits in the header, apart from the volume rings, which it would look like.
-                if player.instrumentsWaiting {
-                    SeparatingBar(progress: player.separationProgress ?? 0)
-                        .transition(.opacity)
-                } else {
-                    Spacer()
-                }
-                if changed {
-                    ResetButton(label: "Play all instruments") {
-                        player.playAllInstruments()
-                        Haptics.tick()
-                    }
-                    .accessibilityIdentifier("playAllInstruments")
-                    .transition(.scale.combined(with: .opacity))
-                }
-                LockToggle(title: "Lock instruments", isOn: player.keepInstruments, small: true) {
-                    player.toggleKeepInstruments()
-                    Haptics.tick()
-                }
-                .accessibilityIdentifier("keepInstruments")
+            // Beside Play all and Lock instruments, a 402 point iPhone has room for the pill's name only with the
+            // gaps a little narrower, and a 375 point one has none: there the pill shows its glyph alone.
+            ViewThatFits(in: .horizontal) {
+                header(changed: changed, named: true, spacing: 10)
+                header(changed: changed, named: true, spacing: 6)
+                header(changed: changed, named: false, spacing: 10)
             }
             .animation(.snappy(duration: 0.2), value: changed)
+            .animation(.snappy(duration: 0.28), value: ui.transcribeWide)
             .animation(.easeOut(duration: 0.2), value: player.instrumentsWaiting)
             .frame(minHeight: 30)
             .padding(.horizontal, 2)
@@ -84,6 +70,73 @@ struct InstrumentsSection: View {
                 }
             }
         }
+    }
+
+    /// The name with Transcribe or the separation's progress after it, then Play all and Lock instruments at the end.
+    private func header(changed: Bool, named: Bool, spacing: CGFloat) -> some View {
+        let player = model.player
+        return HStack(spacing: spacing) {
+            HStack(spacing: spacing) {
+                SectionLabel(text: "Instruments")
+                    .fixedSize()
+                // The progress sits in the header, apart from the volume rings, which it would look like. It needs
+                // the room while it runs, and Transcribe waits for it anyway.
+                if player.instrumentsWaiting {
+                    SeparatingBar(progress: player.separationProgress ?? 0)
+                        .transition(.opacity)
+                } else if !ui.transcribeWide {
+                    transcribePill(named: named)
+                        .transition(.scale(scale: 0.8, anchor: .leading).combined(with: .opacity))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if changed {
+                ResetButton(label: "Play all instruments") {
+                    player.playAllInstruments()
+                    Haptics.tick()
+                }
+                .accessibilityIdentifier("playAllInstruments")
+                .transition(.scale.combined(with: .opacity))
+            }
+            LockToggle(title: "Lock instruments", isOn: player.keepInstruments, small: true) {
+                player.toggleKeepInstruments()
+                Haptics.tick()
+            }
+            .fixedSize()
+            .accessibilityIdentifier("keepInstruments")
+        }
+    }
+}
+
+extension InstrumentsSection {
+    /// Transcribe after the wide button was seen three times: a pill that opens the wide button again, whose line says
+    /// what it needs when no instrument plays alone.
+    private func transcribePill(named: Bool) -> some View {
+        Button {
+            withAnimation(.snappy(duration: 0.28)) { ui.transcribePill = false }
+            Haptics.tick()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "music.quarternote.3")
+                    .font(.system(size: 9, weight: .bold))
+                if named {
+                    Text("Transcribe")
+                        .font(Theme.font(11, .bold))
+                }
+            }
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 7)
+            .frame(height: 22)
+            .background(Theme.fill, in: .capsule)
+            .padding(.vertical, 10)
+            .contentShape(.capsule)
+            .padding(.vertical, -10)
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("Transcribe")
+        .accessibilityIdentifier("transcribePill")
     }
 }
 

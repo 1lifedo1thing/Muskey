@@ -82,6 +82,9 @@ final class AppSettings {
     var macSongs: MacSongs { didSet { save("macSongs", macSongs.rawValue) } }
     /// Setup showed once, on the first launch, or was skipped.
     var setupShown: Bool { didSet { save("setupShown", setupShown) } }
+    /// How many times the dock opened with the wide Transcribe button in it. From the fourth time it is a pill beside
+    /// Instruments, which opens the wide button again.
+    var transcribeSeen: Int { didSet { save("transcribeSeen", transcribeSeen) } }
     /// Songs, albums, artists and folders left out of the songs face and CarPlay, newest last. AppModel's `hide` and
     /// `unhide` change it, since the library filters with a copy.
     var hidden: [HiddenItem] { didSet { save("hidden", try? JSONEncoder().encode(hidden)) } }
@@ -102,6 +105,7 @@ final class AppSettings {
         albumView = AlbumView(rawValue: defaults.string(forKey: "albumView") ?? "") ?? .automatic
         macSongs = MacSongs(rawValue: defaults.string(forKey: "macSongs") ?? "") ?? .download
         setupShown = defaults.bool(forKey: "setupShown")
+        transcribeSeen = defaults.integer(forKey: "transcribeSeen")
         hidden = defaults.data(forKey: "hidden").flatMap { try? JSONDecoder().decode([HiddenItem].self, from: $0) } ?? []
     }
 

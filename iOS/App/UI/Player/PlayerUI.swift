@@ -18,6 +18,11 @@ final class PlayerUI {
     /// How far the dock is open, from 0 for the floating transport to 1 for the sheet of tempo and instruments.
     var dock: CGFloat = 0
     var transcribe: TranscribeState = .idle
+    /// Transcribe as a pill beside Instruments instead of the wide button under them, once the wide one was seen in
+    /// the dock three times. The pill opens the wide button, which then shows until the dock opens again.
+    var transcribePill = false
+    /// The wide Transcribe button, as long as it isn't a pill or it has progress or a failure to show.
+    var transcribeWide: Bool { !transcribePill || transcribe != .idle }
     @ObservationIgnored var transcribeTask: Task<Void, Never>?
     /// Transcribed notes, shown in place of the record.
     var notes: NotesSheet?

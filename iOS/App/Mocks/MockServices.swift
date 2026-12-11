@@ -54,6 +54,11 @@ enum MockServices {
             .flatMap({ AlbumOrder(rawValue: String($0.dropFirst(14))) }) {
             model.settings.songsAlbums = order
         }
+        // `--transcribe-seen=3` counts the wide Transcribe button as seen that many times, which makes it a pill.
+        if let seen = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--transcribe-seen=") })
+            .flatMap({ Int($0.dropFirst(18)) }) {
+            model.settings.transcribeSeen = seen
+        }
         // `--album-view=grid|cabinet|automatic` sets the Album view setting.
         if let view = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--album-view=") })
             .flatMap({ AlbumView(rawValue: String($0.dropFirst(13))) }) {

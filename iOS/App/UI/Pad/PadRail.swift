@@ -82,7 +82,7 @@ struct PadRail: View {
         let state = SongsState.shared(model: model)
         VStack(spacing: 10) {
             grabber
-            PadRailSwitch(lyrics: rail.lyrics) { lyrics in
+            PadRailSwitch(lyrics: rail.lyrics, wide: rail.showsWide) { lyrics in
                 withAnimation(Self.spring) { rail.lyrics = lyrics }
             }
             if rail.lyrics {
@@ -99,6 +99,7 @@ struct PadRail: View {
         .padding(.bottom, 10)
         .frame(width: placement.width)
         .frame(maxHeight: .infinity)
+        .background { PadRailTint(glow: ui.glow, trailing: rail.trailing) }
         .clipShape(.rect(cornerRadius: Self.corner, style: .continuous))
         .glassEffect(.regular, in: .rect(cornerRadius: Self.corner, style: .continuous))
         .offset(x: drag)
@@ -186,9 +187,46 @@ struct PadRail: View {
     }
 }
 
-/// Albums and Lyrics at the top of the rail, as two glyphs in a capsule with the one that shows selected.
+/// The tint of the rail: the complement of the cover's glow beside the record, washed out, brightest on the edge that
+/// faces the record and fading toward the far one.
+private struct PadRailTint: View {
+    let glow: (vivid: Color, average: Color)?
+    let trailing: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack {
+            if let glow {
+                let tint = Self.complement(of: glow.vivid, dark: scheme == .dark)
+                let strength = scheme == .dark ? 1.3 : 1.0
+                LinearGradient(stops: [
+                    .init(color: tint.opacity(0.24 * strength), location: 0),
+                    .init(color: tint.opacity(0.1 * strength), location: 0.45),
+                    .init(color: tint.opacity(0.2 * strength), location: 1),
+                ], startPoint: .top, endPoint: .bottom)
+                RadialGradient(colors: [tint.opacity(0.3 * strength), tint.opacity(0)],
+                               center: UnitPoint(x: trailing ? 0 : 1, y: 0.4), startRadius: 0, endRadius: 420)
+            }
+        }
+        .animation(.easeInOut(duration: 0.6), value: glow.map { "\($0.vivid)" })
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// The hue across the colour wheel from the glow's, with little of its colour left.
+    static func complement(of color: Color, dark: Bool) -> Color {
+        var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
+        UIColor(color).getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
+        return Color(hue: (hue + 0.5).truncatingRemainder(dividingBy: 1), saturation: min(0.32, saturation * 0.45),
+                     brightness: dark ? 0.75 : 0.82)
+    }
+}
+
+/// Albums and Lyrics at the top of the rail, in a capsule with the one that shows selected: each a glyph over its
+/// name in the narrow rail, and beside it in the wide one.
 private struct PadRailSwitch: View {
     let lyrics: Bool
+    let wide: Bool
     let pick: (Bool) -> Void
 
     var body: some View {
@@ -197,18 +235,36 @@ private struct PadRailSwitch: View {
             segment("quote.bubble", label: "Lyrics", selected: lyrics, identifier: "railLyricsButton") { pick(true) }
         }
         .padding(3)
-        .background(Theme.fill, in: .capsule)
+        .background(Theme.fill, in: .rect(cornerRadius: wide ? 20 : 14, style: .continuous))
     }
 
     private func segment(_ glyph: String, label: String, selected: Bool, identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: glyph)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(selected ? Theme.ink : Theme.muted.opacity(0.75))
-                .frame(width: 40, height: 30)
-                .background(selected ? Theme.card : .clear, in: .capsule)
-                .shadow(color: selected ? Theme.shadow : .clear, radius: 3, y: 1)
-                .contentShape(.capsule)
+            Group {
+                if wide {
+                    HStack(spacing: 6) {
+                        Image(systemName: glyph)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(label)
+                            .font(Theme.font(14, .semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 32)
+                } else {
+                    VStack(spacing: 2) {
+                        Image(systemName: glyph)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(label)
+                            .font(Theme.font(10, .semibold))
+                    }
+                    .frame(width: 44, height: 40)
+                }
+            }
+            .lineLimit(1)
+            .foregroundStyle(selected ? Theme.ink : Theme.muted.opacity(0.75))
+            .background(selected ? Theme.card : .clear, in: .rect(cornerRadius: wide ? 17 : 11, style: .continuous))
+            .shadow(color: selected ? Theme.shadow : .clear, radius: 3, y: 1)
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)

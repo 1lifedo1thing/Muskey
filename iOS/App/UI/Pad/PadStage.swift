@@ -103,9 +103,13 @@ struct PadSideStage: View {
 
     var body: some View {
         let below = model.settings.songTitle == .below
-        PadSideArrange(layout: layout) {
-            // Under the record, which takes the touches on the ring where the band of lyrics reaches under it.
-            if model.player.song != nil {
+        PadSideArrange(layout: layout, notes: ui.notes != nil) {
+            // Under the record, which takes the touches on the ring where the band of lyrics reaches under it. The
+            // notes take the lyrics' place, in a card over the one of Tempo and Instruments.
+            if let notes = ui.notes {
+                NotesRoll(sheet: notes)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            } else if model.player.song != nil {
                 PadLyrics(ui: ui, layout: layout)
             } else {
                 Color.clear
@@ -129,6 +133,8 @@ struct PadSideStage: View {
 /// trailing edge, as tall as the ring and a little more.
 private struct PadSideArrange: Layout {
     let layout: PadSideLayout
+    /// The notes in the place of the lyrics: from the card under them to the trailing edge, as tall as the ring.
+    let notes: Bool
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         proposal.replacingUnspecifiedDimensions()
@@ -144,6 +150,12 @@ private struct PadSideArrange: Layout {
         let top = bounds.minY + max(PadSideLayout.bandOverhang, min(raised, highest))
         record.place(at: CGPoint(x: bounds.minX, y: top), anchor: .topLeading,
                      proposal: ProposedViewSize(width: layout.column, height: size.height))
+        if notes {
+            let left = bounds.minX + layout.column + PadPlayer.gap
+            lyrics.place(at: CGPoint(x: left, y: top), anchor: .topLeading,
+                         proposal: ProposedViewSize(width: max(0, bounds.maxX - left), height: layout.disc))
+            return
+        }
         let middle = bounds.minX + layout.column / 2
         let overhang = PadSideLayout.bandOverhang
         lyrics.place(at: CGPoint(x: middle, y: top - overhang), anchor: .topLeading,
@@ -286,7 +298,7 @@ private struct PadSync: ViewModifier {
 /// circles need 350 points, which they take from Tempo in a narrow row, as on an iPad mini held upright.
 struct PadDockRow: Layout {
     static let gap: CGFloat = 28
-    static let instruments: CGFloat = 350
+    static let instruments: CGFloat = 366
     /// The narrowest row that leaves Tempo room for its buttons beside the instruments. A narrower dock stacks them.
     static let narrowest: CGFloat = 680
 

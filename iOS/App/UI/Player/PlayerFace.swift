@@ -56,6 +56,15 @@ struct PlayerFace: View {
         }
         .onChange(of: model.dockOpen, initial: true) {
             withAnimation(.timingCurve(0.3, 0.7, 0.2, 1, duration: 0.34)) { ui.dock = model.dockOpen ? 1 : 0 }
+            guard model.dockOpen else { return }
+            // The wide Transcribe button shows the first three times the dock opens, and a pill does after that.
+            let seen = model.settings.transcribeSeen
+            ui.transcribePill = seen >= 3
+            if seen < 3 { model.settings.transcribeSeen = seen + 1 }
+        }
+        .onChange(of: model.player.song?.id) {
+            // A dock that stays open on an iPad turns the wide button back into the pill with the next song.
+            if model.settings.transcribeSeen >= 3, ui.notes == nil { ui.transcribePill = true }
         }
         .task { await PlayerTestHooks.apply(model: model, ui: ui) }
     }
@@ -81,12 +90,10 @@ struct PlayerFace: View {
                 TopRow(ui: ui)
                     .zIndex(1)
                 Group {
-                    if let notes = ui.notes {
+                    // Sideways, the notes take the place of the lyrics beside the record (`PadSideStage`).
+                    if let notes = ui.notes, side == nil {
                         NotesRoll(sheet: notes)
                             .padding(.top, 8)
-                            // Sideways, the card of Tempo and Instruments is taller than the transport, and the notes
-                            // end above it.
-                            .padding(.bottom, side == nil ? 0 : max(0, toolsRoom - dockRoom))
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     } else {
                         // The disc and the full screen lyrics share the room, and a zoom on the line in the middle

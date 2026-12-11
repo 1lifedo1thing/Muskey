@@ -782,8 +782,23 @@ final class PlayerInstrumentTests: PlayerFaceTestCase {
         element("transcribe").tap()
         XCTAssertTrue(element("notes").appears(within: 4))
         waitFor { self.value("dockHandle") == "Closed" }
-        element("closeNotes").tap()
+        let close = element("closeNotes")
+        XCTAssertTrue(close.appears(within: 3))
+        close.tap()
         XCTAssertTrue(element("record").appears(within: 3))
+    }
+
+    func testTranscribePillOpensTheWideButton() {
+        launch("--scenario=dock", "--transcribe-seen=3")
+        let pill = element("transcribePill")
+        XCTAssertTrue(pill.appears(within: 3))
+        XCTAssertFalse(element("transcribe").exists)
+        pill.tap()
+        let wide = element("transcribe")
+        XCTAssertTrue(wide.appears(within: 2))
+        // The wide button shows its hint even with no instrument picked.
+        XCTAssertEqual(wide.label, "Transcribe")
+        XCTAssertFalse(element("transcribePill").exists)
     }
 
     func testWaveformShowsTheInstrumentsThatPlay() {

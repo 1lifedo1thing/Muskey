@@ -157,23 +157,27 @@ struct DockSheet: View {
                 }
             } else {
                 TempoSection()
-                InstrumentsSection()
+                InstrumentsSection(ui: ui)
             }
-            TranscribeButton(ui: ui)
+            if ui.transcribeWide {
+                TranscribeButton(ui: ui)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+            }
         }
+        .animation(.snappy(duration: 0.28), value: ui.transcribeWide)
     }
 
     private var row: some View {
         PadDockRow {
             TempoSection()
-            InstrumentsSection()
+            InstrumentsSection(ui: ui)
         }
     }
 
     private var stack: some View {
         VStack(spacing: 14) {
             TempoSection()
-            InstrumentsSection()
+            InstrumentsSection(ui: ui)
         }
     }
 }

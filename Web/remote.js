@@ -1025,8 +1025,7 @@
             songCover = source;
             drawCover(source);
         }
-        // The notes need the song's file, which links and files have, and other players' songs don't.
-        $("notes-section").hidden = !state.song;
+        drawTranscribePill();
         if ((state.separating ?? null) !== drawnSeparating) drawStems();
         if ((state.bpm ?? null) !== drawnBPM) drawSpeed();
         drawSaveAndNotes();
@@ -4237,9 +4236,43 @@
 
     /** How far the dock is open, from 0 for the floating transport to 1 for the sheet of tempo, instruments and notes. */
     let dockOpen = 0;
+    /** The dock's state when it last came to rest, so a drag that crosses the middle doesn't count as an opening. */
+    let dockSettledOpen = false;
+
+    /** The wide Transcribe button shows the first three times the dock opens on this phone, and a pill beside
+     * Instruments does after that, as on the iPhone. The pill opens the wide button until the dock opens again. */
+    const TRANSCRIBE_SEEN_KEY = "muskey:transcribe-seen";
+    let transcribePill = false;
+    function dockOpened() {
+        let seen = 0;
+        try {
+            seen = Number(localStorage.getItem(TRANSCRIBE_SEEN_KEY)) || 0;
+            if (seen < 3) localStorage.setItem(TRANSCRIBE_SEEN_KEY, String(seen + 1));
+        } catch {}
+        transcribePill = seen >= 3;
+        drawTranscribePill();
+    }
+    /** The notes need the song's file, which links and files have, and other players' songs don't. Without one,
+     * neither the wide button nor the pill shows. */
+    function drawTranscribePill() {
+        const button = $("transcribe");
+        const notes = Boolean(state?.song);
+        const wide = !transcribePill || button.classList.contains("working") || button.classList.contains("failed");
+        const shown = notes && wide;
+        if (shown && button.hidden) requestAnimationFrame(drawTranscribeArt);
+        button.hidden = !wide;
+        $("notes-section").hidden = !notes || (!wide && $("notes-error").hidden);
+        $("transcribe-pill").hidden = !notes || wide;
+    }
 
     function setDock(value, animate = true) {
         dockOpen = Math.max(0, Math.min(1, value));
+        // A drag moves the dock without animation and settles with it. A song that opens closes the dock at once.
+        if (animate || dockOpen === 0) {
+            const open = dockOpen > 0.5;
+            if (open && !dockSettledOpen) dockOpened();
+            dockSettledOpen = open;
+        }
         const song = $("song");
         song.classList.toggle("dragging", !animate);
         song.style.setProperty("--more-h", `${moreRoom()}px`);
@@ -5747,6 +5780,10 @@
         setStems(new Set());
     };
     $("transcribe").onclick = transcribe;
+    $("transcribe-pill").onclick = () => {
+        transcribePill = false;
+        drawTranscribePill();
+    };
     $("link-form").onsubmit = playLink;
     // Return in the link field plays the link, as in a single-line field.
     $("link").addEventListener("keydown", (event) => {

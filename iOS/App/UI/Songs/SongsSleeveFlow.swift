@@ -401,9 +401,10 @@ struct SleeveFlowLayout: Equatable {
     /// otherwise cover the corner of the last sleeves.
     static let rowBottom: CGFloat = 78
 
-    /// The most space between two stacked sleeves in the iPad's rail, where the small sleeves would otherwise stack
-    /// short of the rail's ends: the most sleeves that a stack draws, at the screen's spacing, reach only a little way.
-    static let railStep = 0.4
+    /// The most space between two stacked sleeves in the iPad's rail, and the most sleeves that its stack draws. The
+    /// small sleeves would otherwise stack short of the rail's foot, since the front sleeve sits at its top.
+    static let railStep = 0.8
+    static let railRange = 22.0
 
     init(size: CGSize, vertical: Bool, insets: EdgeInsets = EdgeInsets(), rail: Bool = false) {
         let w = max(size.width, 120), h = max(size.height, 120)
@@ -413,7 +414,10 @@ struct SleeveFlowLayout: Equatable {
         let side: CGFloat, centre: CGPoint
         if vertical {
             side = max(40, min(w - 2 * Self.margin, h * 0.52).rounded())
-            centre = CGPoint(x: w / 2, y: ((insets.top + h - insets.bottom) / 2).rounded())
+            // In the iPad's rail the front sleeve sits at the top, as the first row of a list does, and the stack of
+            // the albums after it fills the rail under it.
+            centre = rail ? CGPoint(x: w / 2, y: (insets.top + Self.margin + side / 2).rounded())
+                : CGPoint(x: w / 2, y: ((insets.top + h - insets.bottom) / 2).rounded())
         } else {
             let top = insets.top + 10, bottom = max(insets.bottom, 8) + Self.rowBottom
             // Even, so the rounded middle keeps the sleeve on whole points.
@@ -426,20 +430,22 @@ struct SleeveFlowLayout: Equatable {
         self.centre = centre
         // The farther edge of the screen from the front sleeve, along the flow.
         let reach = vertical ? max(centre.y - side / 2, h - centre.y - side / 2) : max(centre.x - side / 2, w - centre.x - side / 2)
-        (step, range) = Self.stack(side: side, vertical: vertical, reach: reach, widest: rail ? Self.railStep : 0.12)
+        (step, range) = rail ? Self.stack(side: side, vertical: vertical, reach: reach, widest: Self.railStep, most: Self.railRange)
+            : Self.stack(side: side, vertical: vertical, reach: reach)
     }
 
     /// The spacing and the number of stacked sleeves that make a stack end at `reach` points past the front sleeve:
     /// the sleeve before the last, half faded, ends at the edge of the screen, and the last one goes past it. Stacks
     /// that would spread wider than `widestStep` draw more sleeves instead.
-    static func stack(side: CGFloat, vertical: Bool, reach: CGFloat, widest: Double = 0.12) -> (step: Double, range: Double) {
+    static func stack(side: CGFloat, vertical: Bool, reach: CGFloat, widest: Double = 0.12,
+                      most: Double = SleeveFlowGeometry.maxScreenRange) -> (step: Double, range: Double) {
         var range = SleeveFlowGeometry.screenRange
         while true {
             let d = range - 1
             let none = end(side: side, vertical: vertical, step: 0, d: d)
             let tenth = end(side: side, vertical: vertical, step: 0.1, d: d)
             let step = tenth > none ? 0.1 * Double(reach - none) / Double(tenth - none) : 0.05
-            if step <= widestStep || range >= SleeveFlowGeometry.maxScreenRange { return (min(max(step, 0.03), widest), range) }
+            if step <= widestStep || range >= most { return (min(max(step, 0.03), widest), range) }
             range += 1
         }
     }
