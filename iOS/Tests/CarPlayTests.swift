@@ -316,6 +316,8 @@ final class CarPlayTests: XCTestCase {
 
     /// The Vocals button shows the separation's progress in a ring, and after a failure a tap starts it again.
     func testVocalsButtonShowsProgressAndRetries() async throws {
+        // CarPlay runs only from an iPhone, and on an iPad CarPlay's largest button image has another size.
+        guard await UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("CarPlay runs only from an iPhone") }
         await model.player.play(songs[0], context: .album(id: songs[0].albumID))
         controller.playerChanged()
         let np = controller.nowPlaying
