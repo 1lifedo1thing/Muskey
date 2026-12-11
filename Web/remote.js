@@ -4511,7 +4511,9 @@
         const count = total > listed ? `${spaced(listed)} of ${spaced(total)} songs` : listed === 1 ? "1 song" : `${spaced(listed)} songs`;
         const pills = document.createElement("div");
         pills.className = "pills";
-        pills.append(pill(count));
+        const countPill = pill(count);
+        countPill.id = "link-count";
+        pills.append(countPill);
         names.append(pills);
         const all = document.createElement("button");
         all.className = "button compact primary";
@@ -4540,7 +4542,7 @@
         place.className = "link-place";
         place.id = "link-album-place";
         place.hidden = true;
-        if (details.album) actions.append(albumButton(read.link, pills, rows, place));
+        if (details.album) actions.append(albumButton(read.link, pills, countPill, rows, place));
         head.append(linkCover(details.cover, true), names, actions, place);
         box.replaceChildren(head, ...rows);
     }
@@ -4579,13 +4581,16 @@
      * brings over. The button shows the songs done (`3 of 12`), then Added, and each row shows where its song got to.
      * A failure turns it red with Retry, which downloads the songs that are still missing, and an add that stopped
      * gets Resume, which goes on from where it stopped. */
-    function albumButton(link, pills, rows, place) {
+    function albumButton(link, pills, count, rows, place) {
         const button = document.createElement("button");
         button.className = "button compact";
         button.id = "link-add-album";
         const label = document.createElement("span");
         label.className = "label-text";
         button.append(icon("plus"), label);
+        const line = document.createElement("div");
+        line.className = "link-album-line";
+        line.append(button);
         const draw = (status) => {
             const done = status?.done && !status.error;
             const running = status && !status.done;
@@ -4593,10 +4598,15 @@
             button.classList.toggle("added", !!done);
             button.disabled = !!done;
             progress(button, running ? (status.total > 0 ? status.progress : undefined) : null);
+            // The count goes before the button once it shows the songs done or Added, where the row has room, and
+            // stays under the artist beside Add Album or Resume, which leave the title no width.
+            if (running || done) button.before(count);
+            else pills.prepend(count);
+            button.classList.toggle("beside", !!(running || done));
             pills.querySelector(".pill.downloads")?.remove();
             if (status?.total > 0 && !status.synced) pills.append(pill("In Downloads on the Mac", "honey downloads"));
             // The Mac adds the album whatever the page does meanwhile.
-            place.textContent = "Downloading on the Mac · safe to close this page";
+            setPlace(place, "Downloading on the Mac · safe to close this page");
             place.hidden = !running;
             rows.forEach((row, index) => {
                 const track = albumTrack(status, row, index);
@@ -4640,8 +4650,35 @@
                 if (button.isConnected) fail(button, $("open-error"), error);
             }
         };
-        return button;
+        return line;
     }
+
+    /** The dim line under a pasted album's head: on one line when it fits, or else broken at its dot, rather than in
+     * the middle of `safe to close this page`. */
+    function setPlace(place, text) {
+        if (place.dataset.text === text) return;
+        place.dataset.text = text;
+        fitPlace(place);
+        placeFit.observe(place);
+    }
+
+    function fitPlace(place) {
+        const text = place.dataset.text || "";
+        place.textContent = text;
+        place.style.whiteSpace = "nowrap";
+        const fits = place.scrollWidth <= place.clientWidth;
+        place.style.whiteSpace = "";
+        if (!fits) place.replaceChildren(...text.split(" · ").flatMap((part, index) => (index ? [document.createElement("br"), part] : [part])));
+    }
+
+    /** Fits the line again when its width changes, as when it shows or the phone turns. */
+    const placeFit = new ResizeObserver((entries) =>
+        entries.forEach((entry) => {
+            if (entry.target.fittedWidth === entry.contentRect.width) return;
+            entry.target.fittedWidth = entry.contentRect.width;
+            fitPlace(entry.target);
+        })
+    );
 
     /** A Spotify song plays in Spotify on the Mac, and a song of another site in Muskey Player. */
     async function playEntry(entry, row, details) {

@@ -325,11 +325,14 @@ private struct SongsLinkListHeader: View {
         let failed = job?.failed == true
         let album = state.addingAlbum?.url == url ? state.addingAlbum : nil
         let albumFailed = album?.failed == true
+        // The count goes before the album's pill (`3 of 12`, Added) on the right, where the row has room. Beside a
+        // button (Add Album, Retry, Resume) it would leave the title no width, so it stays under the artist there.
+        let countBeside = album.map { !$0.failed } ?? !state.canAddAlbum(url)
         VStack(alignment: .leading, spacing: 10) {
-            // The buttons stack on the right of the title, where the row has room, and a long name breaks between
-            // words in the width that is left.
-            HStack(alignment: .top, spacing: 12) {
-                SongsLinkCover(address: details.cover, size: 64, radius: 12)
+            // The buttons and the pills stack on the right of the title, where the row has room, and a long name breaks
+            // between words in the width that is left.
+            HStack(alignment: .top, spacing: Self.coverSpacing) {
+                SongsLinkCover(address: details.cover, size: Self.coverSize, radius: 12)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(details.title)
                         .font(Theme.font(17, .bold))
@@ -343,10 +346,10 @@ private struct SongsLinkListHeader: View {
                                 .foregroundStyle(Theme.muted.opacity(0.8))
                         }
                     }
-                    Pill(text: count).accessibilityIdentifier("link-count")
+                    if !countBeside { countPill }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .trailing, spacing: 8) { buttons(job: job, failed: failed, album: album) }
+                VStack(alignment: .trailing, spacing: 8) { buttons(job: job, failed: failed, album: album, countBeside: countBeside) }
                     .fixedSize()
             }
             // What failed goes on its own line under Retry or Resume and the ✕, lined up with them on the right: beside
@@ -361,14 +364,16 @@ private struct SongsLinkListHeader: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .accessibilityIdentifier("link-album-failure")
             }
-            // Whether the add keeps going when Muskey leaves the screen, which depends on where it runs. It spans the
-            // whole row from the cover's edge, dimmer than the artist, since it only says where the work happens.
+            // Whether the add keeps going when Muskey leaves the screen, which depends on where it runs. It starts where
+            // the title and the artist start, past the cover, and it is dimmer than the artist, since it only says
+            // where the work happens.
+            // When the line doesn't fit, it breaks at its dot rather than in the middle of `keep Muskey open`.
             if let album, album.running {
-                Text(album.placeLine)
-                    .font(Theme.font(13))
-                    .foregroundStyle(Theme.muted.opacity(0.5))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("link-album-place")
+                ViewThatFits(in: .horizontal) {
+                    placeText(album.placeLine, line: album.placeLine)
+                    placeText(album.placeLine.replacingOccurrences(of: " · ", with: "\n"), line: album.placeLine)
+                }
+                .padding(.leading, Self.coverSize + Self.coverSpacing)
             }
             // A Mac without a synced folder keeps the album in its Downloads folder, which the iPhone doesn't get. The
             // pill goes on its own line under Added, lined up with it on the right, where the Mac's name fits on one
@@ -385,8 +390,21 @@ private struct SongsLinkListHeader: View {
         .accessibilityIdentifier("link-list")
     }
 
-    /// Play all, or its progress, or Retry and an ✕ after it failed; then the control for adding the album, under it.
-    @ViewBuilder private func buttons(job: LinkJob?, failed: Bool, album: AlbumAdding?) -> some View {
+    private static let coverSize: CGFloat = 64
+    private static let coverSpacing: CGFloat = 12
+
+    private func placeText(_ text: String, line: String) -> some View {
+        Text(text)
+            .font(Theme.font(13))
+            .foregroundStyle(Theme.muted.opacity(0.5))
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(line)
+            .accessibilityIdentifier("link-album-place")
+    }
+
+    /// Play all, or its progress, or Retry and an ✕ after it failed; then the control for adding the album under it,
+    /// with the count of songs before it when the control is a pill.
+    @ViewBuilder private func buttons(job: LinkJob?, failed: Bool, album: AlbumAdding?, countBeside: Bool) -> some View {
         HStack(spacing: 8) {
             if failed {
                 SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { state.playAll(details, from: url) }
@@ -401,7 +419,18 @@ private struct SongsLinkListHeader: View {
                 .accessibilityIdentifier("link-play-all")
             }
         }
-        albumControl(album)
+        if countBeside {
+            HStack(spacing: 8) {
+                countPill
+                albumControl(album)
+            }
+        } else {
+            albumControl(album)
+        }
+    }
+
+    private var countPill: some View {
+        Pill(text: count).accessibilityIdentifier("link-count")
     }
 
     /// Add Album, then `3 of 12` while the songs download, then Added. A failure gives Retry, which adds the songs
