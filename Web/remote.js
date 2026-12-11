@@ -1794,15 +1794,20 @@
         }, leaving);
     }
 
-    /** The distance that the timing of a fly-off is worked out for, about how far a record goes before it vanishes, and
-     * the speed that a double tap or a slow slide still sends the record off at, in pixels per second. */
-    const FLY_REACH = 320, FLY_SLOWEST = 1000;
+    /** The distance that the timing of a fly-off is worked out for, about how far a record goes before it vanishes, the
+     * speed that a double tap or a slow slide still sends the record off at, in pixels per second, and how many times
+     * as fast as the finger the record and the title leave, so that a swipe throws them, as on the iPhone. */
+    const FLY_REACH = 320, FLY_SLOWEST = 1800, FLY_THROW = 2;
+    /** The speed that a fly-off starts at when the finger let go at `speed`, in pixels per second. */
+    function flyStartSpeed(speed) {
+        return Math.max(speed * FLY_THROW, FLY_SLOWEST);
+    }
     /** How long the old record and title take to fly off when the finger let go at `speed`, in milliseconds. They start
-     * at that speed and end close to twice as fast, over `FLY_REACH`. */
+     * at `flyStartSpeed` and end close to twice as fast, over `FLY_REACH`. */
     function flyOutTime(speed) {
-        const start = Math.max(speed, FLY_SLOWEST);
+        const start = flyStartSpeed(speed);
         const end = Math.max(start * 1.8, 2800);
-        return Math.min(200, Math.max(60, (2 * FLY_REACH * 1000) / (start + end)));
+        return Math.min(200, Math.max(50, (2 * FLY_REACH * 1000) / (start + end)));
     }
     /** How fast the next ones settle: the distance left shrinks by a factor of e every 1/SETTLE seconds, as with a
      * critically damped spring that starts with that speed, which never overshoots. */
@@ -1845,7 +1850,7 @@
     function flyOut(part, from, way, opacity, leaving, speed, slid = 0) {
         // `start` is the first speed as a part of the average speed: along = start·u + (1 − start)·u² starts at that
         // speed and ends at 2 − start.
-        const start = Math.min(1, (Math.max(speed, FLY_SLOWEST) * leaving) / 1000 / Math.max(1, part.distance));
+        const start = Math.min(1, (flyStartSpeed(speed) * leaving) / 1000 / Math.max(1, part.distance));
         const frames = [];
         for (let i = 0; i <= 10; i++) {
             const u = i / 10;

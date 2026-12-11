@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// A skip made with a swipe or a double tap. The title and the record fly off the way the finger went, at the speed
-/// that the finger let them go and faster from there, smearing sideways until they vanish at the edge of the screen.
+/// A skip made with a swipe or a double tap. The title and the record fly off the way the finger went, twice as fast
+/// as the finger let them go and faster from there, smearing sideways until they vanish at the edge of the screen.
 /// The next song's title and record then come in from the other side, fast at first, and settle without a bounce,
 /// like a spring with heavy damping.
 ///
@@ -48,15 +48,21 @@ struct SkipFlight: Equatable {
 
     /// The distance that the timing of a fly-off is worked out for: about how far a record goes before it vanishes.
     private static let reach: CGFloat = 320
+    /// The title and the record leave this many times as fast as the finger let them go, so that a swipe throws them
+    /// rather than lets them drift off at the finger's pace.
+    static let throwFactor: CGFloat = 2
     /// A double tap or a slow slide still sends the record off at this speed, in points per second.
-    private static let slowest: CGFloat = 1000
+    private static let slowest: CGFloat = 1800
 
-    /// How long a fly-off lasts when the finger let go at `speed`. It starts at that speed and ends close to twice as
+    /// The speed that a fly-off starts at when the finger let go at `speed`, in points per second.
+    static func startSpeed(_ speed: CGFloat) -> CGFloat { max(speed * throwFactor, slowest) }
+
+    /// How long a fly-off lasts when the finger let go at `speed`. It starts at `startSpeed` and ends close to twice as
     /// fast, over `reach`.
     static func leaving(speed: CGFloat) -> TimeInterval {
-        let start = max(speed, slowest)
+        let start = startSpeed(speed)
         let end = max(start * 1.8, 2800)
-        return min(0.2, max(0.06, Double(2 * reach / (start + end))))
+        return min(0.2, max(0.05, Double(2 * reach / (start + end))))
     }
 
     /// How fast the next ones settle: the distance left shrinks by a factor of e every 1/settle seconds. A critically
@@ -87,10 +93,10 @@ struct SkipFlight: Equatable {
         let from = (part == .title ? titleFrom : recordFrom) + carried
         if t < leaving {
             let u = max(0, t / leaving)
-            // It leaves at the speed that the finger let it go, or at a brisk speed after a double tap, and speeds up,
+            // It leaves twice as fast as the finger let it go, or at a brisk speed after a double tap, and speeds up,
             // always over the whole distance from where the finger left it. `start` is that first speed as a part of
             // the average speed: along = start·u + (1 − start)·u² starts at that speed and ends at 2 − start.
-            let start = min(1, max(0, Double(max(speed, Self.slowest)) * leaving / Double(distance)))
+            let start = min(1, max(0, Double(Self.startSpeed(speed)) * leaving / Double(distance)))
             let along = start * u + (1 - start) * u * u
             // The smear follows the speed of each moment, so a flick smears from the first frame.
             let pace = (start + 2 * (1 - start) * u) / (2 - start)
