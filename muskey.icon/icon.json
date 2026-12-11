@@ -4,7 +4,6 @@
       "layers": [
         {
           "glass": false,
-          "image-name": "icon.png",
           "name": "icon",
           "position-specializations": [
             {
@@ -16,6 +15,15 @@
                   0
                 ]
               }
+            }
+          ],
+          "image-name-specializations": [
+            {
+              "value": "icon.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "icon-dark.png"
             }
           ]
         }
