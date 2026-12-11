@@ -11,6 +11,7 @@ enum MockLinks {
 
     static func details(for link: URL) -> MacWire.LinkDetails {
         let text = link.absoluteString
+        if text.contains("openwater") { return openWater }
         let site = text.contains("spotify") ? "Spotify" : "YouTube"
         guard text.contains("list=") || text.contains("/playlist") || text.contains("/album") else {
             return MacWire.LinkDetails(kind: .song, site: site, title: "Lighthouse Keeper", artist: "Ferris Lane", duration: 213,
@@ -28,6 +29,16 @@ enum MockLinks {
         return MacWire.LinkDetails(kind: .list, site: site, title: title, artist: "Coastal Radio", cover: cover("Night Drive"),
                                    uri: spotify ? "spotify:playlist:mock" : nil, count: entries.count, entries: entries)
     }
+
+    /// Ada Vale's Open Water as YouTube Music has it, with the four songs that `--shelves` downloaded one at a time.
+    static let openWater: MacWire.LinkDetails = {
+        let titles = ["Harbour Song", "Open Water", "Undertow", "Seawall", "Lighthouse", "Breakwater", "Salt Flats"]
+        let entries = titles.enumerated().map { index, title in
+            MacWire.LinkDetails.Entry(title: title, artist: "Ada Vale", duration: 200, cover: nil, link: "https://www.youtube.com/watch?v=water\(index)")
+        }
+        return MacWire.LinkDetails(kind: .list, site: "YouTube Music", title: "Album - Open Water", artist: "Ada Vale",
+                                   count: entries.count, entries: entries)
+    }()
 
     /// The title of the song that a mock link downloads as.
     static func title(for link: URL) -> String? {
@@ -187,11 +198,14 @@ final class MockPhoneLinks: PhoneLinkService {
                                             failing: MockServices.failing.contains("phone-album"), onIPhone: true, progress: progress)
     }
 
-    /// A search finds the mock playlist as an album of YouTube Music. `--fail=phone-search` finds nothing.
+    /// A search finds the mock playlist as an album of YouTube Music, and Open Water after it with `--shelves`.
+    /// `--fail=phone-search` finds nothing.
     func albumLinks(searching query: String) async throws -> [URL] {
         try await Task.sleep(for: .milliseconds(500))
         if MockServices.failing.contains("phone-search") { return [] }
-        return [URL(string: "https://music.youtube.com/playlist?list=OLAK5uy_mock")!]
+        let playlist = URL(string: "https://music.youtube.com/playlist?list=OLAK5uy_mock")!
+        guard ProcessInfo.processInfo.arguments.contains("--shelves") else { return [playlist] }
+        return [playlist, URL(string: "https://music.youtube.com/playlist?list=OLAK5uy_openwater")!]
     }
 
     func details(of link: URL) async throws -> MacWire.LinkDetails {

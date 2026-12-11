@@ -127,20 +127,27 @@ final class AlbumShelvesTests: XCTestCase {
 
     // MARK: Full Album
 
-    func testFullAlbumShowsWhileTracksAreMissing() {
-        let whole = Album(id: "a", title: "Low Tide", artist: "Ada Vale", songs: (1 ... 4).map { song("\($0).m4a", track: $0) })
+    func testFullAlbumShowsOnAlbumsOfSongsDownloadedAlone() {
+        let whole = Album(id: "a", title: "Low Tide", artist: "Ada Vale", songs: (1 ... 4).map { song("Ada Vale/Low Tide/\($0).m4a", track: $0) })
         XCTAssertFalse(FullAlbums.misses(whole, hints: [:]))
-        let gap = Album(id: "a", title: "Low Tide", artist: "Ada Vale", songs: [1, 2, 4, 5].map { song("\($0).m4a", track: $0) })
-        XCTAssertTrue(FullAlbums.misses(gap, hints: [:]))
-        let loose = Album(id: "a", title: "Low Tide", artist: "Ada Vale", songs: (1 ... 4).map { song("\($0).m4a") })
+        let gap = Album(id: "a", title: "Low Tide", artist: "Ada Vale", songs: [1, 2, 4, 5].map { song("Ada Vale/Low Tide/\($0).m4a", track: $0) })
+        XCTAssertFalse(FullAlbums.misses(gap, hints: [:]), "tracks left out on purpose")
+        let unnumbered = Album(id: "a", title: "Low Tide", artist: "Ada Vale", songs: (1 ... 9).map { song("Ada Vale/Low Tide/\($0).m4a") })
+        XCTAssertFalse(FullAlbums.misses(unnumbered, hints: [:]), "a whole album whose files have no track numbers")
+        let loose = Album(id: "a", title: "Low Tide", artist: "Ada Vale", songs: (1 ... 4).map { song("Ada Vale - \($0).m4a") })
         XCTAssertTrue(FullAlbums.misses(loose, hints: [:]))
+        let mixed = Album(id: "a", title: "Low Tide", artist: "Ada Vale",
+                          songs: [song("Ada Vale/Low Tide/01 One.m4a", track: 1), song("Ada Vale - Two.m4a", title: "Two")])
+        XCTAssertTrue(FullAlbums.misses(mixed, hints: [:]), "an album with one song downloaded alone")
+        let mac = Album(id: "a", title: "Low Tide", artist: "Ada Vale", songs: (1 ... 4).map { song("Ada Vale - \($0).m4a", mac: "m") })
+        XCTAssertFalse(FullAlbums.misses(mac, hints: [:]), "the Mac's files")
         var shelf = loose
         shelf.shelf = .singles
         XCTAssertFalse(FullAlbums.misses(shelf, hints: [:]), "never on Singles or Live")
     }
 
-    func testFullAlbumHidesOnceHintsFillTheGaps() {
-        let songs = [song("1.m4a", track: 1), song("2.m4a", track: 2), song("Third.m4a", title: "Third")]
+    func testFullAlbumHidesOnceHintsNumberTheLooseSongs() {
+        let songs = [song("Ada Vale/Low Tide/1.m4a", track: 1), song("Ada Vale/Low Tide/2.m4a", track: 2), song("Ada Vale - Third.m4a", title: "Third")]
         let album = Album(id: "a", title: "Low Tide", artist: "Ada Vale", songs: songs)
         XCTAssertTrue(FullAlbums.misses(album, hints: [:]))
         XCTAssertFalse(FullAlbums.misses(album, hints: [AlbumNames.matchKey("Third", artist: "Ada Vale"): 3]))

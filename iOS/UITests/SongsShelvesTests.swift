@@ -21,9 +21,22 @@ final class SongsShelvesTests: SongsFaceTestCase {
         XCTAssertTrue(full.exists)
         shot("shelves-full-album")
         full.tap()
-        // The mock search finds the mock playlist, which holds none of Open Water's songs, so it shows without an add.
-        XCTAssertTrue(app.buttons["link-row"].appears(within: 8) || app.staticTexts["Night Drive"].appears(within: 8))
+        // The search finds a playlist that holds none of Open Water's songs, and then Open Water, which the iPhone adds
+        // although the Studio Mac answers, since the Mac would download the four songs again.
+        let place = app.staticTexts["link-album-place"]
+        XCTAssertTrue(place.appears(within: 10))
+        XCTAssertTrue(place.label.hasPrefix("Downloading on this iPhone"), place.label)
         shot("shelves-full-album-found")
+        // Once the add ends, the search closes and the songs face shows the added album. The songs that it added
+        // have stopped moving the albums by then.
+        XCTAssertTrue(place.disappears(within: 20))
+        XCTAssertTrue(app.buttons["search-close"].disappears(within: 5))
+        // The songs of the album take their track numbers from the album that was found, so Full Album hides.
+        openAlbum("Open Water")
+        XCTAssertTrue(reveal(app.buttons["album-queue"]).exists)
+        XCTAssertTrue(app.staticTexts["Breakwater"].exists, "Open Water is the album that opened")
+        XCTAssertFalse(app.buttons["album-full"].exists)
+        shot("shelves-full-album-numbered")
     }
 
     func testFullAlbumThatFindsNothing() {

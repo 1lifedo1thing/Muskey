@@ -1001,12 +1001,14 @@ final class SongsState {
     /// Add Album: the Mac downloads every song of the list into its synced folder, and the folder sync brings them
     /// over. Without a Mac that answers, the iPhone downloads them into its Muskey folder. Retry adds the songs that
     /// are still missing, and Resume goes on from where an add that stopped got to.
-    func addAlbum(_ details: MacWire.LinkDetails, from url: URL) {
+    /// `onIPhone` adds it on the iPhone also while a Mac answers, as Full Album does, since the Mac can't skip the
+    /// songs that only the iPhone has.
+    func addAlbum(_ details: MacWire.LinkDetails, from url: URL, onIPhone: Bool = false) {
         guard canAddAlbum(url), addingAlbum?.url != url || addingAlbum?.failed == true else { return }
         Haptics.tap()
         let previous = addingAlbum?.url == url ? addingAlbum : nil
         albumTasks[url]?.cancel()
-        albumTasks[url] = Task { await runAlbum(details, from: url, previous: previous) }
+        albumTasks[url] = Task { await runAlbum(details, from: url, previous: previous, onIPhone: onIPhone) }
     }
 
     /// The ✕ beside a failed or stopped add: it is forgotten, with the parts of songs that it kept.
@@ -1022,7 +1024,7 @@ final class SongsState {
         albumBackgrounds[url]?.update(status)
     }
 
-    private func runAlbum(_ details: MacWire.LinkDetails, from url: URL, previous: AlbumAdding?) async {
+    private func runAlbum(_ details: MacWire.LinkDetails, from url: URL, previous: AlbumAdding?, onIPhone: Bool) async {
         let progress: @Sendable (AlbumStatus) -> Void = { status in
             Task { @MainActor [weak self] in self?.albumProgress(status, url: url) }
         }
@@ -1035,7 +1037,7 @@ final class SongsState {
         shown?.error = nil
         var status: AlbumStatus?
         // An album that the iPhone started adding goes on on the iPhone, where its songs and their parts are.
-        if let mac = linkMac, previous?.place.onIPhone != true {
+        if !onIPhone, let mac = linkMac, previous?.place.onIPhone != true {
             addingAlbum = AlbumAdding(url: url, status: shown, mac: mac.current?.name, details: details, place: .mac)
             do {
                 status = try await mac.addAlbum(link: url, progress: progress)
@@ -1109,15 +1111,15 @@ final class SongsState {
     private func addedAlbum(_ status: AlbumStatus) -> Album? {
         var counts: [String: Int] = [:]
         for file in (status.tracks ?? []).compactMap(\.file) {
-            if let song = song(atAlbumFile: file) { counts[song.albumID, default: 0] += 1 }
+            if let song = song(atAlbumFile: file) { counts[library.albumID(of: song), default: 0] += 1 }
         }
         if counts.isEmpty, let folder = status.folder {
             for song in library.allSongs where song.source.path.map({ $0.hasPrefix(folder + "/") || $0.contains("/" + folder + "/") }) == true {
-                counts[song.albumID, default: 0] += 1
+                counts[library.albumID(of: song), default: 0] += 1
             }
         }
         if counts.isEmpty, let entries = addingAlbum?.details?.entries {
-            for song in library.matches(of: entries).values { counts[song.albumID, default: 0] += 1 }
+            for song in library.matches(of: entries).values { counts[library.albumID(of: song), default: 0] += 1 }
         }
         guard let id = counts.max(by: { $0.value < $1.value })?.key else { return nil }
         return library.album(id: id)

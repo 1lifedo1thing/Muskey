@@ -20,6 +20,7 @@ enum MockServices {
         model.keys.readFile = { song, _ in await foundKey(song) }
         model.library.recentIDs = []
         model.library.albumPlays = [:]
+        model.library.trackHints = [:]
         model.library.queueIDs = []
         model.library.localSongs = songs.filter(\.isLocal)
         model.library.macSongs = songs.filter { !$0.isLocal }

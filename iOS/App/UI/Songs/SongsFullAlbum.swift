@@ -21,17 +21,16 @@ final class FullAlbums {
     /// The most albums of a search that are read before giving up on a match.
     static let candidates = 3
 
-    /// Full Album shows on an album of the tags whose songs leave out some of its tracks: a song with no track number,
-    /// or a number missing between the first and the last. It needs the iPhone's yt-dlp, which searches for the album.
+    /// Full Album shows on an album of the tags that holds a song that a link downloaded alone: a file at the top of
+    /// the iPhone's files, which is where those land, with no track number. Whole albums whose files have no track
+    /// numbers are left alone, and so are albums with some of their tracks left out on purpose. It needs the iPhone's
+    /// yt-dlp, which searches for the album.
     static func misses(_ album: Album, hints: [String: Int]) -> Bool {
-        guard album.shelf == nil, !album.untagged, !album.songs.isEmpty else { return false }
-        var discs: [Int: Set<Int>] = [:]
-        for song in album.songs {
-            let track = song.trackNumber > 0 ? song.trackNumber : hints[AlbumNames.matchKey(song.title, artist: song.artist)] ?? 0
-            if track == 0 { return true }
-            discs[song.discNumber, default: []].insert(track)
+        guard album.shelf == nil, !album.untagged else { return false }
+        return album.songs.contains { song in
+            song.isLocal && song.source.path?.contains("/") == false && song.trackNumber == 0
+                && hints[AlbumNames.matchKey(song.title, artist: song.artist)] == nil
         }
-        return discs.values.contains { tracks in (tracks.max() ?? 0) > tracks.count }
     }
 
     /// The album that a search found holds the album's songs: two of them, or one when it also has the album's title.
@@ -79,7 +78,9 @@ final class FullAlbums {
                     if Self.matches(details, album: album) {
                         state.model.library.trackHints[album.id] = Self.hints(details)
                         state.showFullAlbum(url)
-                        state.addAlbum(details, from: url)
+                        // The iPhone adds it, because it skips the songs that the album already has there. A Mac would
+                        // download them again, and they would show twice.
+                        state.addAlbum(details, from: url, onIPhone: true)
                         return
                     }
                     if closest == nil, details.artist.map({ LyricsFinder.sameArtist($0, album.artist) }) == true { closest = url }
