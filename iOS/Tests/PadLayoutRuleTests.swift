@@ -87,4 +87,24 @@ final class PadLayoutRuleTests: XCTestCase {
         XCTAssertEqual(curve.indent(150 + 400), 69, "past the circle, the least indent")
         XCTAssertEqual(curve.lineWidth(in: 900), 900 - 190 - 12)
     }
+
+    func testRailTintIsTheComplementOnThePaintersWheel() {
+        func tintHue(_ color: UIColor) -> CGFloat {
+            var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
+            UIColor(PadRailTint.complement(of: Color(color), dark: false))
+                .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
+            return hue * 360
+        }
+        XCTAssertEqual(tintHue(UIColor(hue: 275 / 360, saturation: 0.6, brightness: 0.7, alpha: 1)), 58, accuracy: 6,
+                       "violet takes yellow")
+        XCTAssertEqual(tintHue(UIColor(hue: 240 / 360, saturation: 0.6, brightness: 0.7, alpha: 1)), 30, accuracy: 4,
+                       "blue takes orange")
+        XCTAssertEqual(tintHue(UIColor(hue: 0, saturation: 0.6, brightness: 0.7, alpha: 1)), 120, accuracy: 4,
+                       "red takes green")
+        XCTAssertEqual(tintHue(UIColor(hue: 60 / 360, saturation: 0.6, brightness: 0.7, alpha: 1)), 280, accuracy: 4,
+                       "yellow takes violet")
+        for hue in stride(from: CGFloat(0), through: 360, by: 15) {
+            XCTAssertEqual(PadRailTint.screenHue(of: PadRailTint.painterHue(of: hue)), hue, accuracy: 0.001)
+        }
+    }
 }

@@ -189,7 +189,7 @@ struct PadRail: View {
 
 /// The tint of the rail: the complement of the cover's glow beside the record, washed out, brightest on the edge that
 /// faces the record and fading toward the far one.
-private struct PadRailTint: View {
+struct PadRailTint: View {
     let glow: (vivid: Color, average: Color)?
     let trailing: Bool
     @Environment(\.colorScheme) private var scheme
@@ -213,12 +213,39 @@ private struct PadRailTint: View {
         .accessibilityHidden(true)
     }
 
-    /// The hue across the colour wheel from the glow's, with little of its colour left.
+    /// The hue across the painter's colour wheel from the glow's, with little of its colour left. The painter's wheel
+    /// (red, yellow, blue) pairs violet with yellow, blue with orange and red with green. The screen's wheel (red,
+    /// green, blue) would pair violet with a yellow-green that reads as green once it is washed out.
     static func complement(of color: Color, dark: Bool) -> Color {
         var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
         UIColor(color).getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-        return Color(hue: (hue + 0.5).truncatingRemainder(dividingBy: 1), saturation: min(0.32, saturation * 0.45),
+        let opposite = (painterHue(of: hue * 360) + 180).truncatingRemainder(dividingBy: 360)
+        return Color(hue: screenHue(of: opposite) / 360, saturation: min(0.32, saturation * 0.45),
                      brightness: dark ? 0.75 : 0.82)
+    }
+
+    /// Hues in degrees on the screen's wheel, and where the same colours sit on the painter's wheel: red, orange,
+    /// yellow, green, blue, violet and red again.
+    private static let wheels: [(screen: CGFloat, painter: CGFloat)] = [
+        (0, 0), (30, 60), (60, 120), (120, 180), (240, 240), (280, 300), (360, 360),
+    ]
+
+    static func painterHue(of screen: CGFloat) -> CGFloat {
+        convert(screen, from: \.screen, to: \.painter)
+    }
+
+    static func screenHue(of painter: CGFloat) -> CGFloat {
+        convert(painter, from: \.painter, to: \.screen)
+    }
+
+    private static func convert(_ hue: CGFloat, from: KeyPath<(screen: CGFloat, painter: CGFloat), CGFloat>,
+                                to: KeyPath<(screen: CGFloat, painter: CGFloat), CGFloat>) -> CGFloat {
+        let hue = min(360, max(0, hue))
+        for (low, high) in zip(wheels, wheels.dropFirst()) where hue <= high[keyPath: from] {
+            let part = (hue - low[keyPath: from]) / (high[keyPath: from] - low[keyPath: from])
+            return low[keyPath: to] + part * (high[keyPath: to] - low[keyPath: to])
+        }
+        return hue
     }
 }
 
