@@ -291,20 +291,28 @@ final class Library {
         var song: Song
     }
 
-    /// The second index: the first one was written before the track and disc numbers of M4A files were read, so every
-    /// song in it has track 0 and its albums are in the order of their titles. Its files are read once more.
+    /// The second index. The first one was written before the track and disc numbers of M4A files were read, so every
+    /// song in it has track 0 and its albums are in the order of their titles.
     private nonisolated static var indexURL: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-index-2.json")
     }
 
+    private nonisolated static var firstIndexURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-index.json")
+    }
+
     private nonisolated static func loadIndex() -> [String: ScannedFile] {
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        try? FileManager.default.removeItem(at: caches.appendingPathComponent("library-index.json"))
-        return (try? Data(contentsOf: indexURL)).flatMap { try? JSONDecoder().decode([String: ScannedFile].self, from: $0) } ?? [:]
+        let decode = { (url: URL) in (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String: ScannedFile].self, from: $0) } }
+        if let index = decode(indexURL) { return index }
+        // The songs of the first index show at once, and with no date that matches, every file is read again.
+        guard var index = decode(firstIndexURL) else { return [:] }
+        for rel in index.keys { index[rel]?.modified = -1 }
+        return index
     }
 
     private nonisolated static func saveIndex(_ index: [String: ScannedFile]) {
         try? JSONEncoder().encode(index).write(to: indexURL, options: .atomic)
+        try? FileManager.default.removeItem(at: firstIndexURL)
     }
 
     /// The songs in the order of their paths, so the list doesn't change order between scans.
