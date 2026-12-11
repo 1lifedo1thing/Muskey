@@ -1492,7 +1492,7 @@ final class SongsLinkTests: SongsFaceTestCase {
         let progress = app.descendants(matching: .any)["link-album-progress"]
         XCTAssertTrue(progress.appears(within: 3))
         XCTAssertTrue(waitForLabel(progress, "2 of 6"), progress.label)
-        XCTAssertEqual(app.staticTexts["link-album-place"].label, "Adding on Studio Mac, also with Muskey closed")
+        XCTAssertEqual(app.staticTexts["link-album-place"].label, "Downloading on Studio Mac · safe to close Muskey")
         shot("link-album-progress")
         // Once it is added, the search bar closes and the album opens in the grid.
         waitForProbe("query=|open=Night Drive", timeout: 10)
@@ -1549,7 +1549,7 @@ final class SongsLinkTests: SongsFaceTestCase {
         add.tap()
         XCTAssertTrue(app.descendants(matching: .any)["link-album-progress"].appears(within: 3))
         // The Simulator has no background tasks, so the songs download while Muskey is open.
-        XCTAssertEqual(app.staticTexts["link-album-place"].label, "Adding on iPhone while Muskey is open")
+        XCTAssertEqual(app.staticTexts["link-album-place"].label, "Downloading on this iPhone · keep Muskey open")
         waitForProbe("query=|open=Night Drive", timeout: 12)
     }
 

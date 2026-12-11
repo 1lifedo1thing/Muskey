@@ -4563,7 +4563,7 @@
             pills.querySelector(".pill.downloads")?.remove();
             if (status?.total > 0 && !status.synced) pills.append(pill("In Downloads on the Mac", "honey downloads"));
             // The Mac adds the album whatever the page does meanwhile.
-            place.textContent = "Adding on the Mac, also with this page closed";
+            place.textContent = "Downloading on the Mac · safe to close this page";
             place.hidden = !running;
             rows.forEach((row, index) => {
                 const track = albumTrack(status, row, index);

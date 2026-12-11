@@ -32,7 +32,7 @@ final class SongsAlbumAddTests: SongsFaceTestCase {
         XCTAssertTrue(row("Slow Signal").label.contains("Added"), row("Slow Signal").label)
         XCTAssertTrue(row("Midnight Static").label.contains("Added"), row("Midnight Static").label)
         XCTAssertTrue(row("Empty Lanes").label.contains("Waiting"), row("Empty Lanes").label)
-        XCTAssertEqual(app.staticTexts["link-album-place"].label, "Adding on Studio Mac, also with Muskey closed")
+        XCTAssertEqual(app.staticTexts["link-album-place"].label, "Downloading on Studio Mac · safe to close Muskey")
         hideKeyboard()
         shot("album-add-songs")
     }
@@ -50,7 +50,7 @@ final class SongsAlbumAddTests: SongsFaceTestCase {
         startAdd()
         let place = app.staticTexts["link-album-place"]
         XCTAssertTrue(place.appears(within: 8))
-        XCTAssertEqual(place.label, "Adding on iPhone, also in the background")
+        XCTAssertEqual(place.label, "Downloading on this iPhone · safe to switch apps")
         XCTAssertTrue(waitForLabel(app.descendants(matching: .any)["link-album-progress"], "3 of 6", timeout: 8))
         shot("album-add-iphone-background")
     }
