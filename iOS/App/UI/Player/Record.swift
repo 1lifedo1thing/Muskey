@@ -38,9 +38,8 @@ struct RecordView: View {
         let drag = ui.drag
         let reach = ui.reach
         // Turned over to the tracks, or under the songs face, the record isn't seen, so it stops redrawing until it shows
-        // again. Its angle comes from the time, so it shows where it would have turned to. A wide window shows the
-        // tracks beside the record, which keeps turning.
-        let moving = (model.discFace != .tracks || pad != nil) && !covered
+        // again. Its angle comes from the time, so it shows where it would have turned to.
+        let moving = model.discFace != .tracks && !covered
             && ((player.isPlaying && !reduceMotion) || ui.spin.backspinning(at: .now) || flight != nil || drag.back != nil)
         TimelineView(.animation(paused: !moving)) { context in
             let angle = ui.spin.angle(at: context.date)
@@ -139,7 +138,7 @@ struct RecordView: View {
                     Haptics.flip()
                 },
                 slide: { down in
-                    if down { ui.showDiscFace(.lyrics, of: model) } else { ui.showTracks(true, of: model) }
+                    slide(down: down)
                 },
                 drag: { ui.dragChanged($0, of: model) },
                 release: { _, speed in ui.dragEnded(of: model, speed: speed) },
@@ -157,10 +156,15 @@ struct RecordView: View {
         .accessibilityAction { player.togglePlay() }
         .accessibilityAction(named: "From the start") { player.fromTheStart() }
         .accessibilityAction(named: "Repeat song") { player.repeatSong.toggle() }
-        .accessibilityAction(named: "Lyrics") { ui.showDiscFace(.lyrics, of: model) }
+        .accessibilityAction(named: "Lyrics") { slide(down: true) }
         .accessibilityAction(named: "Tracks") { ui.showTracks(true, of: model) }
         .accessibilityAction(named: "Next song") { Task { await player.next() } }
         .accessibilityAction(named: "Previous song") { Task { await player.previous() } }
+    }
+
+    /// A slide down brings the lyrics, and a slide up turns the record over to the tracks.
+    private func slide(down: Bool) {
+        if down { ui.showLyrics(of: model, beside: pad?.lyricsBeside == true) } else { ui.showTracks(true, of: model) }
     }
 
     /// Where the shared slide puts the record, which the title shares (`SkipDrag`).

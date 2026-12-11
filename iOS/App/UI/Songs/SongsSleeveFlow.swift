@@ -481,6 +481,21 @@ struct SleeveFlowLayout: Equatable {
     }
 }
 
+/// The rail's own flow, and whether its sleeves are large enough for the title and the artist over them.
+struct SleeveFlowRail {
+    let flow: SleeveFlowModel
+    let captions: Bool
+}
+
+/// The flow of the songs face lays out under the status bar and the home indicator, which its stacks reach.
+private struct FullScreenFlow: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on { content.ignoresSafeArea() } else { content }
+    }
+}
+
 // MARK: Model
 
 /// The flow's position, moved by the finger and by a display link while it coasts or springs, with a selection tick
@@ -728,7 +743,10 @@ private final class SleeveFlowTicker: NSObject {
 struct SongsSleeveFlow: View {
     let albums: [Album]
     let state: SongsState
+    /// In the rail beside Now Playing on an iPad: a flow of its own, always a column, whose covers don't turn over.
+    var rail: SleeveFlowRail?
     @Environment(AppModel.self) private var model
+    @Environment(\.turnPage) private var turnPage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var size: CGSize = .zero
@@ -742,7 +760,7 @@ struct SongsSleeveFlow: View {
     /// With mocks, `--sleeve-flow-row` lays the flow out as a row on a portrait screen, as landscape does.
     private static let forcedRow = SongsTestProbe.enabled && ProcessInfo.processInfo.arguments.contains("--sleeve-flow-row")
 
-    private var flow: SleeveFlowModel { state.albumFlow }
+    private var flow: SleeveFlowModel { rail?.flow ?? state.albumFlow }
 
     /// With mocks, `--sleeve-flow-at=12.4` holds the flow between two sleeves, as in the middle of a riffle,
     /// `--caption=right` puts the title on the right, as after a drag on the left half, and `--cover-flipped` turns the
@@ -761,7 +779,7 @@ struct SongsSleeveFlow: View {
     }
 
     var body: some View {
-        let vertical = !Self.forcedRow && verticalSizeClass != .compact
+        let vertical = rail != nil || (!Self.forcedRow && verticalSizeClass != .compact)
         let layout = SleeveFlowLayout(size: size == .zero ? CGSize(width: 402, height: 874) : size, vertical: vertical, insets: insets)
         let front = albums.indices.contains(flow.front) ? albums[flow.front] : albums.first
         let waitingID = front.flatMap { waiting($0) ? $0.id : nil }
@@ -776,18 +794,19 @@ struct SongsSleeveFlow: View {
                 // In an overlay of a flexible view, so the layer effect never changes the size that the flow measures.
                 Color.clear
                     .overlay(alignment: .topLeading) {
-                        SleeveFlowEdges(albums: albums, flow: flow, layout: layout, screenInsets: screenInsets)
+                        SleeveFlowEdges(albums: albums, flow: flow, layout: layout, screenInsets: rail == nil ? screenInsets : EdgeInsets())
                     }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 // The search bar sits over the title while it is open, and the back of a turned cover has the title.
+                // A narrow rail has no room for them on its small sleeves.
                 SleeveFlowCaption(albums: albums, flow: flow, layout: layout, waitingID: waitingID)
-                    .opacity(state.searching || flippedID != nil ? 0 : 1)
+                    .opacity((state.searching && rail == nil) || flippedID != nil || rail?.captions == false ? 0 : 1)
                     .animation(.easeOut(duration: 0.2), value: state.searching || flippedID != nil)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .modifier(SleeveFlowVoiceOver(front: front, value: front.map(value) ?? "", flow: flow, state: state, rowID: Self.rowID))
-            .accessibilityIdentifier("sleeve-flow")
+            .accessibilityIdentifier(rail == nil ? "sleeve-flow" : "rail-flow")
             // Outside the flow's one VoiceOver element, so the back's songs can be reached one by one.
             if let flipped {
                 SleeveFlowBack(album: albums[flipped], index: flipped, flow: flow, layout: layout, state: state)
@@ -796,7 +815,7 @@ struct SongsSleeveFlow: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .contentShape(Rectangle())
         .gesture(SleeveFlowGesture(layout: layout, flow: flow, reduceMotion: reduceMotion,
-                                   enabled: { !state.controlsOpen && !state.searching },
+                                   enabled: { rail != nil || (!state.controlsOpen && !state.searching) },
                                    zone: { zone(at: $0, layout: layout) },
                                    frontID: { albums.indices.contains(flow.front) ? albums[flow.front].id : nil },
                                    tap: { tap(at: $0, layout: layout) },
@@ -806,17 +825,19 @@ struct SongsSleeveFlow: View {
             screenInsets = Self.windowInsets()
         }
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { new in
+            // The rail floats inside the safe area, with none of its own.
+            guard rail == nil else { return }
             // The keyboard of the search bar raises the bottom inset, and the sleeves stay where they are under it.
             insets = EdgeInsets(top: new.top, leading: new.leading, bottom: new.bottom > 80 ? insets.bottom : new.bottom, trailing: new.trailing)
         }
-        .ignoresSafeArea()
+        .modifier(FullScreenFlow(on: rail == nil))
         .onAppear {
             flow.setCount(albums.count)
             if flow.draw != state.draws {
                 flow.draw = state.draws
                 flow.unflip()
                 flow.jump(to: 0)
-                Self.holdForScreenshots(flow, albums: albums)
+                if rail == nil { Self.holdForScreenshots(flow, albums: albums) }
             }
             unflipUnlessInFront()
         }
@@ -837,7 +858,7 @@ struct SongsSleeveFlow: View {
         }
         // An album that was just added comes to the front, a moment after the sleeves show in place of the results.
         .onChange(of: state.revealAlbumID, initial: true) { _, id in
-            guard let id else { return }
+            guard let id, rail == nil else { return }
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(80))
                 guard state.revealAlbumID == id else { return }
@@ -861,7 +882,8 @@ struct SongsSleeveFlow: View {
     /// still on its way over can be caught anywhere, since its list doesn't take touches yet.
     private func zone(at point: CGPoint, layout: SleeveFlowLayout) -> SleeveFlowZone {
         let rect = layout.front
-        guard rect.contains(point) else { return .outside }
+        // The rail's covers never turn over, so a touch anywhere riffles.
+        guard rect.contains(point), rail == nil else { return .outside }
         if flow.flippedID != nil {
             return !flow.backReady || point.y - rect.minY < flow.backHeading ? .backHeading : .back
         }
@@ -922,7 +944,7 @@ struct SongsSleeveFlow: View {
         // The back's list plays its own songs.
         if flow.flippedID != nil, layout.front.contains(point) { return }
         // With the search bar open, a tap on the sleeves only closes it.
-        if state.searching {
+        if state.searching, rail == nil {
             flow.settle()
             return state.closeSearch()
         }
@@ -935,7 +957,14 @@ struct SongsSleeveFlow: View {
     private func longPress(at point: CGPoint, layout: SleeveFlowLayout) {
         if flow.flippedID != nil, layout.front.contains(point) { return }
         flow.settle()
-        guard !state.searching, let index = sleeve(at: point, layout: layout), index == flow.front else { return }
+        guard !state.searching || rail != nil, let index = sleeve(at: point, layout: layout), index == flow.front else { return }
+        // The rail opens the album's songs on the songs face.
+        if rail != nil {
+            state.closeSearch()
+            if state.expandedAlbumID != albums[index].id { state.toggleAlbum(albums[index].id, row: Self.rowID) }
+            turnPage(.down)
+            return
+        }
         state.toggleAlbum(albums[index].id, row: Self.rowID)
     }
 }

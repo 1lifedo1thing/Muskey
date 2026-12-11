@@ -60,6 +60,9 @@ final class PlayerUI {
     /// The square of the lyrics on the disc, in the room that the disc and the full screen lyrics share, where the
     /// zoom between them starts or ends.
     @ObservationIgnored var discLyricsFrame: CGRect?
+    /// Where the current line of the lyrics beside the record starts, which the zoom keeps in place, or nil on the disc,
+    /// where `LyricsLayout.zoomPoint` finds it.
+    @ObservationIgnored var discZoomPoint: CGPoint?
     /// The room that the disc and the full screen lyrics share, as it was last laid out.
     @ObservationIgnored var lyricsRoom: CGSize?
     /// The room of the face that a zoom takes away, as it was when the zoom started. The dock is thinner over the full
@@ -80,6 +83,14 @@ final class PlayerUI {
         if face == .lyrics, model.player.song == nil { return }
         Haptics.tick()
         model.discFace = face
+    }
+
+    /// A slide down on the record: the lyrics come down onto the disc. Where they show beside the record already, the
+    /// slide zooms into the full screen lyrics instead.
+    func showLyrics(of model: AppModel, beside: Bool) {
+        guard beside else { return showDiscFace(.lyrics, of: model) }
+        guard case .ready = model.lyrics, model.discFace == .lyrics, !lyricsFull else { return }
+        setLyricsFull(true)
     }
 
     // MARK: Skips

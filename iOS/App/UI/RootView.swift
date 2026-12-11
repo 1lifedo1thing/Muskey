@@ -39,20 +39,11 @@ struct RootView: View {
     /// without another update of both faces when the turn starts.
     @State private var settled: Face?
     @State private var settle: Task<Void, Never>?
-    /// An iPad's wide window, which can show the songs beside Now Playing (PadLayout).
-    @State private var pad = PadMode.atLaunch
 
     var body: some View {
-        Group {
-            if let pad, pad.columns {
-                PadColumns(mode: pad)
-            } else {
-                pages
-            }
-        }
-        .padMode($pad)
-        // Record on the songs face opens the recording screen over both faces, in either layout of an iPad's window,
-        // and stays open while the window changes from one to the other.
+        pages
+        // Record on the songs face opens the recording screen over both faces, and stays open while an iPad's window
+        // changes from one layout to the other.
         .fullScreenCover(isPresented: Binding(get: { model.recordingScreen && model.studio != nil },
                                               set: { if !$0 { model.recordingScreen = false } })) {
             if let studio = model.studio {

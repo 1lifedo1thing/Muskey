@@ -6,7 +6,6 @@ import UIKit
 struct TopRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
-    @Environment(\.padMode) private var padMode
     let ui: PlayerUI
 
     private var full: Bool { ui.lyricsFull && model.discFace == .lyrics }
@@ -21,9 +20,6 @@ struct TopRow: View {
             } else if full {
                 GlassRoundButton(systemImage: "xmark", label: "Close full screen") { ui.setLyricsFull(false) }
                     .accessibilityIdentifier("closeLyrics")
-            } else if padMode?.columns == true {
-                // The songs are in view beside Now Playing. The room stays, so the title in the row stays centred.
-                Color.clear.frame(width: 44, height: 44)
             } else {
                 // The page turns down: its top edge comes over the bottom.
                 GlassRoundButton(systemImage: "music.note.list", label: "Songs") { turnPage(.down) }

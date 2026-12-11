@@ -16,8 +16,13 @@ struct SongsFace: View {
             }
         }
         .onAppear {
-            guard state == nil else { return }
-            let state = SongsState(model: model)
+            // The rail beside Now Playing may have made the state before the songs face showed.
+            let state = state ?? SongsState.shared(model: model)
+            guard !state.prepared else {
+                self.state = state
+                return
+            }
+            state.prepared = true
             // With mocks, `--sheet=settings|pairing`, `--query=text`, `--queue-select=0,2` (Select on, with those rows
             // picked), `--controls-open` and `--search-open` open a screen for a screenshot without a UI test.
             if SongsTestProbe.enabled {
@@ -52,7 +57,6 @@ struct SongsFace: View {
 private struct SongsFaceContent: View {
     @Bindable var state: SongsState
     @Environment(AppModel.self) private var model
-    @Environment(\.padMode) private var padMode
 
     /// The current Mac, read with `version` since the Mac isn't observable.
     private var macID: String {
@@ -94,11 +98,8 @@ private struct SongsFaceContent: View {
         .overlay { SongsControlsCatcher(state: state) }
         .overlay(alignment: .bottom) { SongsToastView(state: state) }
         .overlay(alignment: .bottomTrailing) {
-            // Over the face and every folder, and under the keyboard rather than riding on top of it. Beside Now
-            // Playing, the record is in view already.
-            if padMode?.columns != true {
-                SongsMiniPlayer(state: state).ignoresSafeArea(.keyboard, edges: .bottom)
-            }
+            // Over the face and every folder, and under the keyboard rather than riding on top of it.
+            SongsMiniPlayer(state: state).ignoresSafeArea(.keyboard, edges: .bottom)
         }
         .overlay(alignment: .bottomTrailing) { SongsFloatingControls(state: state, riffle: riffle) }
         .sheet(isPresented: $state.showSettings) {

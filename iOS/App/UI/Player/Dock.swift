@@ -129,22 +129,33 @@ struct Dock: View {
 }
 
 /// What a drag on the dock's background does, handed to the transport so the room around its controls takes it.
-private struct DockDrag {
+struct DockDrag {
     let changed: (DragGesture.Value) -> Void
     let ended: (DragGesture.Value) -> Void
+
+    /// For a transport without a sheet to open.
+    static var none: DockDrag { DockDrag(changed: { _ in }, ended: { _ in }) }
 }
 
-/// The open part of the dock: Tempo, Instruments and Transcribe. A wide window puts Tempo and Instruments side by side.
-private struct DockSheet: View {
+/// The open part of the dock: Tempo, Instruments and Transcribe. A wide window puts Tempo and Instruments side by side
+/// where the dock is wide enough for both.
+struct DockSheet: View {
     let ui: PlayerUI
     @Environment(\.padPlayer) private var pad
 
     var body: some View {
         VStack(spacing: 14) {
             if pad != nil {
-                PadDockRow {
-                    TempoSection()
-                    InstrumentsSection()
+                ViewThatFits(in: .horizontal) {
+                    PadDockRow {
+                        TempoSection()
+                        InstrumentsSection()
+                    }
+                    .frame(minWidth: PadDockRow.narrowest)
+                    VStack(spacing: 14) {
+                        TempoSection()
+                        InstrumentsSection()
+                    }
                 }
             } else {
                 TempoSection()
@@ -167,7 +178,7 @@ struct SectionLabel: View {
 }
 
 /// The waveform, the clocks and the five buttons.
-private struct Transport: View {
+struct Transport: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
     let drag: DockDrag
@@ -198,8 +209,8 @@ private struct Transport: View {
 
     /// The lyrics face has Back 30 seconds and Forward 30 seconds under the disc, so the skip buttons change to the
     /// songs while it shows, whatever Skip buttons says.
-    /// A wide window shows the lyrics beside the record without the 30 second buttons, so the skip buttons stay.
-    private var singing: Bool { model.discFace == .lyrics && !ui.lyricsFull && ui.notes == nil && pad == nil }
+    /// A wide window that shows the lyrics beside the record has no 30 second buttons, so the skip buttons stay.
+    private var singing: Bool { model.discFace == .lyrics && !ui.lyricsFull && ui.notes == nil && pad?.lyricsBeside != true }
 
     private var skipPair: SkipButtons { singing ? .songs : model.settings.skipButtons }
 

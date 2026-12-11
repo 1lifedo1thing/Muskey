@@ -1,160 +1,191 @@
 import SwiftUI
 
-/// Now Playing in a wide window: the lyrics or the tracks of the album beside the record rather than over it, and the
-/// dock open under them while the window is tall enough for it. The record keeps the ring of keys around it, so the
-/// key, the lyrics and the next songs are all in view without a slide.
+/// Now Playing in a wide window. Upright, the iPhone's Now Playing takes the room beside the rail, with a disc as wide
+/// as that room allows. Sideways, the lyrics show beside the record, along the curve of the ring, and the dock is two
+/// cards that stay open: the transport under the record, and the tempo, the instruments and Transcribe under the lyrics.
 struct PadPlayer: Equatable {
-    /// The room of Now Playing inside the safe area.
+    /// The room of Now Playing inside the safe area, the rail's part included.
     var size: CGSize
-    /// The tempo, the instruments and Transcribe stay open under the stage, without the dock's handle.
+    var upright: Bool
+    /// Upright, the rail's side and width.
+    var rail: PadRailPlacement?
+    /// The tempo, the instruments and Transcribe stay open, without the dock's handle.
     var pinsDock: Bool
+    /// The lyrics show beside the record, sideways or in the rail, so the record stays on the disc on the lyrics face.
+    var lyricsBeside: Bool
+    /// The width that Now Playing lays out in: the face less the rail upright, the whole face sideways.
+    var width: CGFloat
 
-    /// Room on each side of the stage.
+    /// Room on each side of the stage, sideways.
     static let margin: CGFloat = 28
-    /// Room between the record's column and the panel's.
+    /// Room on each side of the stage upright, where the disc is as wide as Now Playing.
+    static let uprightMargin: CGFloat = 20
+    /// Room between the record's column and the lyrics, and between the two cards of the dock.
     static let gap: CGFloat = 32
-    /// From the record's middle to the edge of its column, in a face `width` points wide: how far a finger slides the
-    /// record and the title before they're gone.
-    static func reach(width: CGFloat) -> CGFloat { (width - 2 * margin - gap) / 4 }
     /// The top row, as tall as its glass buttons with the room above them.
     static let topRow: CGFloat = 54
-    /// The height of the dock with its sheet open, as an iPad mini lays it out: the waveform, the clocks and the
-    /// buttons under a row of Tempo and Instruments and Transcribe.
-    static let openDock: CGFloat = 400
-    /// The smallest record beside the panel, with the title and the key under it, that leaves the dock open.
-    static let smallestStage: CGFloat = 300 + 130
+    /// The height of the dock with its sheet open: the waveform, the clocks and the buttons under Tempo, Instruments
+    /// and Transcribe, with Tempo and Instruments side by side in a dock `width` points wide, or stacked in a narrower one.
+    static func openDock(width: CGFloat) -> CGFloat { width - 56 >= PadDockRow.narrowest ? 400 : 480 }
+    /// The title and the key under the record, or the key alone while the title is in the top row.
+    static func under(below: Bool) -> CGFloat { below ? 130 : 50 }
 
-    init?(size: CGSize, mode: PadMode?) {
-        guard mode != nil, size.width >= PadMode.minimumWidth else { return nil }
+    init?(size: CGSize, mode: PadMode?, rail: PadRailPlacement, below: Bool) {
+        guard let mode else { return nil }
         self.size = size
-        pinsDock = size.height - Self.topRow - Self.openDock - 12 >= Self.smallestStage
+        upright = mode.upright
+        if upright {
+            self.rail = rail
+            width = max(0, size.width - rail.room)
+            lyricsBeside = rail.lyrics
+            // The disc stays as wide as Now Playing allows. The dock stays open while the disc above it still takes most
+            // of that width, and closes to its handle in a window too short for both, as on an iPhone.
+            let content = width - 2 * Self.uprightMargin
+            let besideOpenDock = size.height - Self.topRow - Self.openDock(width: width) - 12 - Self.under(below: below)
+            pinsDock = besideOpenDock >= content * 0.82
+        } else {
+            self.rail = nil
+            width = size.width
+            lyricsBeside = true
+            pinsDock = true
+        }
     }
+
+    /// The side margin of the stage and the top row.
+    var margin: CGFloat { upright ? Self.uprightMargin : Self.margin }
 }
 
-/// The record in the ring with the title and the key under it, and the panel of lyrics or tracks beside it, both a
-/// little above the middle of the room over the dock. Without a song, the record shows alone.
-struct PadStage: View {
+/// The sizes of the sideways stage, from the room above the dock's cards and inside the side margins.
+struct PadSideLayout: Equatable {
+    let disc: CGFloat
+    /// The record's column, which the transport under it takes too.
+    let column: CGFloat
+    /// The size of the lyrics beside the record, and over the full screen.
+    let font: CGFloat
+
+    /// The narrowest transport that fits the waveform and its five buttons, as on an iPhone.
+    static let narrowestColumn: CGFloat = 360
+    /// The largest disc, as large as the 13-inch iPad lays it out.
+    static let largestDisc: CGFloat = 560
+
+    /// The lowest point of the lyrics' band, above the card of Tempo and Instruments, from the top of the stage.
+    let bandBottom: CGFloat
+
+    /// `height` is the stage's room over the transport, `under` the title and the key under the record, and
+    /// `bandBottom` the top of the card under the lyrics, all from the top of the stage.
+    init(width: CGFloat, height: CGFloat, under: CGFloat, bandBottom: CGFloat) {
+        let band = bandBottom - 2 * Self.bandOverhang
+        let disc = max(200, min(height - under, band, (width - PadPlayer.gap) * 0.45, Self.largestDisc)).rounded()
+        self.disc = disc
+        self.bandBottom = bandBottom
+        column = max(disc, Self.narrowestColumn)
+        font = min(30, max(22, (disc * 0.055).rounded()))
+    }
+
+    /// The lyrics' band beside the record: from the middle of the ring to the right edge, and from a little above
+    /// the ring to a little below it, so the lines that the ring has no part of come closer to its middle.
+    static let bandOverhang: CGFloat = 10
+}
+
+/// The record in the ring with the title and the key under it, a little above the middle of the room over the dock's
+/// cards, and the lyrics beside it, level with the ring. Without a song, the record shows alone.
+struct PadSideStage: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
+    let layout: PadSideLayout
 
     var body: some View {
-        GeometryReader { space in
-            let below = model.settings.songTitle == .below
-            // The title and the key under the record, as the iPhone's stage leaves room for them.
-            let under: CGFloat = below ? 130 : 50
-            let column = max(0, (space.size.width - PadPlayer.gap) / 2)
-            let disc = max(220, min(column - 16, space.size.height - under, 520)).rounded()
-            // As tall as the record with its title, less the switch under the panel, and no wider than its column.
-            let panel = min(column, disc + under - PadPanel.switchHeight).rounded()
-            let song = model.player.song != nil
-            PadRaised {
-                HStack(alignment: .top, spacing: PadPlayer.gap) {
-                    VStack(spacing: 10) {
-                        Disc(ui: ui, size: disc)
-                        if below {
-                            SongTitle(ui: ui, place: .below)
-                                .padding(.top, 8)
-                        }
-                        KeyChangeRow(ui: ui)
-                    }
-                    .frame(width: column)
-                    if song {
-                        PadPanel(ui: ui, size: panel)
-                            .frame(width: column)
-                    }
-                }
+        let below = model.settings.songTitle == .below
+        PadSideArrange(layout: layout) {
+            // Under the record, which takes the touches on the ring where the band of lyrics reaches under it.
+            if model.player.song != nil {
+                PadLyrics(ui: ui, layout: layout)
+            } else {
+                Color.clear
             }
-        }
-        // Beside the record, the record face shows the lyrics too, so they never leave for the record's sake: a swipe
-        // that sends them away on an iPhone, or a song that changes, leaves them in the panel.
-        .onChange(of: "\(model.discFace) \(model.player.song?.id ?? "")", initial: true) {
-            guard model.discFace == .record, model.player.song != nil else { return }
-            model.discFace = .lyrics
-            PadPlayer.showedLyrics = true
-        }
-    }
-}
-
-/// The lyrics, or the songs of the album, the artist or the list that plays, in a square as large as the record. The
-/// panel turns over between the two the way the record turns over to the tracks on an iPhone: a slide up on the record,
-/// or the pills under the panel. A pinch out on the lyrics zooms into the full screen lyrics.
-private struct PadPanel: View {
-    @Environment(AppModel.self) private var model
-    let ui: PlayerUI
-    let size: CGFloat
-
-    /// The Lyrics and Tracks switch under the panel, with the room above it.
-    static let switchHeight: CGFloat = 34 + 18
-
-    var body: some View {
-        let tracks = model.discFace == .tracks
-        VStack(spacing: 18) {
-            LyricsDisc(ui: ui, size: size)
-                .modifier(DiscFlip(progress: tracks ? 1 : 0, back: TrackListDisc(ui: ui, size: size)))
-                .simultaneousGesture(
-                    MagnifyGesture(minimumScaleDelta: 0.04)
-                        .onChanged { ui.pinchChanged($0.magnification) }
-                        .onEnded { ui.pinchEnded($0.magnification, velocity: $0.velocity) },
-                    isEnabled: !tracks
-                )
-            PadPanelSwitch(ui: ui)
+            VStack(spacing: 10) {
+                Disc(ui: ui, size: layout.disc)
+                if below {
+                    SongTitle(ui: ui, place: .below)
+                        .lyricsZoomBlur()
+                        .padding(.top, 8)
+                }
+                KeyChangeRow(ui: ui)
+            }
+            .frame(width: layout.column)
         }
     }
 }
 
-/// Lyrics and Tracks under the panel, with the side that shows selected.
-private struct PadPanelSwitch: View {
-    @Environment(AppModel.self) private var model
-    let ui: PlayerUI
+/// Places the lyrics' band and the record's column: the column at the leading edge, a little above the middle as the
+/// iPhone's stage is (the room above it and below it are as 1 to 1.6), and the band from the middle of the ring to the
+/// trailing edge, as tall as the ring and a little more.
+private struct PadSideArrange: Layout {
+    let layout: PadSideLayout
 
-    var body: some View {
-        let tracks = model.discFace == .tracks
-        let hasTracks = TrackListDisc.hasSongs(in: model)
-        HStack(spacing: 2) {
-            pill("Lyrics", selected: !tracks, identifier: "panelLyrics") { ui.showTracks(false, of: model) }
-            pill("Tracks", selected: tracks, identifier: "panelTracks") { ui.showTracks(true, of: model) }
-                .disabled(!hasTracks)
-        }
-        .padding(3)
-        .background(Theme.fill, in: .capsule)
-    }
-
-    private func pill(_ title: String, selected: Bool, identifier: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(Theme.font(13, .semibold))
-                .foregroundStyle(selected ? Theme.ink : Theme.muted.opacity(0.75))
-                .padding(.horizontal, 14)
-                .frame(height: 28)
-                .background(selected ? Theme.card : .clear, in: .capsule)
-                .shadow(color: selected ? Theme.shadow : .clear, radius: 3, y: 1)
-                .contentShape(.capsule)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier(identifier)
-    }
-}
-
-/// Places its one child a little above the middle, as the iPhone's stage does: the room above it and below it are as
-/// 1 to 1.6.
-private struct PadRaised: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         proposal.replacingUnspecifiedDimensions()
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard let child = subviews.first else { return }
-        let size = child.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
-        let free = max(0, bounds.height - size.height)
-        child.place(at: CGPoint(x: bounds.midX, y: bounds.minY + free / 2.6), anchor: .top,
-                    proposal: ProposedViewSize(width: bounds.width, height: size.height))
+        guard subviews.count == 2 else { return }
+        let lyrics = subviews[0], record = subviews[1]
+        let size = record.sizeThatFits(ProposedViewSize(width: layout.column, height: nil))
+        // Raised as the iPhone's stage is, while the band of lyrics beside the ring still ends above the card under it.
+        let raised = (max(0, bounds.height - size.height) / 2.6).rounded()
+        let highest = layout.bandBottom - layout.disc - PadSideLayout.bandOverhang
+        let top = bounds.minY + max(PadSideLayout.bandOverhang, min(raised, highest))
+        record.place(at: CGPoint(x: bounds.minX, y: top), anchor: .topLeading,
+                     proposal: ProposedViewSize(width: layout.column, height: size.height))
+        let middle = bounds.minX + layout.column / 2
+        let overhang = PadSideLayout.bandOverhang
+        lyrics.place(at: CGPoint(x: middle, y: top - overhang), anchor: .topLeading,
+                     proposal: ProposedViewSize(width: max(0, bounds.maxX - middle), height: layout.disc + 2 * overhang))
+    }
+}
+
+/// The dock sideways, open for good: the transport in a card under the record, or Tempo, Instruments and Transcribe in
+/// a card under the lyrics. Both cards end at the bottom of the face, each as tall as what it holds.
+struct PadSideCard: View {
+    @Environment(AppModel.self) private var model
+    let ui: PlayerUI
+    let layout: PadSideLayout
+    let safeBottom: CGFloat
+    /// The transport, or the tools.
+    let transport: Bool
+
+    private var hidden: Bool { !transport && ui.lyricsFull && model.discFace == .lyrics }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+        Group {
+            if transport {
+                Transport(ui: ui, drag: .none)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+                    .frame(width: layout.column)
+            } else {
+                DockSheet(ui: ui)
+                    .padding(16)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .glassEffect(.regular, in: shape)
+        // The full screen lyrics take the room of the tools, and the transport stays under them.
+        .opacity(hidden ? 0 : 1)
+        .allowsHitTesting(!hidden)
+        .accessibilityHidden(hidden)
+        .animation(.easeInOut(duration: 0.3), value: hidden)
+        .padding(.leading, PadPlayer.margin + (transport ? 0 : layout.column + PadPlayer.gap))
+        .padding(.trailing, transport ? 0 : PadPlayer.margin)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, max(12, safeBottom * 0.6))
     }
 }
 
 extension Notification.Name {
-    /// Lyrics in the Controls menu: the lyrics on the disc and back to the record, or beside the record, the full
-    /// screen lyrics and back.
+    /// Lyrics in the Controls menu: the lyrics on the disc and back to the record, or, where they show beside the
+    /// record, the full screen lyrics and back.
     static let muskeyLyrics = Notification.Name("com.lowtechguys.Muskey.lyrics")
     /// Tracks in the Controls menu: the songs that the song plays among, and the record or the lyrics again.
     static let muskeyTracks = Notification.Name("com.lowtechguys.Muskey.tracks")
@@ -163,14 +194,14 @@ extension Notification.Name {
 extension PadPlayer {
     /// The dock is open because a wide window keeps it open, rather than by its handle.
     @MainActor static var openedDock = false
-    /// The disc shows the lyrics because the panel beside the record showed them.
+    /// The disc shows the lyrics face because the lyrics showed beside the record.
     @MainActor static var showedLyrics = false
 }
 
 extension View {
-    /// Keeps the dock and the record in step with the window: the dock stays open while a wide window has room for it,
-    /// and a window that gets narrow again closes it and shows the record, as an iPhone does. Each player face that a
-    /// switch between turning pages and columns makes picks this up where the last one left it.
+    /// Keeps the dock and the disc in step with the window: the dock stays open while a wide window keeps it open, and
+    /// the disc stays on the lyrics face while the lyrics show beside the record, with the record on it. A window that
+    /// gets narrow again closes the dock and shows the record, as an iPhone does.
     func padSync(_ pad: PadPlayer?, ui: PlayerUI) -> some View {
         modifier(PadSync(pad: pad, ui: ui))
     }
@@ -178,12 +209,12 @@ extension View {
 
 private struct PadSync: ViewModifier {
     @Environment(AppModel.self) private var model
-    @Environment(\.padMode) private var padMode
     let pad: PadPlayer?
     let ui: PlayerUI
 
     func body(content: Content) -> some View {
         let pinned = pad?.pinsDock == true
+        let beside = pad?.lyricsBeside == true
         content
             .onChange(of: pinned, initial: true) {
                 if pinned {
@@ -198,15 +229,22 @@ private struct PadSync: ViewModifier {
             .onChange(of: model.dockOpen) {
                 if pinned, !model.dockOpen { model.dockOpen = true }
             }
-            .onChange(of: pad != nil, initial: true) {
-                guard pad == nil, PadPlayer.showedLyrics else { return }
-                PadPlayer.showedLyrics = false
-                if model.discFace == .lyrics, !ui.lyricsFull { model.discFace = .record }
+            // Beside the record, the lyrics never leave for the record's sake: a swipe that sends them away on an
+            // iPhone, or a song that changes, leaves them where they are.
+            .onChange(of: "\(beside) \(model.discFace) \(model.player.song?.id ?? "")", initial: true) {
+                if beside {
+                    guard model.discFace == .record, model.player.song != nil else { return }
+                    model.discFace = .lyrics
+                    PadPlayer.showedLyrics = true
+                } else if PadPlayer.showedLyrics {
+                    PadPlayer.showedLyrics = false
+                    if model.discFace == .lyrics, !ui.lyricsFull { model.discFace = .record }
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: .muskeyLyrics)) { _ in
                 guard model.player.song != nil else { return }
                 showPlayer()
-                if pad != nil, model.discFace != .tracks {
+                if beside, model.discFace != .tracks {
                     ui.setLyricsFull(!ui.lyricsFull)
                 } else {
                     ui.showDiscFace(model.discFace == .lyrics ? .record : .lyrics, of: model)
@@ -220,9 +258,8 @@ private struct PadSync: ViewModifier {
             }
     }
 
-    /// Turns the page to the player, which the songs' column has beside it already.
     private func showPlayer() {
-        if padMode?.columns != true, model.face != .player { model.face = .player }
+        if model.face != .player { model.face = .player }
     }
 }
 
@@ -231,6 +268,8 @@ private struct PadSync: ViewModifier {
 struct PadDockRow: Layout {
     static let gap: CGFloat = 28
     static let instruments: CGFloat = 350
+    /// The narrowest row that leaves Tempo room for its buttons beside the instruments. A narrower dock stacks them.
+    static let narrowest: CGFloat = 680
 
     private func widths(_ width: CGFloat) -> (CGFloat, CGFloat) {
         let instruments = max(Self.instruments, ((width - Self.gap) / 2).rounded())

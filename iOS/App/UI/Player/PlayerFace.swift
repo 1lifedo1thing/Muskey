@@ -1,69 +1,45 @@
 import SwiftUI
 
 /// The player face: the top row, the disc with the record or the lyrics inside the circle of fifths, the song title,
-/// and the dock floating over the bottom, as the web remote's song view lays them out.
+/// and the dock floating over the bottom, as the web remote's song view lays them out. An iPad's window lays it out
+/// beside a rail upright, or with the lyrics beside the record sideways (PadLayout).
 struct PlayerFace: View {
     @Environment(AppModel.self) private var model
     @State private var ui = PlayerUI()
     /// Room that the closed dock takes at the bottom, which the record stays above.
     @State private var dockRoom: CGFloat = 230
-    @Environment(\.padMode) private var padMode
+    /// Sideways, the room that the card of Tempo and Instruments takes under the lyrics, which their band stays above.
+    @State private var toolsRoom: CGFloat = 280
     @Environment(\.horizontalSizeClass) private var horizontal
     @Environment(\.verticalSizeClass) private var vertical
 
     var body: some View {
         GeometryReader { space in
-            let safeBottom = space.safeAreaInsets.bottom
-            // A wide window shows the lyrics or the tracks beside the record, and keeps the dock open when it fits.
-            let pad = PadPlayer(size: space.size, mode: padMode ?? PadMode(width: space.size.width, horizontal: horizontal, vertical: vertical))
-            let pinned = pad?.pinsDock == true
-            ZStack(alignment: .top) {
-                VStack(spacing: 0) {
-                    TopRow(ui: ui)
-                        .zIndex(1)
-                    Group {
-                        if let notes = ui.notes {
-                            NotesRoll(sheet: notes)
-                                .padding(.top, 8)
-                                .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                        } else {
-                            // The disc and the full screen lyrics share the room, and a zoom on the line in the middle
-                            // of the lyrics takes one to the other.
-                            LyricsZoom(ui: ui, progress: ui.zoomHold ?? (ui.lyricsFull && model.discFace == .lyrics ? 1 : 0),
-                                       pinch: ui.pinch,
-                                       disc: stage(pad, width: space.size.width),
-                                       full: FullLyrics(ui: ui))
-                                .transition(.opacity)
-                        }
-                    }
-                    .padding(.bottom, dockRoom + 12)
+            let below = model.settings.songTitle == .below
+            let rail = PadRailState.shared.placement(in: space.size.width)
+            let pad = PadPlayer(size: space.size, mode: PadMode(size: space.size, horizontal: horizontal, vertical: vertical),
+                                rail: rail, below: below)
+            let side = pad.flatMap { $0.upright ? nil : sideLayout(space.size, below: below) }
+            let width = pad?.width ?? space.size.width
+            ZStack(alignment: rail.trailing ? .topLeading : .topTrailing) {
+                face(pad: pad, side: side, size: CGSize(width: width, height: space.size.height), safeBottom: space.safeAreaInsets.bottom)
+                    .frame(width: width)
+                if let placement = pad?.rail {
+                    // Above the record, which a finger can slide or a skip can throw past the rail.
+                    PadRail(ui: ui, placement: placement, faceWidth: space.size.width)
+                        .padding(placement.trailing ? .trailing : .leading, PadRailState.inset)
+                        .frame(maxWidth: .infinity, alignment: placement.trailing ? .trailing : .leading)
+                        .transition(.move(edge: placement.trailing ? .trailing : .leading).combined(with: .opacity))
+                        .zIndex(2)
                 }
-                .padding(.horizontal, pad == nil ? 16 : PadPlayer.margin)
-
-                Color.black
-                    .opacity(pinned ? 0 : 0.22 * ui.dock)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(!pinned && ui.dock > 0.5)
-                    .onTapGesture { model.dockOpen = false }
-                    .accessibilityHidden(true)
-
-                // Read before the frame that stretches it to the bottom, so the top is the top of the dock itself.
-                Dock(ui: ui, safeBottom: safeBottom, available: space.size.height)
-                    .onGeometryChange(for: CGFloat.self) { proxy in
-                        proxy.frame(in: .named("face")).minY
-                    } action: { top in
-                        // The open dock that a wide window keeps open is part of the layout, and the stage sits above it.
-                        if ui.dock < 0.01 || pinned { dockRoom = max(0, space.size.height - top) }
-                    }
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                    .ignoresSafeArea(edges: .bottom)
             }
-            .coordinateSpace(name: "face")
+            .frame(width: space.size.width, height: space.size.height)
             .environment(\.padPlayer, pad)
+            .environment(\.lyricsFont, lyricsFont(pad: pad, side: side))
             .padSync(pad, ui: ui)
-            // A title or a record that a finger slides is gone once its middle reaches the edge of the face, or the edge
-            // of its column in a wide window.
-            .onChange(of: pad == nil ? space.size.width / 2 : PadPlayer.reach(width: space.size.width), initial: true) { _, reach in
+            // A title or a record that a finger slides is gone once its middle reaches the edge of Now Playing, or the
+            // edge of the record's column sideways.
+            .onChange(of: side.map { $0.column / 2 } ?? width / 2, initial: true) { _, reach in
                 ui.reach = reach
             }
         }
@@ -84,12 +60,85 @@ struct PlayerFace: View {
         .task { await PlayerTestHooks.apply(model: model, ui: ui) }
     }
 
-    /// The disc with the title under it, or in a wide window the disc with the lyrics or the tracks beside it.
-    @ViewBuilder private func stage(_ pad: PadPlayer?, width: CGFloat) -> some View {
-        if pad != nil {
-            PadStage(ui: ui)
+    /// The sideways stage, in the room over the dock's cards.
+    private func sideLayout(_ size: CGSize, below: Bool) -> PadSideLayout {
+        PadSideLayout(width: size.width - 2 * PadPlayer.margin, height: size.height - PadPlayer.topRow - dockRoom - 12,
+                      under: PadPlayer.under(below: below), bandBottom: size.height - PadPlayer.topRow - toolsRoom - 8)
+    }
+
+    /// Lyrics as large as the room of a wide window suits, the same size beside the record or on it as over the full
+    /// screen.
+    private func lyricsFont(pad: PadPlayer?, side: PadSideLayout?) -> CGFloat? {
+        guard let pad else { return nil }
+        return side?.font ?? min(28, max(21, ((pad.width - 2 * PadPlayer.uprightMargin) * 0.042).rounded()))
+    }
+
+    /// Now Playing in `size`: the top row, the stage or the notes, and the dock, or the dock's two cards sideways.
+    private func face(pad: PadPlayer?, side: PadSideLayout?, size: CGSize, safeBottom: CGFloat) -> some View {
+        let pinned = pad?.pinsDock == true
+        return ZStack(alignment: .top) {
+            VStack(spacing: 0) {
+                TopRow(ui: ui)
+                    .zIndex(1)
+                Group {
+                    if let notes = ui.notes {
+                        NotesRoll(sheet: notes)
+                            .padding(.top, 8)
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    } else {
+                        // The disc and the full screen lyrics share the room, and a zoom on the line in the middle
+                        // of the lyrics takes one to the other.
+                        LyricsZoom(ui: ui, progress: ui.zoomHold ?? (ui.lyricsFull && model.discFace == .lyrics ? 1 : 0),
+                                   pinch: ui.pinch,
+                                   disc: stage(pad, side: side, width: size.width),
+                                   full: FullLyrics(ui: ui))
+                            .transition(.opacity)
+                    }
+                }
+                .padding(.bottom, dockRoom + 12)
+            }
+            .padding(.horizontal, pad?.margin ?? 16)
+
+            if side == nil {
+                Color.black
+                    .opacity(pinned ? 0 : 0.22 * ui.dock)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(!pinned && ui.dock > 0.5)
+                    .onTapGesture { model.dockOpen = false }
+                    .accessibilityHidden(true)
+            }
+
+            // Read before the frame that stretches it to the bottom, so the top is the top of the dock itself.
+            if let side {
+                PadSideCard(ui: ui, layout: side, safeBottom: safeBottom, transport: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("face")).minY } action: { dockRoom = max(0, size.height - $0) }
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
+                PadSideCard(ui: ui, layout: side, safeBottom: safeBottom, transport: false)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("face")).minY } action: { toolsRoom = max(0, size.height - $0) }
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
+            } else {
+                Dock(ui: ui, safeBottom: safeBottom, available: size.height)
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.frame(in: .named("face")).minY
+                    } action: { top in
+                        // The open dock that a wide window keeps open is part of the layout, and the stage sits above it.
+                        if ui.dock < 0.01 || pinned { dockRoom = max(0, size.height - top) }
+                    }
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
+            }
+        }
+        .coordinateSpace(name: "face")
+    }
+
+    /// The disc with the title under it, or sideways the disc with the lyrics beside it.
+    @ViewBuilder private func stage(_ pad: PadPlayer?, side: PadSideLayout?, width: CGFloat) -> some View {
+        if let side {
+            PadSideStage(ui: ui, layout: side)
         } else {
-            Stage(ui: ui, fullWidth: width)
+            Stage(ui: ui, fullWidth: width, pad: pad)
         }
     }
 
@@ -119,14 +168,20 @@ private struct Stage: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
     let fullWidth: CGFloat
+    /// Upright beside the rail on an iPad, where the disc is as wide as Now Playing.
+    let pad: PadPlayer?
 
     var body: some View {
         GeometryReader { space in
             let below = model.settings.songTitle == .below
-            // The web remote's `min(86cqw, 100cqh - 130px, 340px)`, where the box is the screen less 12 points.
+            // Beside the rail, the lyrics show in the rail, and the disc keeps the record.
+            let lyrics = model.discFace == .lyrics && pad?.lyricsBeside != true
             // The lyrics face has a row of buttons under the key, which takes its height from the disc.
-            let buttons = model.discFace == .lyrics ? KeyStepRow.buttonsHeight : 0
-            let disc = max(160, min(0.86 * (fullWidth - 12), space.size.height - (below ? 130 : 50) - buttons, 340))
+            let buttons = lyrics ? KeyStepRow.buttonsHeight : 0
+            let room = space.size.height - PadPlayer.under(below: below) - buttons
+            // The web remote's `min(86cqw, 100cqh - 130px, 340px)`, where the box is the screen less 12 points.
+            let disc = pad != nil ? max(200, min(space.size.width, room)).rounded()
+                : max(160, min(0.86 * (fullWidth - 12), room, 340))
             RaisedCenter {
                 VStack(spacing: 10) {
                     Disc(ui: ui, size: disc)
@@ -136,7 +191,7 @@ private struct Stage: View {
                             .lyricsZoomBlur()
                             .padding(.top, 8)
                     }
-                    if model.discFace == .lyrics {
+                    if lyrics {
                         KeyStepRow(ui: ui)
                             .frame(width: min(fullWidth - 32, max(disc, 336)))
                             .lyricsZoomBlur()

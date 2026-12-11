@@ -9,11 +9,11 @@ struct Disc: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
     let size: CGFloat
-    /// In a wide window the lyrics show beside the disc (PadStage), and the record stays on it.
+    /// In a wide window the lyrics can show beside the disc (PadSideStage, PadRail), and the record stays on it.
     @Environment(\.padPlayer) private var pad
 
     var body: some View {
-        let lyrics = model.discFace == .lyrics && pad == nil
+        let lyrics = model.discFace == .lyrics && pad?.lyricsBeside != true
         ZStack {
             Glow(colors: ui.glow, size: size)
             ZStack {

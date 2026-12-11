@@ -5,7 +5,8 @@ import SwiftUI
 enum LyricsLayout {
     static func fontSize(full: Bool) -> CGFloat { full ? 24 : 21 }
 
-    static func margin(width: CGFloat, full: Bool) -> CGFloat { full ? 24 : width * 0.07 }
+    /// Over the full screen of a wide window, the lines keep to a column about as wide as a page of a book.
+    static func margin(width: CGFloat, full: Bool) -> CGFloat { full ? max(24, ((width - 860) / 2).rounded()) : width * 0.07 }
 
     /// The current line sits in the upper third, so the lines that come next have room below it. Over the full screen
     /// it sits higher, since there are more lines to come below it.
@@ -39,6 +40,8 @@ enum LyricsLayout {
 /// the progress and handed to the faces in the environment (`lyricsPinch`): the faces are laid out again on every frame
 /// of the zoom without an animation, so a pinch scale that they animated themselves jumped back to 1 at the start.
 struct LyricsZoom<Disc: View, Full: View>: View, Animatable {
+    /// A wide window draws the lyrics at one size beside the record and over the full screen.
+    @Environment(\.lyricsFont) private var font
     let ui: PlayerUI
     var progress: CGFloat
     var pinch: CGFloat
@@ -66,9 +69,11 @@ struct LyricsZoom<Disc: View, Full: View>: View, Animatable {
             let fullSize = (ui.lyricsFull ? nil : leaving) ?? size
             let discFrame = ui.discLyricsFrame ?? Self.estimatedDisc(in: discSize)
             let fullFrame = CGRect(x: 0, y: Self.fullTop, width: fullSize.width, height: max(1, fullSize.height - Self.fullTop))
-            let from = LyricsLayout.zoomPoint(in: discFrame, full: false)
+            let from = ui.discZoomPoint ?? LyricsLayout.zoomPoint(in: discFrame, full: false)
             let to = LyricsLayout.zoomPoint(in: fullFrame, full: true)
-            let k = LyricsLayout.zoomScale
+            let discFont = font ?? LyricsLayout.fontSize(full: false)
+            let fullFont = font ?? LyricsLayout.fontSize(full: true)
+            let k = fullFont / discFont
             // The scale of the disc's face: 1 on the disc, and as large as the full screen draws the lines at the end.
             let scale = 1 + (k - 1) * u
             // Where the line under the zoom is now, on its way from the disc to its place over the full screen.
@@ -76,8 +81,8 @@ struct LyricsZoom<Disc: View, Full: View>: View, Animatable {
             let blur = Self.blur(u)
             // The streaks start from the middle of the first row of the line under the zoom, so they spread evenly
             // to both sides.
-            let discBlur = CGPoint(x: discFrame.midX, y: from.y + LyricsLayout.fontSize(full: false) * 0.75)
-            let fullBlur = CGPoint(x: fullFrame.midX, y: to.y + LyricsLayout.fontSize(full: true) * 0.75)
+            let discBlur = CGPoint(x: discFrame.midX, y: from.y + discFont * 0.75)
+            let fullBlur = CGPoint(x: fullFrame.midX, y: to.y + fullFont * 0.75)
             ZStack(alignment: .topLeading) {
                 if u < 0.999 {
                     disc

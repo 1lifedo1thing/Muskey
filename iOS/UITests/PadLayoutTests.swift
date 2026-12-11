@@ -1,8 +1,8 @@
 import XCTest
 
-/// The layout of a wide iPad window: the lyrics or the tracks beside the record, the dock open without its handle, the
-/// songs in a column beside Now Playing once the window is wide enough, and the keys of the Controls menu. They run
-/// only on an iPad; on an iPhone they are skipped.
+/// The layout of a wide iPad window: sideways, the lyrics beside the record, the tracks on the record and the dock's
+/// two cards open for good; upright, Now Playing beside the rail of albums or lyrics, which moves to either side. They
+/// run only on an iPad; on an iPhone they are skipped.
 final class PadLayoutTests: XCTestCase {
     var app: XCUIApplication!
 
@@ -30,61 +30,82 @@ final class PadLayoutTests: XCTestCase {
         XCTAssertTrue(poll(timeout, condition), message)
     }
 
-    // MARK: Now Playing
+    // MARK: Sideways
 
-    func testLyricsShowBesideTheRecordUpright() {
-        launch(.portrait)
+    func testLyricsShowBesideTheRecordSideways() {
+        launch(.landscapeLeft)
         let record = element("record").frame
         let lyrics = element("lyrics")
         XCTAssertTrue(lyrics.appears(within: 4))
-        XCTAssertGreaterThan(lyrics.frame.minX, record.maxX, "the lyrics sit to the right of the record")
+        XCTAssertGreaterThan(lyrics.frame.minX, record.minX, "the lyrics' band starts beside the ring")
+        XCTAssertGreaterThan(element("lyric-0").frame.minX, record.maxX, "the lines start past the ring")
         XCTAssertTrue(element("title").exists)
-        // Upright, the page still turns to the songs.
-        XCTAssertTrue(element("songsButton").takesTouch)
+        XCTAssertTrue(element("songsButton").takesTouch, "the page still turns to the songs")
+        XCTAssertFalse(element("rail").exists, "no rail sideways")
     }
 
-    func testTracksSwitchWithThePills() {
-        launch(.portrait)
-        element("panelTracks").tap()
+    func testATapOnALinePlaysFromItSideways() {
+        launch(.landscapeLeft)
+        let line = element("lyric-3")
+        XCTAssertTrue(line.appears(within: 4))
+        let before = elapsed()
+        line.tap()
+        waitFor({ self.elapsed() > before + 3 }, "the song plays from the line that was tapped")
+    }
+
+    func testTracksTurnOverOnTheRecordSideways() {
+        launch(.landscapeLeft)
+        element("record").swipeUp()
         XCTAssertTrue(element("tracks").appears(within: 4))
-        XCTAssertTrue(element("panelTracks").isSelected)
-        // The record stays up beside the tracks.
-        XCTAssertTrue(element("record").takesTouch)
-        element("panelLyrics").tap()
-        waitFor({ !self.element("tracks").takesTouch && self.element("lyrics").takesTouch })
+        XCTAssertTrue(element("lyrics").takesTouch, "the lyrics stay beside the tracks")
+        XCTAssertFalse(element("panelTracks").exists, "no Lyrics and Tracks switch")
     }
 
-    func testDockIsOpenWithoutItsHandleUpright() {
-        launch(.portrait)
+    func testDockCardsStayOpenWithoutAHandleSideways() {
+        launch(.landscapeLeft)
         XCTAssertTrue(element("tempo").appears(within: 4))
         XCTAssertTrue(element("tempo").takesTouch)
+        XCTAssertGreaterThan(element("tempo").frame.minX, element("playButton").frame.maxX, "the tools sit beside the transport")
         XCTAssertFalse(element("dockHandle").takesTouch)
     }
 
-    // MARK: Columns
+    // MARK: Upright
 
-    func testSongsShowBesideNowPlayingSideways() {
-        launch(.landscapeLeft)
-        let songs = element("folder.iPhone")
-        XCTAssertTrue(songs.appears(within: 4))
-        XCTAssertTrue(songs.takesTouch)
-        XCTAssertTrue(element("record").takesTouch)
-        XCTAssertLessThan(songs.frame.maxX, element("record").frame.minX, "the songs sit to the left of the record")
-        // Nothing turns the page, so neither the Songs button nor the mini player shows.
-        XCTAssertFalse(element("songsButton").exists)
-        XCTAssertFalse(element("miniPlayer").exists)
+    func testRailFloatsBesideNowPlayingUpright() {
+        launch(.portrait)
+        let rail = element("rail")
+        XCTAssertTrue(rail.appears(within: 4))
+        XCTAssertLessThan(rail.frame.maxX, element("record").frame.minX, "the rail is on the left of the record")
+        XCTAssertTrue(element("rail-flow").exists, "the albums riffle in the rail")
+        XCTAssertTrue(element("songsButton").takesTouch)
     }
 
-    func testSongsKeepTheirFolderAcrossATurn() {
-        launch(.landscapeLeft)
-        element("folder.iPhone").tap()
-        let back = app.navigationBars.buttons.firstMatch
-        XCTAssertTrue(back.appears(within: 4))
-        XCUIDevice.shared.orientation = .portrait
-        XCTAssertTrue(element("songsButton").appears(within: 4))
-        element("songsButton").tap()
-        XCTAssertTrue(app.navigationBars.buttons.firstMatch.appears(within: 4), "the folder is still open")
-        XCTAssertFalse(element("folder.iPhone").takesTouch)
+    func testRailMovesToTheOtherSide() {
+        launch(.portrait)
+        let grabber = element("railGrabber")
+        XCTAssertTrue(grabber.appears(within: 4))
+        let start = grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 500, dy: 0)))
+        waitFor({ self.element("rail").frame.minX > self.element("record").frame.maxX }, "the rail moved to the right of the record")
+    }
+
+    func testRailShowsTheLyricsBesideTheRecord() {
+        launch(.portrait)
+        element("railLyricsButton").tap()
+        XCTAssertTrue(element("railLyrics").appears(within: 4))
+        XCTAssertTrue(element("record").takesTouch, "the record stays on the disc")
+        XCTAssertFalse(element("railWidth").exists, "the lyrics keep the rail wide")
+        element("railAlbums").tap()
+        XCTAssertTrue(element("rail-flow").appears(within: 4))
+    }
+
+    func testRailOpensAFolderOnTheSongsFace() {
+        launch(.portrait)
+        element("railMore").tap()
+        let folder = element("railFolder.iPhone")
+        XCTAssertTrue(folder.appears(within: 4))
+        folder.tap()
+        XCTAssertTrue(app.navigationBars.buttons.firstMatch.appears(within: 4), "the folder opens on the songs face")
     }
 
     func testRecordingScreenStaysOpenAcrossATurn() {
@@ -92,10 +113,10 @@ final class PadLayoutTests: XCTestCase {
         app = XCUIApplication.mock(["--scenario=songs", "--studio=paused", "--recording-screen"])
         app.launch()
         let clock = element("rec-clock")
-        XCTAssertTrue(clock.appears(within: 8), "the recording screen opens beside the columns' layout")
+        XCTAssertTrue(clock.appears(within: 8))
         XCUIDevice.shared.orientation = .portrait
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
-        XCTAssertTrue(clock.exists, "the recording screen stays open while the page layout comes back")
+        XCTAssertTrue(clock.exists, "the recording screen stays open while the window turns")
     }
 
     // MARK: Keys
@@ -123,7 +144,7 @@ final class PadLayoutTests: XCTestCase {
     }
 
     func testLyricsKeyFillsTheScreenWithTheLyrics() {
-        launch(.portrait)
+        launch(.landscapeLeft)
         app.typeKey("l", modifierFlags: [])
         XCTAssertTrue(element("closeLyrics").appears(within: 4), "L zooms into the full screen lyrics")
         app.typeKey("l", modifierFlags: [])
@@ -132,7 +153,9 @@ final class PadLayoutTests: XCTestCase {
     }
 
     func testSpaceInTheSearchBarTypesASpace() {
-        launch(.landscapeLeft, ["--search-open"])
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app = XCUIApplication.mock(["--scenario=songs", "--paused", "--search-open"])
+        app.launch()
         let search = element("search")
         XCTAssertTrue(search.appears(within: 4))
         search.tap()

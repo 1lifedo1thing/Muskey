@@ -12,8 +12,6 @@ struct SongsFloatingControls: View {
     let riffle: Bool
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Beside Now Playing, no record floats beside the controls.
-    @Environment(\.padMode) private var padMode
     @Namespace private var glass
     @FocusState private var focused: Bool
     /// A long press on Record just opened the recordings, so the tap that UIKit sends when the finger lifts does nothing.
@@ -28,7 +26,7 @@ struct SongsFloatingControls: View {
     private var morph: Animation { reduceMotion ? .easeInOut(duration: 0.2) : .bouncy(duration: 0.42, extraBounce: 0.05) }
 
     var body: some View {
-        let song = model.player.song != nil && padMode?.columns != true
+        let song = model.player.song != nil
         let toast = state.toast != nil
         let searchShown = state.searching || !state.query.isEmpty
         // Beside the record and on its middle line, or over the keyboard, where the record doesn't follow.

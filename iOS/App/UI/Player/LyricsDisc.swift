@@ -23,7 +23,10 @@ struct LyricsDisc: View {
             // screen keeps in place. The disc that catches the pinch keeps its size.
             .scaleEffect(pinch, anchor: UnitPoint(x: zoom.x / size, y: zoom.y / size))
             // Read outside the pinch's scale, which only draws the lyrics larger.
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(LyricsLayout.zoomSpace)) } action: { ui.discLyricsFrame = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(LyricsLayout.zoomSpace)) } action: {
+                ui.discLyricsFrame = $0
+                ui.discZoomPoint = nil
+            }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 10)
                     .onChanged { _ in ui.lyricsDraggedAt = .now }
@@ -80,7 +83,7 @@ struct LyricsContent: View {
                 if !full {
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
-                        LyricsFoot(ui: ui, credit: credit, width: width)
+                        LyricsFoot(ui: ui, credit: credit, width: width, height: height)
                     }
                 }
             case .unavailable, .none:
@@ -170,6 +173,9 @@ private struct RetryButton: View {
 /// seconds without a touch, or a tap on a line, they scroll back to the current line and follow it again.
 private struct LyricsLines: View {
     @Environment(AppModel.self) private var model
+    /// Beside the record in a wide window, the lines start along a circle around the ring.
+    @Environment(\.lyricsCurve) private var curve
+    @Environment(\.lyricsFont) private var font
     let ui: PlayerUI
     let lines: [LyricLine]
     let width: CGFloat
@@ -209,9 +215,11 @@ private struct LyricsLines: View {
 
     var body: some View {
         let current = model.currentLyric.index
-        let margin = LyricsLayout.margin(width: width, full: full)
-        let lineWidth = (width - 2 * margin) / lift
-        let anchor = LyricsLayout.anchor(full: full)
+        let curve = full ? nil : curve
+        let margin = curve != nil ? 0 : LyricsLayout.margin(width: width, full: full)
+        let lineWidth = (curve?.lineWidth(in: width) ?? width - 2 * margin) / lift
+        // Beside the ring, the current line is level with its middle.
+        let anchor = curve.map { UnitPoint(x: 0.5, y: $0.centre.y / max(1, height)) } ?? LyricsLayout.anchor(full: full)
         // The rows touch, with the room between the lines inside them, so a tap between two lines still lands on one.
         let gap: CGFloat = 2 + (full ? 7 : 6) / 2
         ScrollView(.vertical) {
@@ -225,7 +233,7 @@ private struct LyricsLines: View {
                         play(from: i)
                     } label: {
                         Text(lines[i].text)
-                            .font(Theme.font(LyricsLayout.fontSize(full: full), .heavy))
+                            .font(Theme.font(font ?? LyricsLayout.fontSize(full: full), .heavy))
                             .foregroundStyle(isCurrent ? Theme.honeyText : Theme.ink.opacity(Self.opacity(distance)))
                             .multilineTextAlignment(.leading)
                             .frame(width: lineWidth, alignment: .leading)
@@ -238,6 +246,9 @@ private struct LyricsLines: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(LyricLineStyle(inset: max(0, margin - 10), lit: tapped == i))
+                    // The whole row moves with its line, the fill of a tap too, so the room that the line leaves free
+                    // beside the ring plays or pauses as the rest of the band does.
+                    .modifier(CurveIndent(curve: curve))
                     .onGeometryChange(for: Bool.self) { proxy in
                         let frame = proxy.frame(in: .scrollView)
                         let y = height * anchor.y
@@ -386,15 +397,19 @@ private struct LyricsFoot: View {
     let ui: PlayerUI
     let credit: String?
     let width: CGFloat
+    let height: CGFloat
+    @Environment(\.lyricsCurve) private var curve
 
     var body: some View {
-        let bottom = width * 0.07
+        let bottom = curve != nil ? 4 : width * 0.07
         VStack(spacing: 0) {
             if let credit {
                 CreditPill(ui: ui, credit: credit)
             }
         }
-        .frame(maxWidth: .infinity)
+        // Beside the ring, the credit starts on the curve, under the lines.
+        .frame(maxWidth: .infinity, alignment: curve != nil ? .leading : .center)
+        .padding(.leading, curve.map { $0.indent(height - bottom - 18) } ?? 0)
         .frame(height: 22 + 14, alignment: .bottom)
         .padding(.bottom, bottom)
         .contentShape(Rectangle())
@@ -444,5 +459,21 @@ private struct CreditPill: View {
         .buttonStyle(.plain)
         .disabled(url == nil)
         .accessibilityIdentifier("lyricsCredit")
+    }
+}
+
+/// Moves a line of the lyrics to where the curve beside the ring starts it, at the height where the line is now. The
+/// lines scroll, so each frame reads the height again.
+private struct CurveIndent: ViewModifier {
+    let curve: LyricsCurve?
+
+    func body(content: Content) -> some View {
+        if let curve {
+            content.visualEffect { content, proxy in
+                content.offset(x: curve.indent(proxy.frame(in: .named(LyricsCurve.space)).midY))
+            }
+        } else {
+            content
+        }
     }
 }

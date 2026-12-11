@@ -2,46 +2,80 @@
 import SwiftUI
 import XCTest
 
-/// The window widths and size classes that pick the iPhone's layout, the lyrics beside the record, or the songs in a
-/// column beside Now Playing, and the heights that keep the dock open.
+/// The window sizes and size classes that pick the iPhone's layout, Now Playing beside the rail upright, or the lyrics
+/// beside the record sideways, the heights that keep the dock open, and the curve that the lyrics start on.
 @MainActor
 final class PadLayoutRuleTests: XCTestCase {
-    private func mode(_ width: CGFloat) -> PadMode? {
-        PadMode(width: width, horizontal: .regular, vertical: .regular)
+    private func mode(_ width: CGFloat, _ height: CGFloat) -> PadMode? {
+        PadMode(size: CGSize(width: width, height: height), horizontal: .regular, vertical: .regular)
     }
+
+    private let narrowRail = PadRailPlacement(trailing: false, width: PadRailState.narrow, lyrics: false)
 
     func testNarrowOrCompactWindowsKeepTheIPhoneLayout() {
-        XCTAssertNil(mode(679))
-        XCTAssertNil(PadMode(width: 1376, horizontal: .compact, vertical: .regular), "Slide Over and narrow Split View")
-        XCTAssertNil(PadMode(width: 1376, horizontal: .regular, vertical: .compact))
-        XCTAssertNil(PadMode(width: 1376, horizontal: nil, vertical: nil))
-        XCTAssertNil(PadPlayer(size: CGSize(width: 1376, height: 1000), mode: nil))
+        XCTAssertNil(mode(679, 1000))
+        XCTAssertNil(PadMode(size: CGSize(width: 1376, height: 1000), horizontal: .compact, vertical: .regular), "Slide Over and narrow Split View")
+        XCTAssertNil(PadMode(size: CGSize(width: 1376, height: 1000), horizontal: .regular, vertical: .compact))
+        XCTAssertNil(PadMode(size: CGSize(width: 1376, height: 1000), horizontal: nil, vertical: nil))
+        XCTAssertNil(PadPlayer(size: CGSize(width: 1376, height: 1000), mode: nil, rail: narrowRail, below: true))
     }
 
-    func testLyricsBesideTheRecordFrom680Points() {
-        XCTAssertEqual(mode(680)?.columns, false)
-        XCTAssertEqual(mode(744)?.columns, false, "iPad mini upright")
-        XCTAssertEqual(mode(1032)?.columns, false, "13-inch iPad upright")
-        XCTAssertEqual(mode(1099)?.columns, false)
-        XCTAssertNotNil(PadPlayer(size: CGSize(width: 680, height: 900), mode: mode(680)))
+    func testTheWindowsShapePicksTheLayout() {
+        XCTAssertEqual(mode(744, 1089)?.upright, true, "iPad mini upright")
+        XCTAssertEqual(mode(1032, 1332)?.upright, true, "13-inch iPad upright")
+        XCTAssertEqual(mode(688, 1032)?.upright, true, "half of a 13-inch iPad held sideways")
+        XCTAssertEqual(mode(1133, 700)?.upright, false, "iPad mini sideways")
+        XCTAssertEqual(mode(1376, 988)?.upright, false, "13-inch iPad sideways")
     }
 
-    func testSongsInAColumnFrom1100Points() {
-        XCTAssertEqual(mode(1100)?.songsWidth, 360)
-        XCTAssertEqual(mode(1133)?.songsWidth, 360, "iPad mini sideways")
-        XCTAssertEqual(mode(1210)?.songsWidth, 363, "11-inch iPad sideways")
-        XCTAssertEqual(mode(1376)?.songsWidth, 413, "13-inch iPad sideways")
-        XCTAssertEqual(mode(2000)?.songsWidth, 420)
+    func testUprightNowPlayingTakesTheRoomBesideTheRail() {
+        let size = CGSize(width: 744, height: 1089)
+        let pad = PadPlayer(size: size, mode: mode(744, 1089), rail: narrowRail, below: true)
+        XCTAssertEqual(pad?.width, 744 - 112 - 10)
+        XCTAssertEqual(pad?.lyricsBeside, false, "the rail shows the albums")
+        let lyrics = PadRailPlacement(trailing: true, width: 300, lyrics: true)
+        XCTAssertEqual(PadPlayer(size: size, mode: mode(744, 1089), rail: lyrics, below: true)?.lyricsBeside, true)
     }
 
-    func testDockStaysOpenFrom896PointsHigh() {
-        XCTAssertEqual(PadPlayer(size: CGSize(width: 744, height: 896), mode: mode(744))?.pinsDock, true)
-        XCTAssertEqual(PadPlayer(size: CGSize(width: 744, height: 895), mode: mode(744))?.pinsDock, false)
+    func testUprightDockStaysOpenWhileTheDiscStillFillsTheWidth() {
+        // Now Playing on a 13-inch iPad is 870 points wide inside its margins, with Tempo and Instruments side by side
+        // in the dock, and 736 points stay for the disc over the open dock: more than 82% of the width.
+        XCTAssertEqual(PadPlayer(size: CGSize(width: 1032, height: 1332), mode: mode(1032, 1332), rail: narrowRail, below: true)?.pinsDock, true)
+        XCTAssertEqual(PadPlayer(size: CGSize(width: 1032, height: 1300), mode: mode(1032, 1300), rail: narrowRail, below: true)?.pinsDock, false)
+        // On an iPad mini, Tempo and Instruments stack in the narrower dock, and the disc keeps the whole width over
+        // the closed dock instead.
+        XCTAssertEqual(PadPlayer(size: CGSize(width: 744, height: 1089), mode: mode(744, 1089), rail: narrowRail, below: true)?.pinsDock, false)
     }
 
-    func testSlideReachesTheEdgeOfTheRecordsColumn() {
-        // A face 772 points wide has a stage of 716 points, two columns of 342 points, and the record's middle 171
-        // points from the edge of its column.
-        XCTAssertEqual(PadPlayer.reach(width: 772), 171)
+    func testSidewaysTheLyricsAndTheDockStayBesideTheRecord() {
+        let pad = PadPlayer(size: CGSize(width: 1133, height: 700), mode: mode(1133, 700), rail: narrowRail, below: true)
+        XCTAssertEqual(pad?.lyricsBeside, true)
+        XCTAssertEqual(pad?.pinsDock, true)
+        XCTAssertEqual(pad?.width, 1133, "no rail sideways")
+        XCTAssertNil(pad?.rail)
+    }
+
+    func testSidewaysDiscFitsOverTheDocksCards() {
+        // An iPad mini: the height over the cards sets the disc, and the transport keeps its narrowest width.
+        let mini = PadSideLayout(width: 1077, height: 420, under: 130, bandBottom: 360)
+        XCTAssertEqual(mini.disc, 290)
+        XCTAssertEqual(mini.column, PadSideLayout.narrowestColumn)
+        XCTAssertEqual(mini.font, 22)
+        // A 13-inch iPad: the largest disc, and the transport as wide as it.
+        let large = PadSideLayout(width: 1320, height: 720, under: 130, bandBottom: 716)
+        XCTAssertEqual(large.disc, PadSideLayout.largestDisc)
+        XCTAssertEqual(large.column, PadSideLayout.largestDisc)
+        XCTAssertEqual(large.font, 30)
+        // A card of Tempo and Instruments that reaches high under the lyrics makes the ring and its band smaller.
+        XCTAssertEqual(PadSideLayout(width: 1320, height: 720, under: 130, bandBottom: 420).disc, 400)
+    }
+
+    func testLyricsStartAlongACircleAroundTheRing() {
+        let curve = LyricsCurve(centre: CGPoint(x: 0, y: 150), radius: 190, least: 69)
+        XCTAssertEqual(curve.indent(150), 190, "level with the ring's middle, the furthest from it")
+        XCTAssertEqual(curve.indent(150 + 114), 152, accuracy: 0.01)
+        XCTAssertEqual(curve.indent(150 - 114), 152, accuracy: 0.01, "the same above the middle as below it")
+        XCTAssertEqual(curve.indent(150 + 400), 69, "past the circle, the least indent")
+        XCTAssertEqual(curve.lineWidth(in: 900), 900 - 190 - 12)
     }
 }
