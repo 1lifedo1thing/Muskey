@@ -190,6 +190,8 @@ final class KeyQueue {
                 pump()
             }
         }
+        // A stop that came after the lane was started, but before this task ran, reads nothing.
+        guard !Task.isCancelled else { return }
         switch source {
         case let .file(url):
             let result = await readFile(song, url)
