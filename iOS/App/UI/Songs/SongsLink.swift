@@ -349,13 +349,16 @@ private struct SongsLinkListHeader: View {
                 VStack(alignment: .trailing, spacing: 8) { buttons(job: job, failed: failed, album: album) }
                     .fixedSize()
             }
-            // What failed goes under the whole row, from the cover's edge, because Retry or Resume and the ✕ take the
-            // room on the right of the title and the pill would break over two lines beside them.
+            // What failed goes on its own line under Retry or Resume and the ✕, lined up with them on the right: beside
+            // them the pill would break over two lines, and on the left it would sit under the cover, which only takes
+            // what fits in its own column.
             if failed {
                 Pill(text: SongsFailure.downloadFailed.text, tint: Theme.redTint, textColor: Theme.redText)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                     .accessibilityIdentifier("link-failure")
             } else if let album, albumFailed {
                 Pill(text: album.failure, tint: Theme.redTint, textColor: Theme.redText)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                     .accessibilityIdentifier("link-album-failure")
             }
             // Whether the add keeps going when Muskey leaves the screen, which depends on where it runs. It spans the
@@ -368,10 +371,11 @@ private struct SongsLinkListHeader: View {
                     .accessibilityIdentifier("link-album-place")
             }
             // A Mac without a synced folder keeps the album in its Downloads folder, which the iPhone doesn't get. The
-            // pill goes under the whole row, from the cover's edge like the line above, so the Mac's name fits on one
-            // line.
+            // pill goes on its own line under Added, lined up with it on the right, where the Mac's name fits on one
+            // line, and not under the cover, which only takes what fits in its own column.
             if let album, album.added, album.status?.synced == false {
                 Pill(text: "In Downloads on \(album.mac ?? "the Mac")", tint: Theme.honeyTint, textColor: Theme.honeyText)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                     .accessibilityIdentifier("link-album-downloads")
             }
         }
