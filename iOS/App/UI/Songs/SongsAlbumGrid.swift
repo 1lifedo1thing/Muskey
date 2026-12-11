@@ -303,10 +303,6 @@ struct SongsShadow: ViewModifier {
     }
 }
 
-/// The heading over an open album's songs: the artist, which plays all of the artist's albums on a tap, Queue, which
-/// adds the album to the Queue, and the More menu, which hides or deletes the album or its artist. The sleeves keep
-/// their long press for opening the album, so these actions live here. A Delete that failed shows its red pill here in
-/// place of Queue and More.
 /// Queue's icon and name, or its icon alone in a crowded heading.
 private struct QueueLabelStyle: LabelStyle {
     let compact: Bool
@@ -320,6 +316,10 @@ private struct QueueLabelStyle: LabelStyle {
     }
 }
 
+/// The heading over an open album's songs: the artist, which plays all of the artist's albums on a tap, Queue, which
+/// adds the album to the Queue, and the More menu, which hides or deletes the album or its artist. The sleeves keep
+/// their long press for opening the album, so these actions live here. A Delete that failed shows its red pill here in
+/// place of Queue and More.
 struct SongsOpenAlbumHeader: View {
     let album: Album
     let state: SongsState
@@ -341,8 +341,16 @@ struct SongsOpenAlbumHeader: View {
             } else {
                 SongsFullAlbumButton(album: album, state: state)
                 SongsAnalyzeButton(songs: album.songs)
-                queueButton(compact: crowded)
+                if !queueInMore {
+                    queueButton(compact: crowded)
+                }
                 SongsMoreMenu {
+                    if queueInMore {
+                        Button { state.queueAlbum(album) } label: {
+                            Label("Queue Album", systemImage: "text.line.last.and.arrowtriangle.forward")
+                        }
+                        Divider()
+                    }
                     Button { state.hide(.album(album)) } label: { Label("Hide Album", systemImage: "eye.slash") }
                     if !album.untagged {
                         Button { state.hide(.artist(album.artist)) } label: { Label("Hide Artist", systemImage: "eye.slash") }
@@ -366,6 +374,13 @@ struct SongsOpenAlbumHeader: View {
 
     /// Full Album beside Queue leaves no width for Queue's name on an iPhone, so Queue shows its icon alone.
     private var crowded: Bool { state.showsFullAlbum(album) }
+
+    /// With Analyze beside Full Album as well, even Queue's icon leaves the artist's name a few letters on an iPhone, so
+    /// Queue moves into the More menu until one of the two is done. A song downloaded one at a time usually has no key
+    /// yet, so the two show together more often than not.
+    private var queueInMore: Bool {
+        crowded && (model.keys.isRunning(album.songs) || model.keys.canAnalyze(album.songs))
+    }
 
     private func queueButton(compact: Bool) -> some View {
         Button {

@@ -50,16 +50,28 @@ final class SongsShelvesTests: SongsFaceTestCase {
         XCTAssertTrue(app.buttons["album-full"].appears(within: 3))
     }
 
-    /// Full Album and Analyze fit beside Queue and More in the heading of an album.
+    /// Full Album and Analyze fit beside More in the heading of an album, Queue moves into the More menu, and the
+    /// artist's name keeps the width that it has in the heading of Singles.
     func testFullAlbumBesideAnalyze() {
         launch("songs", ["--shelves", "--album-view=grid", "--keys-missing"])
+        openAlbum("Singles")
+        let artist = app.buttons["artist-play.Ada Vale"].firstMatch
+        XCTAssertTrue(reveal(artist).exists)
+        let width = artist.frame.width
+
         openAlbum("Open Water")
         let full = reveal(app.buttons["album-full"])
         let analyze = app.buttons["analyze"]
         XCTAssertTrue(analyze.exists)
-        XCTAssertTrue(full.isHittable && analyze.isHittable && app.buttons["album-queue"].isHittable)
+        XCTAssertTrue(full.isHittable && analyze.isHittable)
+        XCTAssertFalse(app.buttons["album-queue"].exists)
         XCTAssertLessThan(full.frame.maxX, analyze.frame.minX)
         XCTAssertLessThan(app.buttons["album-more"].frame.maxX, app.windows.firstMatch.frame.maxX)
+        XCTAssertEqual(app.buttons["artist-play.Ada Vale"].firstMatch.frame.width, width, accuracy: 1)
         shot("shelves-full-album-analyze")
+
+        app.buttons["album-more"].tap()
+        XCTAssertTrue(app.buttons["Queue Album"].appears(within: 3))
+        shot("shelves-full-album-more")
     }
 }
