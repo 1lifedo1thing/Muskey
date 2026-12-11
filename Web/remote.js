@@ -1882,25 +1882,32 @@
         return part.element.animate(frames, { duration: SETTLE_TIME });
     }
 
-    /** The ring's inner edge and the record's edge with a little air around it, in units of the ring's 306 wide
-     * drawing, as on the iPhone (`RingPose`). */
-    const RING_INNER = 113, RECORD_EDGE = 108;
+    /** The record's edge with a little air around it, in units of the ring's 306 wide drawing, how thick the band is
+     * once it thinned to a line, as a part of its whole width, and how far the record moves until it is that thin, as
+     * on the iPhone (`RingPose`). The band's inner edge draws back faster than the record comes towards it, so the
+     * record never touches it on the way. Against the whole band, which is only 5 units past the record's edge, the gap
+     * would open by a sixth of the ring within one more unit, which shows as a snap when the ring closes again. */
+    const RECORD_EDGE = 108, RING_LINE = 0.07, RING_THIN_BY = 12;
 
-    /** How far the ring of keys has opened for a record that is `x` pixels from the middle, as on the iPhone: 0 whole,
-     * 0.5 half a circle, 1 nothing left. The ring breaks where the record's edge crosses its inner edge, and stays at
-     * least that open once the record is past its widest cut. Half the ring is gone a fifth of the way to `reach`, and
-     * the rest by nine tenths of the way. */
+    /** How far the ring of keys has opened for a record that is `x` pixels from the middle, as on the iPhone: `open` is
+     * 0 whole, 0.5 half a circle, 1 nothing left, and `band` is how thick the band is, 1 whole and `RING_LINE` a line.
+     * The band thins to a line within the first few pixels, much faster than the gap opens. The ring breaks where the
+     * record's edge crosses the band's inner edge, and stays at least that open once the record is past its widest cut.
+     * Half the ring is gone a fifth of the way to `reach`, and the rest by nine tenths of the way. */
     function ringOpen(x, unit, reach) {
-        if (Math.abs(x) <= 0.2) return 0;
+        if (Math.abs(x) <= 0.2) return { open: 0, band: 1 };
         const d = Math.abs(x) / Math.max(unit, 0.01);
+        const s = Math.min(1, d / RING_THIN_BY);
+        const band = RING_LINE + (1 - RING_LINE) * (1 - s * s * (3 - 2 * s));
+        const inner = 132 - 19 * band;
         let touch = 0;
-        if (d > RING_INNER - RECORD_EDGE) {
-            const e = Math.min(d, Math.sqrt(RING_INNER ** 2 - RECORD_EDGE ** 2));
-            touch = Math.acos(Math.min(1, Math.max(-1, (RING_INNER ** 2 + e * e - RECORD_EDGE ** 2) / (2 * RING_INNER * e)))) / Math.PI;
+        if (d > inner - RECORD_EDGE) {
+            const e = Math.min(d, Math.sqrt(inner ** 2 - RECORD_EDGE ** 2));
+            touch = Math.acos(Math.min(1, Math.max(-1, (inner ** 2 + e * e - RECORD_EDGE ** 2) / (2 * inner * e)))) / Math.PI;
         }
         const p = Math.min(1, Math.abs(x) / Math.max(reach * 0.9, 1));
         const along = p < 0.2 ? 0.5 * (p / 0.2) ** 1.5 : 0.5 + (0.5 * (p - 0.2)) / 0.8;
-        return Math.max(touch, along);
+        return { open: Math.max(touch, along), band };
     }
 
     /** The two halves of the slice that the record breaks through, one at each end of what is left, while its card
@@ -1924,16 +1931,20 @@
     /** Draws the ring opened for a record `x` pixels from the middle. The gap is on the record's side, and the twelve
      * keys squeeze into the rest, each keeping its share of it, so they turn towards the far side as the gap grows and
      * back into place as it closes. The slice that the record breaks through splits in two, one half at each end, and
-     * its name fades where it was. The band thins as what is left gets short, so it ends as a point, which fades out. */
+     * its name fades where it was. The band is a line while the ring is open, and the line thins further as what is
+     * left gets short, so it ends as a point, which fades out. The names fade while the band thins, since a line has
+     * no room for them. */
     function openRing(x) {
         const labels = $("ring-labels");
         const unit = (labels.offsetWidth || 306) / 306;
         const record = $("cover-wrap");
-        const left = 1 - ringOpen(x, unit, Math.min(innerWidth / 2, record.offsetWidth * 1.05));
+        const ring = ringOpen(x, unit, Math.min(innerWidth / 2, record.offsetWidth * 1.05));
+        const left = 1 - ring.open;
         const centre = x < 0 ? 3 : 9;
-        const thickness = Math.min(1, left / 0.3);
-        const nameScale = Math.min(thickness, left ** 0.7);
-        const names = Math.min(1, Math.max(0, (left - 0.2) / 0.25));
+        const thickness = Math.min(ring.band, left / 0.3);
+        const nameScale = Math.min(0.6 + 0.4 * ring.band, left ** 0.7);
+        const thin = Math.min(1, Math.max(0, (ring.band - 0.3) / 0.5));
+        const names = Math.min(thin, Math.max(0, (left - 0.2) / 0.25));
         const angle = (places) => ((centre + places * left) * Math.PI) / 6;
         const cards = [...labels.children].filter((card) => !ringHalves.includes(card));
         let broken = null;
@@ -1942,7 +1953,7 @@
             const splits = at === -6 && left < 1;
             card.classList.toggle("rs-split", splits);
             if (splits) broken = card;
-            placeCard(card, angle(at), left, thickness, nameScale, splits ? Math.max(0, 1 - (1 - left) * 8) : names);
+            placeCard(card, angle(at), left, thickness, nameScale, splits ? Math.min(thin, Math.max(0, 1 - (1 - left) * 8)) : names);
         });
         const step = broken ? String(cards.indexOf(broken)) : null;
         if (ringHalves[0]?.dataset.step !== step || !ringHalves[0]?.isConnected) {

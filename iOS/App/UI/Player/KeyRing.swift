@@ -280,10 +280,13 @@ struct RingArc {
     let centre: Int
     /// The part of the ring that is left: 1 whole, 0 a point.
     let left: Double
+    /// How thick the band is, as a part of its whole width (`RingPose.band`).
+    let band: Double
 
     init(_ pose: RingPose) {
         centre = pose.side < 0 ? 3 : 9
         left = 1 - pose.open
+        band = pose.band
     }
 
     /// The radius in the middle of the band and half its width, in units of the ring.
@@ -308,17 +311,19 @@ struct RingArc {
         return [(angle(-6), angle(-5.5)), (angle(5.5), angle(6))]
     }
 
-    /// The band thins as what is left gets short, so it ends as a point.
-    var thickness: CGFloat { CGFloat(min(1, left / 0.3)) }
+    /// The band is a line while the ring is open, and the line thins further as what is left gets short, so it ends
+    /// as a point.
+    var thickness: CGFloat { CGFloat(min(band, left / 0.3)) }
 
-    /// The names shrink with their slices.
-    var nameScale: CGFloat { min(thickness, CGFloat(pow(left, 0.7))) }
+    /// The names shrink with the band and with their slices.
+    var nameScale: CGFloat { CGFloat(min(0.6 + 0.4 * band, pow(left, 0.7))) }
 
-    /// The names fade while the slices get too narrow for them, and the name of the slice that the record breaks
-    /// through fades as soon as it splits.
+    /// The names fade while the band thins, since a line has no room for them, and the name of the slice that the
+    /// record breaks through fades as soon as it splits.
     func nameOpacity(of step: Int) -> Double {
-        if place(of: step) == -6 { return max(0, 1 - (1 - left) * 8) }
-        return min(1, max(0, (left - 0.2) / 0.25))
+        let thin = min(1, max(0, (band - 0.3) / 0.5))
+        if place(of: step) == -6 { return min(thin, max(0, 1 - (1 - left) * 8)) }
+        return min(thin, max(0, (left - 0.2) / 0.25))
     }
 
     /// The point that is left fades out.

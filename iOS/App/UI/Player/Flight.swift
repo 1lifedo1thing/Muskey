@@ -161,11 +161,12 @@ struct FlightPose {
     static let rest = FlightPose()
 }
 
-/// How far the ring of keys has opened for a record that slides or flies sideways. The ring breaks where the record
-/// touches its inner edge, so the record passes through the gap without touching it, and what is left draws back to
-/// the other side: half the ring is gone once the record moved a little, and the rest closes up into a point on the far
-/// side and vanishes before the record reaches the edge of the screen. A record that comes in from the other side opens
-/// it the same way, and the ring grows back around it as it settles in the middle.
+/// How far the ring of keys has opened for a record that slides or flies sideways. The band thins to a line within the
+/// first few points that the record moves, well before the record could touch it, and the line then breaks open on the
+/// record's side, so the record passes through the gap without touching it. What is left draws back to the other side:
+/// half the ring is gone once the record moved a little, and the rest closes up into a point on the far side and
+/// vanishes before the record reaches the edge of the screen. A record that comes in from the other side opens it the
+/// same way, and the ring grows back around it as it settles in the middle, thickening back into the band last.
 struct RingPose {
     /// How much of the ring is gone, as a part of half a turn on each side of the record: 0 whole, 0.5 half a circle,
     /// 1 nothing left.
@@ -174,21 +175,32 @@ struct RingPose {
     var side: Double = 1
     /// Whether the ring still shows the keys of the song that leaves.
     var leaving = false
+    /// How thick the band is, as a part of its whole width: 1 at rest, `line` once the record moved a little.
+    var band: Double = 1
 
     static let rest = RingPose()
 
-    /// The ring's inner edge and the record's edge with a little air around it, in units of the ring (`KeyRing`).
-    static let innerEdge = 113.0
+    /// The record's edge with a little air around it, in units of the ring (`KeyRing`).
     static let recordEdge = 108.0
+    /// How thick the band is once it thinned to a line, as a part of its whole width.
+    static let line = 0.07
+    /// How far the record moves, in units of the ring, until the band is a line. The band's inner edge draws back
+    /// faster than the record comes towards it, so the record never touches it on the way, and the gap opens slowly
+    /// from the start. The whole band's inner edge is only 5 units past the record's, and against it the gap would open
+    /// by a sixth of the ring within one more unit, which shows as a snap when the ring closes again.
+    static let thinBy = 12.0
 
     /// The ring around a record that is `x` points from the middle, in a ring whose unit is `unit` points. `reach` is
     /// the distance from the middle of the face to its edge.
     static func around(x: CGFloat, unit: CGFloat, reach: CGFloat, leaving: Bool = false) -> RingPose {
         guard abs(x) > 0.2 else { return RingPose(leaving: leaving) }
         let d = Double(abs(x) / max(unit, 0.01))
-        // Where the record's edge crosses the ring's inner edge. Past the record's widest cut through the ring, the gap
+        // The band thins much faster than the gap opens, and eases in and out so that it starts and ends without a jump.
+        let s = min(1, d / thinBy)
+        let band = line + (1 - line) * (1 - s * s * (3 - 2 * s))
+        // Where the record's edge crosses the band's inner edge. Past the record's widest cut through the ring, the gap
         // stays that wide.
-        let inner = innerEdge, edge = recordEdge
+        let inner = Double(RingArc.middle) - Double(RingArc.band) * band, edge = recordEdge
         var touch = 0.0
         if d > inner - edge {
             let e = min(d, (inner * inner - edge * edge).squareRoot())
@@ -197,7 +209,7 @@ struct RingPose {
         // Half the ring is gone a fifth of the way to the edge, and the rest by nine tenths of the way.
         let p = min(1, Double(abs(x) / max(reach * 0.9, 1)))
         let along = p < 0.2 ? 0.5 * pow(p / 0.2, 1.5) : 0.5 + 0.5 * (p - 0.2) / 0.8
-        return RingPose(open: max(touch, along), side: x < 0 ? -1 : 1, leaving: leaving)
+        return RingPose(open: max(touch, along), side: x < 0 ? -1 : 1, leaving: leaving, band: band)
     }
 }
 
