@@ -796,6 +796,7 @@ final class PlayerInstrumentTests: PlayerFaceTestCase {
         pill.tap()
         let wide = element("transcribe")
         XCTAssertTrue(wide.appears(within: 2))
+        XCTAssertTrue(wide.isHittable)
         // The wide button shows its hint even with no instrument picked.
         XCTAssertEqual(wide.label, "Transcribe")
         XCTAssertFalse(element("transcribePill").exists)

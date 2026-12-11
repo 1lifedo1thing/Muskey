@@ -7,12 +7,15 @@ struct TopRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
     let ui: PlayerUI
+    /// Whether the notes show, passed in by the player face. Read here from `ui`, the row sometimes redrew while the
+    /// notes were being set, read them as closed and stayed on Songs with the notes open, so they couldn't be closed.
+    let notesOpen: Bool
 
     private var full: Bool { ui.lyricsFull && model.discFace == .lyrics }
 
     var body: some View {
         HStack(spacing: 10) {
-            if ui.notes != nil {
+            if notesOpen {
                 GlassRoundButton(systemImage: "xmark", label: "Close notes") {
                     withAnimation(.snappy(duration: 0.3)) { ui.notes = nil }
                 }

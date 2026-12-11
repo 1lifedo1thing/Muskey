@@ -2164,6 +2164,7 @@
         $("separating").hidden = !waiting;
         if (waiting) $("separating").style.setProperty("--done", `${(Math.max(0.04, Math.min(1, separating)) * 100).toFixed(1)}%`);
         drawTranscribeLabel();
+        drawTranscribePill();
     }
 
     function stemButton(stem) {
@@ -4258,11 +4259,15 @@
         const button = $("transcribe");
         const notes = Boolean(state?.song);
         const wide = !transcribePill || button.classList.contains("working") || button.classList.contains("failed");
-        const shown = notes && wide;
-        if (shown && button.hidden) requestAnimationFrame(drawTranscribeArt);
-        button.hidden = !wide;
-        $("notes-section").hidden = !notes || (!wide && $("notes-error").hidden);
-        $("transcribe-pill").hidden = !notes || wide;
+        // The separation's progress needs the header's room while it runs, and Transcribe waits for it anyway.
+        const separating = !$("separating").hidden;
+        const parts = [button, $("notes-section"), $("transcribe-pill")];
+        const hidden = [!wide, !notes || (!wide && $("notes-error").hidden), !notes || wide || separating];
+        if (parts.every((part, index) => part.hidden === hidden[index])) return;
+        if (notes && wide && button.hidden) requestAnimationFrame(drawTranscribeArt);
+        parts.forEach((part, index) => { part.hidden = hidden[index]; });
+        // The open dock is as tall as what it holds, and the wide button changes that.
+        if (dockOpen > 0) $("song").style.setProperty("--more-h", `${moreRoom()}px`);
     }
 
     function setDock(value, animate = true) {

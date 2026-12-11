@@ -298,7 +298,7 @@ private struct PadSync: ViewModifier {
 /// circles need 350 points, which they take from Tempo in a narrow row, as on an iPad mini held upright.
 struct PadDockRow: Layout {
     static let gap: CGFloat = 28
-    static let instruments: CGFloat = 366
+    static let instruments: CGFloat = 350
     /// The narrowest row that leaves Tempo room for its buttons beside the instruments. A narrower dock stacks them.
     static let narrowest: CGFloat = 680
 

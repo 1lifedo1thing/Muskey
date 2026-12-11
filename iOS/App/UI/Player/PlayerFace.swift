@@ -56,17 +56,21 @@ struct PlayerFace: View {
         }
         .onChange(of: model.dockOpen, initial: true) {
             withAnimation(.timingCurve(0.3, 0.7, 0.2, 1, duration: 0.34)) { ui.dock = model.dockOpen ? 1 : 0 }
-            guard model.dockOpen else { return }
-            // The wide Transcribe button shows the first three times the dock opens, and a pill does after that.
-            let seen = model.settings.transcribeSeen
-            ui.transcribePill = seen >= 3
-            if seen < 3 { model.settings.transcribeSeen = seen + 1 }
+            if model.dockOpen { sawTranscribe() }
         }
-        .onChange(of: model.player.song?.id) {
-            // A dock that stays open on an iPad turns the wide button back into the pill with the next song.
-            if model.settings.transcribeSeen >= 3, ui.notes == nil { ui.transcribePill = true }
+        .onChange(of: model.player.song?.id) { old, _ in
+            // An iPad pins the dock open, so a new song in the open dock counts as another sighting. The first song
+            // after launch doesn't, since the dock that opened with it already counted.
+            if old != nil, model.dockOpen, ui.notes == nil { sawTranscribe() }
         }
         .task { await PlayerTestHooks.apply(model: model, ui: ui) }
+    }
+
+    /// The wide Transcribe button shows the first three times it is seen, and a pill beside Instruments does after that.
+    private func sawTranscribe() {
+        let seen = model.settings.transcribeSeen
+        ui.transcribePill = seen >= 3
+        if seen < 3 { model.settings.transcribeSeen = seen + 1 }
     }
 
     /// The sideways stage, in the room over the dock's cards.
@@ -87,7 +91,7 @@ struct PlayerFace: View {
         let pinned = pad?.pinsDock == true
         return ZStack(alignment: .top) {
             VStack(spacing: 0) {
-                TopRow(ui: ui)
+                TopRow(ui: ui, notesOpen: ui.notes != nil)
                     .zIndex(1)
                 Group {
                     // Sideways, the notes take the place of the lyrics beside the record (`PadSideStage`).
