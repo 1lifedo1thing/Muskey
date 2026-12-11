@@ -291,12 +291,16 @@ final class Library {
         var song: Song
     }
 
+    /// The second index: the first one was written before the track and disc numbers of M4A files were read, so every
+    /// song in it has track 0 and its albums are in the order of their titles. Its files are read once more.
     private nonisolated static var indexURL: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-index.json")
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-index-2.json")
     }
 
     private nonisolated static func loadIndex() -> [String: ScannedFile] {
-        (try? Data(contentsOf: indexURL)).flatMap { try? JSONDecoder().decode([String: ScannedFile].self, from: $0) } ?? [:]
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.removeItem(at: caches.appendingPathComponent("library-index.json"))
+        return (try? Data(contentsOf: indexURL)).flatMap { try? JSONDecoder().decode([String: ScannedFile].self, from: $0) } ?? [:]
     }
 
     private nonisolated static func saveIndex(_ index: [String: ScannedFile]) {
@@ -365,10 +369,24 @@ final class Library {
                 }
             }
         }
+        var disc = 1
         if let all = try? await asset.load(.metadata) {
-            for item in all where item.identifier == .iTunesMetadataTrackNumber || item.identifier == .id3MetadataTrackNumber {
-                if let n = try? await item.load(.numberValue) { track = n.intValue }
-                else if let s = try? await item.load(.stringValue), let n = Int(s.split(separator: "/").first ?? "") { track = n }
+            for item in all {
+                guard let identifier = item.identifier else { continue }
+                let isTrack = identifier == .iTunesMetadataTrackNumber || identifier == .id3MetadataTrackNumber
+                let isDisc = identifier == .iTunesMetadataDiscNumber || identifier == .id3MetadataPartOfASet
+                guard isTrack || isDisc else { continue }
+                var number = 0
+                if identifier.rawValue.hasPrefix("itsk"), let data = try? await item.load(.dataValue), data.count >= 4 {
+                    // An M4A keeps the number and the count as big-endian 16-bit values after two bytes of padding, as
+                    // raw data that AVFoundation gives neither as a number nor as text.
+                    number = Int(data[data.startIndex + 2]) << 8 | Int(data[data.startIndex + 3])
+                } else if let n = try? await item.load(.numberValue) {
+                    number = n.intValue
+                } else if let text = try? await item.load(.stringValue) {
+                    number = Int(text.split(separator: "/").first?.trimmingCharacters(in: .whitespaces) ?? "") ?? 0
+                }
+                if isTrack { track = number } else { disc = max(1, number) }
             }
         }
         let duration = (try? await asset.load(.duration)).map(CMTimeGetSeconds) ?? 0
@@ -377,7 +395,7 @@ final class Library {
         return Song(id: id, source: source, title: title,
                     artist: artist.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : artist,
                     album: album.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : album,
-                    trackNumber: track, discNumber: 1, duration: duration.isFinite ? duration : 0, size: size,
+                    trackNumber: track, discNumber: disc, duration: duration.isFinite ? duration : 0, size: size,
                     contentHash: ContentHash.of(file), untagged: artist.isEmpty)
     }
 }
